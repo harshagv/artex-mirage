@@ -8,7 +8,7 @@ FUZZTIME ?= 30s
 
 .DEFAULT_GOAL := check
 
-.PHONY: check fmt vet test cover fuzz build run-local verify-docker
+.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker
 
 ## fmt, vet and test: the pre-commit gate
 check: fmt vet test
@@ -33,13 +33,35 @@ cover:
 	$(GO) tool cover -func=coverage.out | tail -1
 
 ## fuzz everything an attacker can reach: the protocol parsers, the evidence
-## round trip, and the untrusted-data fence
+## round trip and its byte handling, and the untrusted-data fence.
+##
+## Reading the output: the exec rate is not comparable between runs. Go caches
+## each target's corpus under $(GOCACHE)/fuzz, and a large accumulated corpus
+## makes the engine spend much of a short run minimising inputs rather than
+## executing new ones -- which it reports as "0/sec", looking like a hang when
+## it is working. Use `make fuzz-reset` for a number you can compare, at the
+## cost of discarding the accumulated corpus.
+##
+## FuzzAppendPreservesBytes fsyncs a file per execution, so it manages
+## thousands where the others manage millions. FuzzPreserveRawBytes covers the
+## same logic as a pure function and carries the throughput.
 fuzz:
 	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz '^FuzzShellRespond$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz '^FuzzParseStringPayload$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/evidence/ -run XXX -fuzz '^FuzzPreserveRawBytes$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/evidence/ -run XXX -fuzz '^FuzzAppendPreservesBytes$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/mcp/ -run XXX -fuzz '^FuzzFence$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/mcp/ -run XXX -fuzz '^FuzzFenceJSON$$' -fuzztime $(FUZZTIME)
+
+## discard the cached fuzz corpora for this module, so the next `make fuzz`
+## reports a rate you can compare against another clean run
+fuzz-reset:
+	@dir="`$(GO) env GOCACHE`/fuzz/github.com/harshagv/artex-mirage"; \
+	if [ -d "$$dir" ]; then \
+		rm -rf "$$dir"; echo "cleared $$dir"; \
+	else \
+		echo "no cached corpus to clear"; \
+	fi
 
 build:
 	$(GO) build -trimpath -o bin/deceptiond ./cmd/deceptiond

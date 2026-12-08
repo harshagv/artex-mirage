@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/harshagv/artex-mirage/internal/event"
 )
@@ -254,4 +256,79 @@ func writeLines(t *testing.T, path string, lines []string) {
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
+}
+
+// FuzzPreserveRawBytes fuzzes the byte-preservation logic directly.
+//
+// FuzzAppendPreservesBytes covers the same property end to end, but it fsyncs
+// a file per execution, so it manages a couple of thousand runs where this one
+// manages millions. The I/O is what is slow; the logic is a pure function, and
+// this is where the logic lives.
+func FuzzPreserveRawBytes(f *testing.F) {
+	f.Add("cat /etc/passwd", "root")
+	f.Add("\xcd", "")
+	f.Add("\xff\xfe\x00", "admin")
+	f.Add("héllo ✓", "ünïcode")
+	f.Add(strings.Repeat("\x80", 128), "x")
+
+	f.Fuzz(func(t *testing.T, line, user string) {
+		in := event.Event{
+			Kind:    event.KindSessionInput,
+			Service: "ssh",
+			Detail:  map[string]string{"line": line, "user": user},
+		}
+		out := preserveRawBytes(in)
+
+		// 1. Every stored value must be valid UTF-8, or the record will not
+		//    survive the JSON round trip the hash depends on.
+		for k, v := range out.Detail {
+			if !utf8.ValidString(v) {
+				t.Fatalf("stored value for %q is not valid UTF-8: %q", k, v)
+			}
+		}
+
+		// 2. The original bytes must be recoverable for every input key.
+		for key, want := range in.Detail {
+			got, ok := originalBytes(t, out.Detail, key)
+			if !ok {
+				t.Fatalf("key %q is missing from the result", key)
+			}
+			if got != want {
+				t.Fatalf("key %q: recovered %q, want %q", key, got, want)
+			}
+		}
+
+		// 3. Idempotent. Append must be safe to apply to an event that has
+		//    already been through it, which happens if a record is ever
+		//    re-appended from a reader.
+		again := preserveRawBytes(out)
+		if len(again.Detail) != len(out.Detail) {
+			t.Fatalf("not idempotent: %d keys became %d", len(out.Detail), len(again.Detail))
+		}
+		for k, v := range out.Detail {
+			if again.Detail[k] != v {
+				t.Fatalf("not idempotent: key %q changed from %q to %q", k, v, again.Detail[k])
+			}
+		}
+
+		// 4. The caller's map is never edited underneath it.
+		if len(in.Detail) != 2 {
+			t.Fatalf("the input map grew to %d entries", len(in.Detail))
+		}
+	})
+}
+
+// originalBytes returns the original bytes for key, from the base64 companion
+// when there is one and from the value itself otherwise.
+func originalBytes(t *testing.T, detail map[string]string, key string) (string, bool) {
+	t.Helper()
+	if enc, ok := detail[key+rawSuffix]; ok {
+		b, err := base64.StdEncoding.DecodeString(enc)
+		if err != nil {
+			t.Fatalf("key %q: companion is not valid base64: %v", key, err)
+		}
+		return string(b), true
+	}
+	v, ok := detail[key]
+	return v, ok
 }

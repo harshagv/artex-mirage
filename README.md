@@ -131,8 +131,29 @@ make fuzz               # 30s per target
 FUZZTIME=5m make fuzz
 ```
 
-The shell and the SSH request payload parsers are the first code attacker bytes
-reach, so a panic there is a remote crash.
+Six targets. The shell and the SSH request payload parsers are the first code
+attacker bytes reach, so a panic there is a remote crash. `FuzzFence` and
+`FuzzFenceJSON` assert that no payload can close the untrusted-data block
+early. `FuzzPreserveRawBytes` and `FuzzAppendPreservesBytes` assert that
+recorded bytes come back unchanged — the second of those found a real defect.
+
+**Reading the output.** The exec rate is not comparable between runs. Go caches
+each target's corpus, and once that corpus is large the engine spends much of a
+short run minimising inputs rather than executing new ones — which it reports
+as `0/sec`, so a working run can look hung. Observed here: one target did 186k
+execs with a full cache and 1.85M on the same 20s budget after clearing it. For
+a number you can compare:
+
+```bash
+make fuzz-reset
+```
+
+That discards the accumulated corpus, which is a real cost — those inputs are
+the interesting ones found so far.
+
+`FuzzAppendPreservesBytes` fsyncs a file per execution, so it manages thousands
+where the others manage millions. That is why `FuzzPreserveRawBytes` exists: it
+covers the same logic as a pure function and carries the throughput.
 
 ## Container isolation is designed, not yet verified
 
