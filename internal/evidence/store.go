@@ -15,9 +15,7 @@ package evidence
 
 import (
 	"bufio"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,11 +25,12 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/harshagv/artex-mirage/internal/chainlog"
 	"github.com/harshagv/artex-mirage/internal/event"
 )
 
 // GenesisHash is the predecessor of the first record.
-const GenesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
+const GenesisHash = chainlog.GenesisHash
 
 // Record is one line of the log: an event plus its position in the chain.
 type Record struct {
@@ -47,15 +46,12 @@ type Record struct {
 // The event is hashed as its JSON encoding. encoding/json sorts map keys, and
 // Detail is map[string]string, so the encoding is deterministic for a given
 // event -- which is why Detail is not map[string]any.
+//
+// The hashing itself lives in internal/chainlog, so the finding log and this
+// log cannot drift apart on what a valid chain means. The byte layout is
+// unchanged: logs written before that move still verify.
 func chainHash(seq uint64, prevHash string, ev event.Event) (string, error) {
-	body, err := json.Marshal(ev)
-	if err != nil {
-		return "", fmt.Errorf("marshal event: %w", err)
-	}
-	h := sha256.New()
-	fmt.Fprintf(h, "%d\n%s\n", seq, prevHash)
-	h.Write(body)
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return chainlog.Hash(seq, prevHash, ev)
 }
 
 // Store appends records to a file. Safe for concurrent use.

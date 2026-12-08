@@ -1,0 +1,229 @@
+// Package attack maps what the honeypot observed to MITRE ATT&CK technique
+// IDs, for findings and reports that ARTEX can correlate with its own
+// knowledge base.
+//
+// # Why the IDs are not written from memory
+//
+// ARTEX ships a derived ATT&CK corpus at knowledge/data/attack.json, and it is
+// not the ATT&CK a model is likely to recall. Measured against the copy in
+// ARTEX at retrieval date 2026-11-24: 706 entries, technique numbers running
+// to T1700, and a tactic vocabulary that uses "stealth" and
+// "defense-impairment" where the familiar names are "defense-evasion". T1562
+// (Impair Defenses) is absent entirely; what would be T1562.001 "Disable or
+// Modify Tools" is T1685 there.
+//
+// So a mapping written from recall would reference IDs ARTEX cannot resolve,
+// and would do it silently -- a finding tagged with a technique the consumer
+// has never heard of is worse than an untagged one, because it looks
+// correlated. Every ID below was read out of that file, and
+// TestTechniqueIDsResolveAgainstTheCorpus re-checks each one, by ID *and* name,
+// against an operator-supplied copy.
+//
+// # Licence
+//
+// Only ID strings and the names needed to assert them live here. ARTEX is
+// AGPL-3.0 and the corpus carries MITRE's own terms; nothing is vendored, and
+// this package imports no ARTEX code.
+package attack
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/harshagv/artex-mirage/internal/event"
+)
+
+// Technique is one ATT&CK technique as this service refers to it.
+//
+// Name is carried only so the mapping can be checked against the corpus. It is
+// not authoritative: the corpus is.
+type Technique struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// The techniques this service can observe. Names as they appear in ARTEX's
+// corpus, so a drift in either direction is a test failure rather than a
+// surprise in a report.
+var (
+	PasswordGuessing  = Technique{"T1110.001", "Password Guessing"}
+	PasswordSpraying  = Technique{"T1110.003", "Password Spraying"}
+	ValidAccounts     = Technique{"T1078.003", "Local Accounts"}
+	RemoteServicesSSH = Technique{"T1021.004", "SSH"}
+	UnixShell         = Technique{"T1059.004", "Unix Shell"}
+	PasswdAndShadow   = Technique{"T1003.008", "/etc/passwd and /etc/shadow"}
+	SystemOwnerUser   = Technique{"T1033", "System Owner/User Discovery"}
+	SystemInfo        = Technique{"T1082", "System Information Discovery"}
+	ProcessDiscovery  = Technique{"T1057", "Process Discovery"}
+	FileDiscovery     = Technique{"T1083", "File and Directory Discovery"}
+	IngressTool       = Technique{"T1105", "Ingress Tool Transfer"}
+	SudoCaching       = Technique{"T1548.003", "Sudo and Sudo Caching"}
+	ProtocolTunneling = Technique{"T1572", "Protocol Tunneling"}
+	Proxy             = Technique{"T1090", "Proxy"}
+	ActiveScanning    = Technique{"T1595", "Active Scanning"}
+	ClearHistory      = Technique{"T1070.003", "Clear Command History"}
+	AccountDiscovery  = Technique{"T1087.001", "Local Account"}
+
+	// All is every technique this package can emit, for the corpus check.
+	All = []Technique{
+		PasswordGuessing, PasswordSpraying, ValidAccounts, RemoteServicesSSH,
+		UnixShell, PasswdAndShadow, SystemOwnerUser, SystemInfo,
+		ProcessDiscovery, FileDiscovery, IngressTool, SudoCaching,
+		ProtocolTunneling, Proxy, ActiveScanning, ClearHistory,
+		AccountDiscovery,
+	}
+)
+
+// commandTechniques maps the first word of a shell command to techniques.
+//
+// The keys are exactly the commands the emulator answers (see
+// internal/emulator/sshpot/shell.go). A command the shell does not know still
+// gets UnixShell from the event kind, so an unmapped command is under-tagged
+// rather than untagged.
+var commandTechniques = map[string][]Technique{
+	"whoami":   {SystemOwnerUser},
+	"id":       {SystemOwnerUser, AccountDiscovery},
+	"hostname": {SystemInfo},
+	"uname":    {SystemInfo},
+	"uptime":   {SystemInfo},
+	"pwd":      {FileDiscovery},
+	"ls":       {FileDiscovery},
+	"dir":      {FileDiscovery},
+	"ps":       {ProcessDiscovery},
+	"wget":     {IngressTool},
+	"curl":     {IngressTool},
+	"sudo":     {SudoCaching},
+	"history":  {ClearHistory},
+	"echo":     nil,
+	"exit":     nil,
+	"logout":   nil,
+	"quit":     nil,
+}
+
+// catTargets maps a path read with cat to techniques. Reading the credential
+// files is a different technique from listing a directory, and the
+// distinction is the interesting part of the observation.
+var catTargets = map[string][]Technique{
+	"/etc/passwd":   {PasswdAndShadow, AccountDiscovery},
+	"/etc/shadow":   {PasswdAndShadow},
+	"/etc/hostname": {SystemInfo},
+}
+
+// Observation is the minimum an event needs to be mapped. It is a narrow
+// struct rather than event.Event so callers can map a summary they already
+// hold without reconstructing an event.
+type Observation struct {
+	Kind event.Kind
+
+	// Method, Accepted: for auth.attempt.
+	Method   string
+	Accepted bool
+
+	// Command: for session.exec and session.input, the raw line.
+	Command string
+
+	// Reason: for request.denied, why it was refused.
+	Reason string
+
+	// Phase: for protocol.error.
+	Phase string
+
+	// DistinctUsers is how many distinct usernames this source has tried.
+	// Guessing and spraying differ only in breadth, so the mapping needs it.
+	DistinctUsers int
+}
+
+// Map returns the techniques an observation supports, sorted by ID and
+// de-duplicated. An observation that supports nothing returns nil, which is
+// the honest answer for a session close.
+func Map(o Observation) []Technique {
+	var out []Technique
+
+	switch o.Kind {
+	case event.KindAuthAttempt:
+		switch {
+		case o.Accepted:
+			out = append(out, ValidAccounts, RemoteServicesSSH)
+		case o.Method == "password":
+			if o.DistinctUsers > 1 {
+				out = append(out, PasswordSpraying)
+			} else {
+				out = append(out, PasswordGuessing)
+			}
+		case o.Method == "publickey":
+			// Offering a key is an access attempt over SSH. It is not
+			// T1098.004 (SSH Authorized Keys), which is persistence by
+			// *writing* a key -- something the emulator never observes,
+			// because it has no filesystem to write to.
+			out = append(out, RemoteServicesSSH)
+		default:
+			out = append(out, RemoteServicesSSH)
+		}
+
+	case event.KindSessionExec, event.KindSessionInput:
+		out = append(out, UnixShell)
+		out = append(out, commandTechniques[firstWord(o.Command)]...)
+		if firstWord(o.Command) == "cat" {
+			out = append(out, catTargets[catTarget(o.Command)]...)
+		}
+
+	case event.KindSessionOpen:
+		out = append(out, RemoteServicesSSH)
+
+	case event.KindRequestDenied:
+		if strings.Contains(o.Reason, "direct-tcpip") || strings.Contains(o.Reason, "forward") {
+			out = append(out, ProtocolTunneling, Proxy)
+		}
+
+	case event.KindProtocolError:
+		if o.Phase == "handshake" {
+			out = append(out, ActiveScanning)
+		}
+	}
+
+	return dedupe(out)
+}
+
+// firstWord returns the command name, lowercased.
+func firstWord(line string) string {
+	fields := strings.Fields(strings.TrimSpace(line))
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.ToLower(fields[0])
+}
+
+// catTarget returns the first argument to cat, which is the path being read.
+func catTarget(line string) string {
+	fields := strings.Fields(strings.TrimSpace(line))
+	if len(fields) < 2 {
+		return ""
+	}
+	return fields[1]
+}
+
+func dedupe(in []Technique) []Technique {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]Technique, 0, len(in))
+	for _, t := range in {
+		if t.ID == "" || seen[t.ID] {
+			continue
+		}
+		seen[t.ID] = true
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// IDs returns just the technique IDs, which is what a finding stores.
+func IDs(ts []Technique) []string {
+	out := make([]string, len(ts))
+	for i, t := range ts {
+		out[i] = t.ID
+	}
+	return out
+}

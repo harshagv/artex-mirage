@@ -1,0 +1,347 @@
+package attack
+
+import (
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/harshagv/artex-mirage/internal/event"
+)
+
+// corpusEnv names the environment variable that points at a copy of ARTEX's
+// knowledge/data/attack.json.
+//
+// The file is not vendored: ARTEX is AGPL-3.0 and the corpus carries MITRE's
+// own terms. So this check is opt-in, and skips loudly when the operator has
+// not supplied a copy.
+const corpusEnv = "ARTEX_ATTACK_JSON"
+
+type corpusEntry struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Category []string `json:"category"`
+}
+
+type corpus struct {
+	Title       string        `json:"title"`
+	RetrievedAt string        `json:"retrieved_at"`
+	Entries     []corpusEntry `json:"entries"`
+}
+
+func loadCorpus(t *testing.T) map[string]corpusEntry {
+	t.Helper()
+	path := os.Getenv(corpusEnv)
+	if path == "" {
+		t.Skipf("set %s to a copy of ARTEX's knowledge/data/attack.json to check the technique IDs against it; "+
+			"the corpus is not vendored here (AGPL-3.0 repo, MITRE terms)", corpusEnv)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var c corpus
+	if err := json.Unmarshal(body, &c); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	if len(c.Entries) == 0 {
+		t.Fatalf("%s holds no entries", path)
+	}
+	t.Logf("corpus: %q retrieved %s, %d entries", c.Title, c.RetrievedAt, len(c.Entries))
+
+	by := make(map[string]corpusEntry, len(c.Entries))
+	for _, e := range c.Entries {
+		by[e.ID] = e
+	}
+	return by
+}
+
+// TestTechniqueIDsResolveAgainstTheCorpus is the reason this package does not
+// guess. Every ID must exist in ARTEX's corpus, and its name must match --
+// an ID that resolves to a different technique than intended is worse than no
+// tag at all, because a report built on it looks correlated.
+func TestTechniqueIDsResolveAgainstTheCorpus(t *testing.T) {
+	by := loadCorpus(t)
+	for _, tech := range All {
+		got, ok := by[tech.ID]
+		if !ok {
+			t.Errorf("%s (%s) is not in the corpus: ARTEX could not resolve it", tech.ID, tech.Name)
+			continue
+		}
+		if got.Name != tech.Name {
+			t.Errorf("%s is %q in the corpus, not %q", tech.ID, got.Name, tech.Name)
+		}
+	}
+}
+
+// TestCorpusIsNotTheAttackWeRemember records the finding that motivated the
+// check above, so a future reader does not quietly "simplify" it away. If
+// these stop holding, the corpus has changed and the mapping needs re-reading
+// rather than trusting.
+func TestCorpusIsNotTheAttackWeRemember(t *testing.T) {
+	by := loadCorpus(t)
+
+	if _, ok := by["T1562"]; ok {
+		t.Log("T1562 is now present; the mapping may be able to use the familiar Impair Defenses IDs")
+	}
+	if _, ok := by["T1685"]; !ok {
+		t.Log("T1685 is absent; this corpus differs from the one the mapping was built against")
+	}
+
+	// The two IDs that differ by one character of plural are the concrete
+	// trap: a mapping written from recall confuses them.
+	for id, want := range map[string]string{
+		"T1078.003": "Local Accounts",
+		"T1087.001": "Local Account",
+	} {
+		e, ok := by[id]
+		if !ok {
+			t.Errorf("%s missing from the corpus", id)
+			continue
+		}
+		if e.Name != want {
+			t.Errorf("%s is %q, not %q: re-read the mapping against this corpus", id, e.Name, want)
+		}
+	}
+}
+
+func TestNoDuplicateTechniqueIDs(t *testing.T) {
+	seen := map[string]string{}
+	for _, tech := range All {
+		if prev, dup := seen[tech.ID]; dup {
+			t.Errorf("%s appears twice, as %q and %q", tech.ID, prev, tech.Name)
+		}
+		seen[tech.ID] = tech.Name
+	}
+}
+
+// TestEveryShellCommandIsConsidered parses the emulator's shell and checks
+// that every command it answers has a decision recorded in the mapping --
+// either techniques or a deliberate nil. Adding a command to the shell without
+// deciding what it means is then a test failure rather than a silent gap.
+func TestEveryShellCommandIsConsidered(t *testing.T) {
+	path := filepath.Join(moduleRoot(t), "internal", "emulator", "sshpot", "shell.go")
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+
+	// The shell answers commands from a switch on the first word, and reads
+	// paths from a switch inside cat. Collect every string case label, then
+	// check each against one of the two maps.
+	var labels []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		cc, ok := n.(*ast.CaseClause)
+		if !ok {
+			return true
+		}
+		for _, e := range cc.List {
+			lit, ok := e.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				continue
+			}
+			v, err := strconv.Unquote(lit.Value)
+			if err == nil && v != "" {
+				labels = append(labels, v)
+			}
+		}
+		return true
+	})
+	if len(labels) == 0 {
+		t.Fatal("found no string case labels in shell.go; the parser or the shell changed shape")
+	}
+
+	var unconsidered []string
+	for _, l := range labels {
+		_, inCommands := commandTechniques[l]
+		_, inCat := catTargets[l]
+		if l == "cat" {
+			continue // handled by catTargets
+		}
+		if !inCommands && !inCat {
+			unconsidered = append(unconsidered, l)
+		}
+	}
+	sort.Strings(unconsidered)
+	if len(unconsidered) > 0 {
+		t.Errorf("the shell answers these, but the mapping has no decision for them: %v\n"+
+			"add techniques, or an explicit nil entry to record that they mean nothing",
+			unconsidered)
+	}
+	t.Logf("checked %d shell case labels", len(labels))
+}
+
+func moduleRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate this test file")
+	}
+	// internal/attack/attack_test.go -> module root
+	return filepath.Dir(filepath.Dir(filepath.Dir(file)))
+}
+
+// --- mapping behaviour ----------------------------------------------------
+
+func TestMapsBruteForceByBreadth(t *testing.T) {
+	one := Map(Observation{Kind: event.KindAuthAttempt, Method: "password", DistinctUsers: 1})
+	if ids := IDs(one); len(ids) != 1 || ids[0] != PasswordGuessing.ID {
+		t.Errorf("one user -> %v; want %s", ids, PasswordGuessing.ID)
+	}
+	many := Map(Observation{Kind: event.KindAuthAttempt, Method: "password", DistinctUsers: 5})
+	if ids := IDs(many); len(ids) != 1 || ids[0] != PasswordSpraying.ID {
+		t.Errorf("many users -> %v; want %s", ids, PasswordSpraying.ID)
+	}
+}
+
+func TestMapsAcceptedAuthToValidAccounts(t *testing.T) {
+	got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Method: "password", Accepted: true}))
+	if !contains(got, ValidAccounts.ID) || !contains(got, RemoteServicesSSH.ID) {
+		t.Errorf("accepted auth -> %v; want %s and %s", got, ValidAccounts.ID, RemoteServicesSSH.ID)
+	}
+	if contains(got, PasswordGuessing.ID) {
+		t.Error("an accepted login was also tagged as guessing")
+	}
+}
+
+func TestPublicKeyIsNotTaggedAsPersistence(t *testing.T) {
+	// T1098.004 is persistence by writing an authorized_keys entry. The
+	// emulator cannot observe that -- it has no filesystem to write to.
+	got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Method: "publickey"}))
+	if contains(got, "T1098.004") {
+		t.Error("a public-key offer was tagged as SSH Authorized Keys persistence")
+	}
+	if !contains(got, RemoteServicesSSH.ID) {
+		t.Errorf("publickey -> %v; want %s", got, RemoteServicesSSH.ID)
+	}
+}
+
+func TestMapsCredentialFileReads(t *testing.T) {
+	for _, tc := range []struct{ cmd, want string }{
+		{"cat /etc/passwd", PasswdAndShadow.ID},
+		{"cat /etc/shadow", PasswdAndShadow.ID},
+		{"cat /etc/hostname", SystemInfo.ID},
+	} {
+		got := IDs(Map(Observation{Kind: event.KindSessionExec, Command: tc.cmd}))
+		if !contains(got, tc.want) {
+			t.Errorf("%q -> %v; want %s", tc.cmd, got, tc.want)
+		}
+		if !contains(got, UnixShell.ID) {
+			t.Errorf("%q -> %v; every shell command implies %s", tc.cmd, got, UnixShell.ID)
+		}
+	}
+}
+
+func TestUnknownCommandStillGetsUnixShell(t *testing.T) {
+	got := IDs(Map(Observation{Kind: event.KindSessionInput, Command: "./implant --install"}))
+	if len(got) != 1 || got[0] != UnixShell.ID {
+		t.Errorf("unknown command -> %v; want just %s (under-tagged, not untagged)", got, UnixShell.ID)
+	}
+}
+
+func TestMapsPortForwardRefusalToTunneling(t *testing.T) {
+	got := IDs(Map(Observation{Kind: event.KindRequestDenied, Reason: "channel type direct-tcpip refused"}))
+	if !contains(got, ProtocolTunneling.ID) || !contains(got, Proxy.ID) {
+		t.Errorf("forward refusal -> %v; want %s and %s", got, ProtocolTunneling.ID, Proxy.ID)
+	}
+}
+
+func TestMapsHandshakeErrorToScanning(t *testing.T) {
+	got := IDs(Map(Observation{Kind: event.KindProtocolError, Phase: "handshake"}))
+	if len(got) != 1 || got[0] != ActiveScanning.ID {
+		t.Errorf("handshake error -> %v; want %s", got, ActiveScanning.ID)
+	}
+}
+
+func TestSessionCloseMapsToNothing(t *testing.T) {
+	if got := Map(Observation{Kind: event.KindSessionClose}); got != nil {
+		t.Errorf("session close -> %v; want nil, which is the honest answer", IDs(got))
+	}
+}
+
+func TestOutputIsSortedAndDeduplicated(t *testing.T) {
+	// "id" maps to two techniques, and the kind adds a third.
+	got := Map(Observation{Kind: event.KindSessionExec, Command: "id"})
+	ids := IDs(got)
+	if len(ids) < 3 {
+		t.Fatalf("got %v; expected at least three techniques", ids)
+	}
+	if !sort.StringsAreSorted(ids) {
+		t.Errorf("ids are not sorted: %v", ids)
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			t.Errorf("duplicate id %s in %v", id, ids)
+		}
+		seen[id] = true
+	}
+}
+
+func TestCommandParsingIgnoresCaseAndPadding(t *testing.T) {
+	a := IDs(Map(Observation{Kind: event.KindSessionExec, Command: "  WHOAMI  "}))
+	b := IDs(Map(Observation{Kind: event.KindSessionExec, Command: "whoami"}))
+	if strings.Join(a, ",") != strings.Join(b, ",") {
+		t.Errorf("%v != %v: padding or case changed the mapping", a, b)
+	}
+}
+
+func TestEmptyObservationIsSafe(t *testing.T) {
+	if got := Map(Observation{}); got != nil {
+		t.Errorf("empty observation -> %v; want nil", IDs(got))
+	}
+	if got := Map(Observation{Kind: event.KindSessionExec, Command: ""}); len(IDs(got)) != 1 {
+		t.Errorf("empty command -> %v; want just the shell technique", IDs(got))
+	}
+}
+
+func contains(hay []string, needle string) bool {
+	for _, h := range hay {
+		if h == needle {
+			return true
+		}
+	}
+	return false
+}
+
+// FuzzMapNeverPanics: the command string is attacker-authored.
+func FuzzMapNeverPanics(f *testing.F) {
+	f.Add("whoami", 1)
+	f.Add("cat /etc/shadow", 1)
+	f.Add("", 0)
+	f.Add("\xcd\xff", -3)
+	f.Add(strings.Repeat("cat ", 1000), 9999)
+
+	kinds := []event.Kind{
+		event.KindAuthAttempt, event.KindSessionExec, event.KindSessionInput,
+		event.KindSessionOpen, event.KindSessionClose, event.KindRequestDenied,
+		event.KindProtocolError,
+	}
+	f.Fuzz(func(t *testing.T, cmd string, n int) {
+		for _, k := range kinds {
+			got := Map(Observation{
+				Kind: k, Command: cmd, Reason: cmd, Phase: cmd,
+				Method: cmd, DistinctUsers: n,
+			})
+			ids := IDs(got)
+			if !sort.StringsAreSorted(ids) {
+				t.Fatalf("kind %s, cmd %q: ids not sorted: %v", k, cmd, ids)
+			}
+			seen := map[string]bool{}
+			for _, id := range ids {
+				if seen[id] {
+					t.Fatalf("kind %s, cmd %q: duplicate %s", k, cmd, id)
+				}
+				seen[id] = true
+			}
+		}
+	})
+}

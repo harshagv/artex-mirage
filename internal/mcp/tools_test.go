@@ -309,11 +309,20 @@ func unfence(t *testing.T, text string) map[string]any {
 	return out
 }
 
+// extractNonce pulls the per-response nonce out of a fenced result. The
+// fence's own invariants are tested in internal/untrusted; here the nonce is
+// only needed to find the payload.
 func extractNonce(t *testing.T, text string) string {
 	t.Helper()
-	nonce := nonceOf(text)
-	if nonce == "" {
+	marker := "<<<" + fenceOpen + " "
+	i := strings.Index(text, marker)
+	if i < 0 {
 		t.Fatalf("no opening fence in:\n%s", text)
 	}
-	return nonce
+	rest := text[i+len(marker):]
+	j := strings.Index(rest, ">>>")
+	if j < 0 {
+		t.Fatal("malformed opening fence")
+	}
+	return rest[:j]
 }
