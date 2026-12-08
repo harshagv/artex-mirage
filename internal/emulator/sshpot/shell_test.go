@@ -80,7 +80,7 @@ func TestShellNeverEchoesHostPaths(t *testing.T) {
 	// mention a path that only exists on a developer's machine.
 	for _, cmd := range knownCommands() {
 		out, _ := sh.respond(cmd)
-		for _, leak := range []string{"/Users/", "harshagv", "artex-deception", "/private/tmp"} {
+		for _, leak := range []string{"/Users/", "harshagv", "artex-mirage", "/private/tmp"} {
 			if strings.Contains(out, leak) {
 				t.Errorf("%q leaked %q in its output: %q", cmd, leak, out)
 			}

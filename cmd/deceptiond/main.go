@@ -19,9 +19,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/harshagv/artex-deception/internal/emulator/sshpot"
-	"github.com/harshagv/artex-deception/internal/event"
-	"github.com/harshagv/artex-deception/internal/evidence"
+	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
+	"github.com/harshagv/artex-mirage/internal/event"
+	"github.com/harshagv/artex-mirage/internal/evidence"
 )
 
 func main() {

@@ -1,4 +1,4 @@
-# artex-deception
+# artex-mirage
 
 A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes

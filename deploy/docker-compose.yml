@@ -15,7 +15,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     # Pin to a digest before any real deployment.
-    image: artex-deception/deceptiond:local
+    image: artex-mirage/deceptiond:local
     restart: unless-stopped
 
     # Only the honeypot port is published. Bind it to the interface you intend

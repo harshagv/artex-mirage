@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/harshagv/artex-deception/internal/event"
+	"github.com/harshagv/artex-mirage/internal/event"
 )
 
 // recorder is an in-memory evidence sink.

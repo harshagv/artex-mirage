@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harshagv/artex-deception/internal/event"
+	"github.com/harshagv/artex-mirage/internal/event"
 )
 
 func testEvent(line string) event.Event {

@@ -1,4 +1,4 @@
-module github.com/harshagv/artex-deception
+module github.com/harshagv/artex-mirage
 
 go 1.26
 

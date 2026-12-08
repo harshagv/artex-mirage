@@ -38,7 +38,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/harshagv/artex-deception/internal/event"
+	"github.com/harshagv/artex-mirage/internal/event"
 )
 
 // DefaultServerVersion is the identification string the emulator presents.

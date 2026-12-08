@@ -25,7 +25,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/harshagv/artex-deception/internal/event"
+	"github.com/harshagv/artex-mirage/internal/event"
 )
 
 // GenesisHash is the predecessor of the first record.
