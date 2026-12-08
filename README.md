@@ -59,7 +59,7 @@ export MIRAGE_MCP_TOKEN="$(openssl rand -hex 32)"
 ```
 
 ```bash
-./bin/deceptiond -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822 -state-dir ./.state -head-file ./.state/head.json -accept-creds 'admin:Summer2026!'
+./bin/deceptiond -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822 -state-dir ./.state -head-file ./.state/head.json -accept-creds 'admin:Autumn2026'
 ```
 
 Then drive the handshake the way ARTEX does:
