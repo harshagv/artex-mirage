@@ -1,0 +1,68 @@
+# Isolation posture for the deception emulators.
+#
+# UNVERIFIED: this file has never been run. Docker is not installed on the
+# development host, so the container boundary described here is designed but
+# not demonstrated. Treat every claim below as intent until `make verify-docker`
+# passes. See docs/ARCHITECTURE.md, "What is not yet proven".
+#
+# The emulator's own safety does not depend on the container -- it executes
+# nothing, enforced by a test -- but the container is the second layer, and a
+# honeypot should not be run on one layer.
+
+services:
+  deceptiond:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    # Pin to a digest before any real deployment.
+    image: artex-deception/deceptiond:local
+    restart: unless-stopped
+
+    # Only the honeypot port is published. Bind it to the interface you intend
+    # to expose; 0.0.0.0 here is explicit rather than accidental.
+    ports:
+      - "0.0.0.0:2222:2222/tcp"
+
+    # The emulator makes no outbound connections. An egress route is the
+    # difference between a honeypot and a staging post, so it is removed:
+    # `internal: true` on the network means no NAT to the outside world.
+    networks:
+      - potnet
+
+    # Writable state is one named volume and nothing else.
+    read_only: true
+    volumes:
+      - evidence:/var/lib/deceptiond
+    tmpfs:
+      - /tmp:size=1m,mode=1777
+
+    # The process needs no capabilities at all: it binds an unprivileged port
+    # and reads and writes one directory.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 256m
+    cpus: 0.50
+
+    # Reject the container if it is ever built or run as root.
+    user: "65532:65532"
+
+    healthcheck:
+      # The binary verifies its own evidence chain; a broken chain is a
+      # reportable condition, not just a log line.
+      test: ["CMD", "/usr/local/bin/deceptiond", "-verify", "/var/lib/deceptiond/evidence.jsonl"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
+networks:
+  potnet:
+    # No route off the host. This is the control that stops a future emulator
+    # bug from becoming outbound traffic.
+    internal: true
+
+volumes:
+  evidence:
