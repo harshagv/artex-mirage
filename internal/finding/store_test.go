@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/harshagv/artex-mirage/internal/teams"
 )
@@ -347,5 +348,110 @@ func TestLogIsNotWorldReadable(t *testing.T) {
 	}
 	if perm := info.Mode().Perm(); perm != 0o600 {
 		t.Errorf("mode = %v; want 0600", perm)
+	}
+}
+
+// TestInvalidUTF8InAFindingDoesNotBrickTheLog covers a defect found while
+// testing the chain primitive.
+//
+// Reproduction steps quote the attacker's own command lines, which are
+// arbitrary bytes. chainlog.Hash is only round-trip stable for valid UTF-8,
+// so before the fix a single non-UTF-8 byte wrote a record that failed its own
+// verification -- and because Open refuses a broken chain, the finding log
+// could never be opened again. One byte an attacker chose, relayed by an
+// agent doing its job, permanently disabled the finding store.
+func TestInvalidUTF8InAFindingDoesNotBrickTheLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "findings.jsonl")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	o := goodOpened()
+	o.Reproduction = []string{"run \xcd\xff /tmp/implant", "then \xff\xfe"}
+	o.Summary = "payload: \x80\x81"
+	id, err := s.Submit(teams.RoleResearch, o)
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if _, err := s.Advance(id, teams.RoleResearch, teams.MsgDiscoveryReport, "note \xcd"); err != nil {
+		t.Fatalf("Advance: %v", err)
+	}
+	s.Close()
+
+	// The chain must verify, and the log must reopen.
+	n, err := VerifyFile(path)
+	if err != nil {
+		t.Fatalf("chain broken after %d records: %v", n, err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("the log could not be reopened: %v", err)
+	}
+	defer reopened.Close()
+
+	f, ok := reopened.Get(id)
+	if !ok {
+		t.Fatal("finding lost")
+	}
+	// The finding survives, flagged, with the text made safe.
+	for _, step := range f.Opened.Reproduction {
+		if !utf8.ValidString(step) {
+			t.Errorf("reproduction step is still invalid UTF-8: %q", step)
+		}
+	}
+	if !utf8.ValidString(f.Opened.Summary) {
+		t.Error("summary is still invalid UTF-8")
+	}
+	// And it is still recognisably the attacker's command, not discarded.
+	if !strings.Contains(f.Opened.Reproduction[0], "/tmp/implant") {
+		t.Errorf("the step was mangled beyond use: %q", f.Opened.Reproduction[0])
+	}
+}
+
+func TestSanitisationIsRecordedInTheLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "findings.jsonl")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	o := goodOpened()
+	o.Reproduction = []string{"\xcd"}
+	if _, err := s.Submit(teams.RoleResearch, o); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	// A clean finding must not be flagged.
+	if _, err := s.Submit(teams.RoleResearch, goodOpened()); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	s.Close()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("log holds %d records; want 2", len(lines))
+	}
+	if !strings.Contains(lines[0], `"sanitised":true`) {
+		t.Error("the record holding invalid UTF-8 is not flagged as sanitised")
+	}
+	if strings.Contains(lines[1], `"sanitised"`) {
+		t.Error("a clean record was flagged as sanitised")
+	}
+}
+
+func TestSanitiseDoesNotEditTheCallersOpened(t *testing.T) {
+	s, _ := newStore(t)
+	o := goodOpened()
+	o.Reproduction = []string{"\xcd\xff"}
+	before := o.Reproduction[0]
+
+	if _, err := s.Submit(teams.RoleResearch, o); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if o.Reproduction[0] != before {
+		t.Errorf("the caller's slice was edited: %q became %q", before, o.Reproduction[0])
 	}
 }

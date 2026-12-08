@@ -58,8 +58,11 @@ fuzz:
 	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz '^FuzzParseStringPayload$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/evidence/ -run XXX -fuzz '^FuzzPreserveRawBytes$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/evidence/ -run XXX -fuzz '^FuzzAppendPreservesBytes$$' -fuzztime $(FUZZTIME)
-	$(GO) test ./internal/mcp/ -run XXX -fuzz '^FuzzFence$$' -fuzztime $(FUZZTIME)
-	$(GO) test ./internal/mcp/ -run XXX -fuzz '^FuzzFenceJSON$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/untrusted/ -run XXX -fuzz '^FuzzFence$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/untrusted/ -run XXX -fuzz '^FuzzFenceJSON$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/chainlog/ -run XXX -fuzz '^FuzzHash$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/attack/ -run XXX -fuzz '^FuzzMapNeverPanics$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/message/ -run XXX -fuzz '^FuzzFencedNeverLeaksAnObservation$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run

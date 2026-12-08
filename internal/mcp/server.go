@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/harshagv/artex-mirage/internal/finding"
 )
 
 // Protocol versions this server speaks, newest first.
@@ -34,8 +36,13 @@ type Config struct {
 	// there is no unauthenticated mode to misconfigure.
 	Token string
 
-	// EvidencePath is the log the tools read.
+	// EvidencePath is the log the read-only tools read.
 	EvidencePath string
+
+	// Findings, when set, enables the finding tools. It is optional so a
+	// deployment can serve observations without exposing any writer at all:
+	// the smallest surface is the default, and the first writer is opted into.
+	Findings *finding.Store
 
 	// ServerName and Version appear in the initialize result.
 	ServerName string
@@ -50,6 +57,7 @@ type Config struct {
 // Server is an MCP Streamable HTTP endpoint.
 type Server struct {
 	cfg      Config
+	findings *finding.Store
 	tokenRaw []byte
 
 	mu       sync.Mutex
@@ -81,6 +89,7 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	return &Server{
 		cfg:      cfg,
+		findings: cfg.Findings,
 		tokenRaw: []byte(cfg.Token),
 		sessions: map[string]time.Time{},
 	}, nil

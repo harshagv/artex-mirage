@@ -14,10 +14,32 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 )
 
 // GenesisHash is the predecessor of the first record in any chain.
 const GenesisHash = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// RoundTripSafe returns s with invalid UTF-8 replaced, and whether it changed.
+//
+// Hash is only round-trip stable for payloads that are already valid UTF-8.
+// encoding/json replaces invalid bytes with U+FFFD on the way out, so a value
+// hashed on write differs from the value read back, and the record verifies as
+// tampered. A log containing one such record cannot be reopened at all,
+// because Open refuses a broken chain -- which turns a single byte of
+// attacker-controlled input into a permanent denial of service on the log.
+//
+// Callers must pass values through this before hashing anything that came from
+// a socket, and must preserve the original bytes elsewhere if they matter. The
+// evidence log keeps a base64 companion; the finding log cites the evidence
+// record instead, since the exact bytes already live there.
+func RoundTripSafe(s string) (string, bool) {
+	if utf8.ValidString(s) {
+		return s, false
+	}
+	return strings.ToValidUTF8(s, "\uFFFD"), true
+}
 
 // Hash commits to a record's position and its payload:
 //

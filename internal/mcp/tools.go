@@ -5,12 +5,18 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 )
 
-// The tool surface is read-only. The honeypot is the authority on what it
-// observed; ARTEX is a consumer of that record. A write tool here would mean
-// an agent could edit evidence, which would make the hash chain pointless.
+// The evidence tools are read-only. The honeypot is the authority on what it
+// observed; ARTEX is a consumer of that record. A write tool over evidence
+// would make the hash chain pointless, so there is none, and there is no code
+// path from any tool to the evidence log's writer.
+//
+// The finding tools in findings.go do write -- to the finding log, and only
+// there. That boundary is why findings live in a separate store rather than as
+// another event kind.
 //
 // Names are stable: they become part of ARTEX's prompt surface as
 // mcp__<server>__<tool>, so renaming one is a breaking change.
@@ -22,7 +28,7 @@ const (
 )
 
 func (s *Server) toolDescriptors() []toolDescriptor {
-	return []toolDescriptor{
+	out := []toolDescriptor{
 		{
 			Name: "list_sessions",
 			Description: "List honeypot sessions, most recent first. Returns a " +
@@ -86,7 +92,28 @@ func (s *Server) toolDescriptors() []toolDescriptor {
 			},
 		},
 	}
+	// The finding tools are advertised only when a finding store is
+	// configured. Advertising a tool that always errors teaches an agent to
+	// retry something that cannot work.
+	if s.findings != nil {
+		out = append(out, s.findingDescriptors()...)
+	} else {
+		// map_attack needs no store: it is a pure function over an
+		// observation, and useful on its own.
+		for _, d := range s.findingDescriptors() {
+			if d.Name == "map_attack" {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
 }
+
+// eventKind converts a tool argument to an event kind. An unrecognised kind
+// is passed through rather than rejected: attack.Map returns nothing for it,
+// which is a more useful answer than an error for a caller probing the
+// mapping.
+func eventKind(s string) event.Kind { return event.Kind(s) }
 
 func (s *Server) handleToolCall(w http.ResponseWriter, req request) {
 	var params callToolParams
@@ -114,6 +141,16 @@ func (s *Server) dispatch(params callToolParams) (toolResult, error) {
 		return s.toolGetSession(params.Arguments)
 	case "verify_evidence":
 		return s.toolVerifyEvidence()
+	case "list_findings":
+		return s.toolListFindings(params.Arguments)
+	case "get_finding":
+		return s.toolGetFinding(params.Arguments)
+	case "submit_finding":
+		return s.toolSubmitFinding(params.Arguments)
+	case "advance_finding":
+		return s.toolAdvanceFinding(params.Arguments)
+	case "map_attack":
+		return s.toolMapAttack(params.Arguments)
 	default:
 		return toolResult{}, fmt.Errorf("%w: %q", errUnknownTool, params.Name)
 	}

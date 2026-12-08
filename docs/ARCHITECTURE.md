@@ -24,7 +24,7 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0 + P1)
+## Current shape (P0 + P1 + P1b)
 
 ```
                         ┌──────────────────────────────┐
@@ -56,22 +56,68 @@ rebuilt rather than reused; that trade was made deliberately.
                         ┌──────────────────────────────┐
                         │  internal/mcp                │
                         │  Streamable HTTP, bearer auth│
-                        │  3 read-only tools           │
+                        │  8 tools: 4 read, 2 write,   │
+                        │  1 verify, 1 pure mapping    │
                         │  nonce-fenced untrusted data │
-                        └──────────────┬───────────────┘
-                                       │ ARTEX is the *client*
-                                       ▼
-                                   ARTEX agents
+                        └───────┬──────────────┬───────┘
+                                │              │ ARTEX is the *client*
+                                ▼              ▼
+              ┌──────────────────────────┐  ARTEX agents
+              │  internal/finding        │  (research / qa /
+              │  lifecycle + chained log │   remediation / operator)
+              └────────────┬─────────────┘
+                           ▼
+                   findings.jsonl (0600)
+
+  internal/teams    — roles, the 12 message types, who may emit what
+  internal/message  — envelopes, per-payload validation, fencing
+  internal/attack   — observation → ATT&CK technique IDs
+  internal/chainlog — the one chain-hash definition both logs use
 ```
 
-The MCP path is strictly one-way: the tools read the log, and nothing ARTEX
-sends can write to it, reach the emulator, or start a process. The emulator and
-the MCP endpoint share only a file.
+The read path is still strictly one-way: nothing ARTEX sends can reach the
+emulator or start a process. P1b adds exactly one write surface — the finding
+log — and it is append-only, chained, and refuses any transition outside the
+lifecycle table. The emulator and the MCP endpoint still share only files.
+
+Two tools write: `submit_finding` and `advance_finding`. Both are enabled only
+when the operator passes `-findings-path`, so the smallest surface remains the
+default and the first writer is opted into rather than assumed.
 
 `internal/event` holds the observation model and deliberately carries no
 verdict fields. Classification is the research team's job; an emulator with a
 `malicious bool` would start deciding, and its decisions would be the first
 thing a reviewer had to distrust.
+
+## The finding lifecycle (P1b)
+
+One table drives it. There is no second place where a transition can be
+expressed, which is the point: a reviewer checks one map instead of auditing
+call sites.
+
+| From | Message | Emitted by | To |
+|---|---|---|---|
+| *(none)* | `FINDING_SUBMITTED` | research | DISCOVERY |
+| DISCOVERY | `TEST_REQUEST` | qa, operator | REPRODUCTION |
+| REPRODUCTION | `FINDING_VALIDATED` | qa | REMEDIATION |
+| REPRODUCTION | `TEST_RESULT` | qa | REJECTED *(terminal)* |
+| REMEDIATION | `REMEDIATION_SUBMITTED` | remediation | VERIFICATION |
+| VERIFICATION | `VERIFICATION_PASSED` | qa | REGRESSION_TESTING |
+| VERIFICATION | `VERIFICATION_FAILED` | qa | REMEDIATION |
+| REGRESSION_TESTING | `TEST_RESULT` | qa | ACCEPTANCE |
+| REGRESSION_TESTING | `REGRESSION_DETECTED` | qa | REMEDIATION |
+| ACCEPTANCE | `ISSUE_CLOSED` | operator | CLOSED *(terminal)* |
+
+`DISCOVERY_REPORT`, `REMEDIATION_REQUEST` and `VERIFICATION_REQUEST` are
+informational: they carry work between teams without moving the finding, because
+the state should change when work lands, not when it is asked for.
+
+Note what the *Emitted by* column does. Every verdict belongs to `qa` alone, so
+remediation cannot pass its own verification and research cannot validate its
+own finding — not by instruction, but because the store refuses the message.
+`REJECTED` and `CLOSED` are additions to the brief's six stages; the reasoning
+is in `docs/P1B-ASSUMPTIONS.md`, along with the storage deviation from the
+brief's PostgreSQL.
 
 ## The safety argument
 
@@ -168,6 +214,14 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | A rewritten evidence log is detectable | **Verified** — but only against a head stored out of the attacker's reach; see above |
 | Evidence survives byte-for-byte | **Verified, after a fix** — fuzzing found that `encoding/json` replaces invalid UTF-8 with U+FFFD, so a binary payload was being recorded as replacement characters under a valid hash. The store now keeps a base64 copy of any non-UTF-8 value; `FuzzAppendPreservesBytes` asserts the round trip |
 | MCP tools cannot write, execute, or reach the network | **Verified by construction** — the tool set is three readers over one file, and the forbidden-import guard covers the `internal/mcp` package too |
+| The lifecycle refuses every state/role combination outside the table | **Verified** — a test walks all 384 role × message × state combinations: 40 permitted, 344 refused |
+| A team cannot judge its own work | **Verified, and driven over the wire** — `remediation` emitting `VERIFICATION_PASSED` is refused by the store and by the running binary over MCP |
+| Team 3 cannot submit a remediation touching Team 1's tests | **Verified** — `RemediationSubmitted.Validate` rejects any `*_test.go` path |
+| A finding's evidence pin cannot be forged by the caller | **Verified** — `submit_finding` reads the evidence head itself; a test asserts a caller-supplied head is ignored |
+| Attacker bytes cannot brick the finding log | **Verified, after a fix I introduced** — `docs/P1B-ASSUMPTIONS.md` records it in full |
+| Finding state cannot disagree with finding history | **Verified by construction** — status is folded from the entries on open, never stored beside them |
+| A role claim on an MCP call is authentic | **NOT VERIFIED, and cannot be today** — one bearer token authenticates the ARTEX *deployment*, not each agent. A compromised ARTEX can claim any role. This is P2's job |
+| The ATT&CK mapping resolves against ARTEX's corpus | **Verified when `ARTEX_ATTACK_JSON` is set** — ID *and* technique name, because an ID resolving to the wrong technique is the failure that survives silently. The test skips loudly without the corpus |
 | ARTEX actually consumes this endpoint | **Not tested** — no ARTEX instance has been pointed at it. The contract is verified against ARTEX's client *code*, which is not the same as a live client |
 
 ## Planned phases
@@ -176,7 +230,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 |---|---|
 | **P0** | SSH emulator, event model, hash-chained evidence, Docker posture — **done** |
 | **P1** | MCP server, evidence reader, untrusted-data fencing, head export — **done** |
-| **P1b** | Finding schema, the spec's message types, ATT&CK mapping |
+| **P1b** | Finding schema and lifecycle, the 12 message types, role permission table, ATT&CK mapping, 5 finding tools — **done** |
 | **P2** | Capability-scoped team roles with separation of duties enforced, not requested |
 | **P3** | QA team: regression gate, coverage targets, release-readiness report |
 | **P4** | Research team: protocol fuzzing, differential testing against RFC behaviour |
@@ -203,3 +257,12 @@ Team 3 cannot edit a test to make it pass, because the path is not in its
 grant. Team 1's verification is therefore independent by construction rather
 than by assertion — which is the only version of "independent verification"
 worth the name.
+
+P1b delivers the *first half* of this: the message-level half. The emitter table
+in `internal/teams` means remediation cannot emit a verdict, and
+`RemediationSubmitted.Validate` means it cannot submit a change touching a test
+file. What is still missing is the half that makes the role claim itself
+trustworthy — per-agent credentials, so the server knows which agent is calling
+rather than taking its word. Until P2 lands, read every guarantee on this page
+as holding against an honest ARTEX running misbehaving agents, which is the
+realistic failure, and not against a compromised ARTEX.

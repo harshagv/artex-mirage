@@ -136,7 +136,7 @@ func preserveRawBytes(ev event.Event) event.Event {
 		// value read back would differ, and every such record would verify as
 		// tampered. Storing the sanitised string makes the record round-trip
 		// stable by construction; the exact bytes live in the base64 copy.
-		detail[k] = strings.ToValidUTF8(v, "\uFFFD")
+		detail[k], _ = chainlog.RoundTripSafe(v)
 		detail[k+rawSuffix] = base64.StdEncoding.EncodeToString([]byte(v))
 	}
 	ev.Detail = detail
@@ -181,6 +181,30 @@ func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.f.Close()
+}
+
+// HeadOf reports the number of records in a log and its chain head, without
+// opening the log for writing.
+//
+// It verifies on the way through, because reporting a head from a log whose
+// chain is already broken would hand the caller a pin that looks
+// authoritative and is not. A log that does not exist yet has the genesis
+// head and no records, which is a legitimate state to pin against.
+func HeadOf(path string) (uint64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, GenesisHash, nil
+		}
+		return 0, "", err
+	}
+	defer f.Close()
+
+	seq, head, err := verify(f)
+	if err != nil {
+		return seq, "", err
+	}
+	return seq, head, nil
 }
 
 // VerifyFile walks the log at path and returns the number of records verified.

@@ -64,21 +64,42 @@ Practical upshot, in order of preference:
 
 ## Tool surface
 
-Deliberately read-only. The honeypot is the authority on what it observed;
-ARTEX is a consumer.
+Eight tools. The honeypot is the authority on what it observed; ARTEX is a
+consumer of evidence and a participant in the finding lifecycle.
 
-| Tool | State | Purpose |
+| Tool | Kind | Purpose |
 |---|---|---|
-| `list_sessions` | **built** | paginated session summaries, `authenticated_only` filter |
-| `get_session` | **built** | one session's events in order, with per-record hashes |
-| `verify_evidence` | **built** | chain integrity for the whole log |
-| `list_findings` | P1b | findings raised against the emulator |
-| `submit_finding` | P1b | Team 2 lodges a structured finding |
+| `list_sessions` | read | paginated session summaries, `authenticated_only` filter |
+| `get_session` | read | one session's events in order, with per-record hashes |
+| `verify_evidence` | verify | chain integrity for the whole evidence log |
+| `list_findings` | read | findings raised against the emulator, filterable by status |
+| `get_finding` | read | one finding with its full transition history |
+| `submit_finding` | **write** | Team 2 lodges a structured finding |
+| `advance_finding` | **write** | a team emits a lifecycle message against a finding |
+| `map_attack` | pure | observation → ATT&CK technique IDs, touches no state |
 
-Every tool shipped so far is a reader over one file. `submit_finding` will be
-the only writer, and it will write a finding record — never emulator code or
-test files. That boundary is the point: see the capability model in
-[ARCHITECTURE.md](ARCHITECTURE.md).
+The two writers append to the finding log and nothing else — never emulator
+code, never test files. Both are advertised **only** when the operator passes
+`-findings-path`; with no finding store configured the surface is the five
+read/verify/pure tools, because advertising a tool that always errors teaches an
+agent to retry something that cannot work.
+
+What the writers cannot do is the part worth checking. `submit_finding` reads
+the evidence head itself rather than accepting one from the caller, so an agent
+cannot pin a finding to a head that never existed. `advance_finding` consults
+the role permission table, so remediation emitting `VERIFICATION_PASSED` is
+refused — and the refusal is logged at WARN, because a role acting outside its
+remit is a security event, not a typo. See the capability model in
+[ARCHITECTURE.md](ARCHITECTURE.md) and the limitation below.
+
+### The role on a call is a claim, not an identity
+
+One bearer token authenticates the ARTEX **deployment**. The `role` field on a
+tool call is supplied by the caller. So the separation of duties holds against
+an honest ARTEX running misbehaving agents — the realistic failure — and not
+against a compromised ARTEX, which can claim `role: "qa"` and pass its own
+verification. Per-agent credentials are P2. This is stated here rather than
+left implicit because it is the first question a reviewer should ask.
 
 Two choices in the implementation are worth stating, because both were forced
 by ARTEX's own client rather than chosen for elegance:
@@ -96,14 +117,23 @@ export MIRAGE_MCP_TOKEN="$(openssl rand -hex 32)"
 deceptiond -ssh-addr 0.0.0.0:2222 \
            -mcp-addr 10.0.0.5:8822 \
            -state-dir /var/lib/deceptiond \
-           -head-file /var/lib/deceptiond/head.json
+           -head-file /var/lib/deceptiond/head.json \
+           -findings-path /var/lib/deceptiond/findings.jsonl
 ```
 
 The token is read **only** from `MIRAGE_MCP_TOKEN`, never a flag: command lines
 are readable through `ps` by every local account. The server refuses to start
 with no token, or one under 16 characters — it serves recorded attacker
 sessions, including captured passwords, so there is no unauthenticated mode to
-misconfigure. `-mcp-addr` is empty by default, so the endpoint is opt-in.
+misconfigure. `-mcp-addr` is empty by default, so the endpoint is opt-in, and
+`-findings-path` is empty by default, so the write surface is too. Both logs are
+verifiable offline without the server running:
+
+```bash
+deceptiond -verify /var/lib/deceptiond/evidence.jsonl \
+           -check-head /var/lib/deceptiond/head.json \
+           -findings-path /var/lib/deceptiond/findings.jsonl
+```
 
 On the ARTEX side the row points at `http://10.0.0.5:8822/mcp` with
 `Authorization: Bearer <token>`. Both `/` and `/mcp` are mounted, because
@@ -146,7 +176,7 @@ is entirely the honeypot's own and contains nothing a client authored.
 
 ## What ARTEX gives us for free
 
-Nothing is copied, but two things are worth reading before P1:
+Nothing is copied, but two things are worth reading:
 
 - `sandbox/artexpot_regression_test.go` documents the artifact classes that the
   **ArtexPot** research (NebuSec, November 2026) used to reach code execution
@@ -154,6 +184,17 @@ Nothing is copied, but two things are worth reading before P1:
   pickle, a `.pth` file, a package install and a vendored SDK. That is a
   ready-made checklist of what a deception service must never hand back to an
   agent that scrapes it.
-- `knowledge/data/attack.json` is a MITRE ATT&CK corpus. P1b maps observations
-  to technique IDs; the mapping table should agree with that file's IDs rather
-  than inventing its own.
+- `knowledge/data/attack.json` is an ATT&CK corpus. `internal/attack` maps
+  observations to its technique IDs, and the test checks the technique *name*
+  as well as the ID, because an ID that resolves to a different technique than
+  intended is the failure mode that survives silently.
+
+  **It is not upstream ATT&CK.** Measured against the shipped file: 706
+  entries, technique numbers running to T1700, tactics named `stealth` and
+  `defense-impairment` rather than `defense-evasion`, and no T1562 at all —
+  T1562.001 "Disable or Modify Tools" is **T1685** there. Its `sha256` field is
+  upstream provenance, not a self-hash. A mapping written from memory of
+  upstream ATT&CK would therefore produce IDs ARTEX cannot resolve.
+  `TestCorpusIsNotTheAttackWeRemember` pins the divergence so a future reader
+  cannot mistake it for a typo, and the resolution test skips loudly rather
+  than silently when `ARTEX_ATTACK_JSON` is unset.

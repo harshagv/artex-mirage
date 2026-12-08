@@ -43,6 +43,11 @@ type Entry struct {
 	To        Status            `json:"to,omitempty"`
 	Opened    *Opened           `json:"opened,omitempty"`
 	Text      string            `json:"text,omitempty"`
+
+	// Sanitised records that some text in this entry was not valid UTF-8 and
+	// was replaced. The exact bytes are not lost: they are in the evidence
+	// log, under the finding's pin, where the store keeps a base64 copy.
+	Sanitised bool `json:"sanitised,omitempty"`
 }
 
 // Record is an entry plus its position in the chain.
@@ -221,7 +226,7 @@ func (s *Store) Advance(id string, actor teams.Role, mt teams.MessageType, text 
 // State is folded only after the record is on disk and fsynced, so a write
 // that fails leaves in-memory state matching the log rather than ahead of it.
 func (s *Store) appendLocked(e Entry) error {
-	rec := Record{Seq: s.seq + 1, PrevHash: s.lastHash, Entry: e}
+	rec := Record{Seq: s.seq + 1, PrevHash: s.lastHash, Entry: sanitiseEntry(e)}
 	hash, err := chainlog.Hash(rec.Seq, rec.PrevHash, rec.Entry)
 	if err != nil {
 		return err
@@ -239,12 +244,65 @@ func (s *Store) appendLocked(e Entry) error {
 		return fmt.Errorf("sync record: %w", err)
 	}
 
-	if err := s.apply(e); err != nil {
+	// The sanitised entry is folded, not the caller's: in-memory state must
+	// match what the log holds, or Get would return text the chain does not
+	// cover.
+	if err := s.apply(rec.Entry); err != nil {
 		return fmt.Errorf("record %d is on disk but could not be applied: %w", rec.Seq, err)
 	}
 	s.seq = rec.Seq
 	s.lastHash = rec.Hash
 	return nil
+}
+
+// sanitiseEntry makes an entry safe to hash.
+//
+// Findings quote the honeypot's recorded traffic -- a reproduction step is an
+// attacker's own command line, relayed by an agent. Those bytes are arbitrary,
+// and chainlog.Hash is only round-trip stable for valid UTF-8: a record
+// holding invalid bytes fails its own verification when read back, and Open
+// then refuses the whole log. That turns one byte an attacker chose into a
+// permanent denial of service on the finding log, reachable from the
+// honeypot's socket.
+//
+// So every free-text field is made round-trip safe before hashing, and the
+// entry records that it happened. Nothing is lost: the verbatim bytes are in
+// the evidence log under this finding's pin, which is where a reader should
+// look for them anyway.
+func sanitiseEntry(e Entry) Entry {
+	var changed bool
+	fix := func(v string) string {
+		out, did := chainlog.RoundTripSafe(v)
+		changed = changed || did
+		return out
+	}
+	fixAll := func(in []string) []string {
+		if in == nil {
+			return nil
+		}
+		out := make([]string, len(in))
+		for i, v := range in {
+			out[i] = fix(v)
+		}
+		return out
+	}
+
+	e.Text = fix(e.Text)
+	e.FindingID = fix(e.FindingID)
+	if e.Opened != nil {
+		// Copied, so a caller's struct is not edited underneath it.
+		o := *e.Opened
+		o.Title = fix(o.Title)
+		o.Summary = fix(o.Summary)
+		o.Component = fix(o.Component)
+		o.Techniques = fixAll(o.Techniques)
+		o.Reproduction = fixAll(o.Reproduction)
+		o.Evidence.SessionIDs = fixAll(o.Evidence.SessionIDs)
+		o.Evidence.Head = fix(o.Evidence.Head)
+		e.Opened = &o
+	}
+	e.Sanitised = e.Sanitised || changed
+	return e
 }
 
 // Get returns a copy of one finding.

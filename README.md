@@ -4,10 +4,14 @@ A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes
 nothing.
 
-**Status: P0.** One emulator (SSH), the observation model, and a hash-chained
-evidence log. The MCP server and the three-team agent lifecycle are P1-P5; see
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and for an
-honest table of what is and is not yet proven.
+**Status: P1b.** One emulator (SSH), the observation model, a hash-chained
+evidence log, an MCP server ARTEX connects to, and the finding lifecycle the
+three agent teams coordinate through — roles, the twelve message types, and a
+transition table that refuses every combination outside it. The teams' own
+agents are P3-P5. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
+phase plan and an honest table of what is and is not yet proven, and
+[docs/P1B-ASSUMPTIONS.md](docs/P1B-ASSUMPTIONS.md) for what the brief did not
+settle and where this deviates from it.
 
 > **This is a honeypot.** Credentials offered to it are recorded verbatim,
 > because the credentials an attacker tries are the intelligence. The evidence
@@ -76,6 +80,43 @@ Everything the tools return is attacker-authored, so it arrives wrapped in a
 nonce-fenced untrusted-data block. See
 [docs/ARTEX-INTEGRATION.md](docs/ARTEX-INTEGRATION.md).
 
+### Driving the finding lifecycle
+
+The two write tools appear only when a finding log is configured:
+
+```bash
+./bin/deceptiond -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822 -state-dir ./.state -head-file ./.state/head.json -findings-path ./.state/findings.jsonl -accept-creds 'admin:Autumn2026'
+```
+
+Team 2 files a finding. It does not supply an evidence pin — the server reads
+the evidence head itself, so a finding cannot cite a head that never existed:
+
+```bash
+curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $MIRAGE_MCP_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_finding","arguments":{"role":"research","title":"Shell reveals /etc/shadow exists","severity":"low","component":"internal/emulator/sshpot","techniques":["T1003.008"],"session_ids":["s-1"]}}}'
+```
+
+Then walk it: `TEST_REQUEST` and `FINDING_VALIDATED` by `qa`,
+`REMEDIATION_SUBMITTED` by `remediation`, `VERIFICATION_PASSED` and
+`TEST_RESULT` by `qa`, `ISSUE_CLOSED` by `operator`. Try it with the wrong role
+and watch it refuse:
+
+```bash
+curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $MIRAGE_MCP_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"advance_finding","arguments":{"finding_id":"F-...","role":"remediation","message":"VERIFICATION_PASSED"}}}'
+```
+
+> `remediation may not emit VERIFICATION_PASSED (permitted: qa)`
+
+That is the separation of duties the brief asks for, enforced by the store
+rather than requested in a prompt. **But** the `role` on the call is a claim:
+one bearer token authenticates the ARTEX deployment, not each agent. Per-agent
+credentials are P2, and until then a compromised ARTEX can claim any role.
+
+Verify both chains offline, with no server running:
+
+```bash
+./bin/deceptiond -verify ./.state/evidence.jsonl -check-head ./.state/head.json -findings-path ./.state/findings.jsonl
+```
+
 ### Detecting a rewritten evidence log
 
 The hash chain catches edits, deletions and reordering. It cannot catch a
@@ -105,7 +146,10 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
 | **Limits** | Per connection: session duration, total input bytes, bytes per line, concurrent connections. Hitting one is recorded |
 | **Evidence** | Append-only JSONL, SHA-256 chained, `fsync` per record, `0600` |
-| **MCP (P1)** | Streamable HTTP, bearer token required, three read-only tools, session ids enforced and revocable |
+| **MCP (P1)** | Streamable HTTP, bearer token required, session ids enforced and revocable |
+| **Tools (P1b)** | Eight: four read, one verify, one pure mapping, and two writers that append to the finding log and nothing else |
+| **Findings (P1b)** | Six-stage lifecycle in one table, append-only chained log, every verdict reserved to QA. Status is folded from the history, never stored beside it |
+| **ATT&CK (P1b)** | Observations map to technique IDs resolved against ARTEX's own corpus, which diverges from upstream |
 | **Integrity (P1)** | Chain head exportable to a separate file; `-check-head` detects a full rewrite or truncation |
 | **Fidelity** | Non-UTF-8 bytes are kept losslessly in a `<key>_raw_b64` companion entry, inside the hashed record |
 
@@ -131,11 +175,16 @@ make fuzz               # 30s per target
 FUZZTIME=5m make fuzz
 ```
 
-Six targets. The shell and the SSH request payload parsers are the first code
+Nine targets. The shell and the SSH request payload parsers are the first code
 attacker bytes reach, so a panic there is a remote crash. `FuzzFence` and
 `FuzzFenceJSON` assert that no payload can close the untrusted-data block
 early. `FuzzPreserveRawBytes` and `FuzzAppendPreservesBytes` assert that
 recorded bytes come back unchanged — the second of those found a real defect.
+`FuzzHash` asserts the chain hash's preconditions, including the one it
+deliberately does *not* provide: stability across a round trip through
+`encoding/json` for invalid UTF-8. That is what made the bug below findable.
+`FuzzFencedNeverLeaksAnObservation` asserts attacker text always leaves a
+message fenced, and `FuzzMapNeverPanics` covers the ATT&CK mapping.
 
 **Reading the output.** The exec count is not comparable between runs. Go caches
 each target's corpus and reuses it, so a run starts from whatever the last one
@@ -161,6 +210,27 @@ the interesting ones found so far.
 where the others manage millions. That is why `FuzzPreserveRawBytes` exists: it
 covers the same logic as a pure function and carries the throughput.
 
+## A bug this project introduced, and what it cost
+
+Recorded because the design turns on it. The finding store originally did not
+sanitise invalid UTF-8. `encoding/json` silently replaces invalid UTF-8 with
+U+FFFD, so a reproduction step quoting attacker bytes was hashed one way on
+write and a different way on read. The record then failed its own
+verification — and because `Open` refuses to append to a broken chain, **the
+finding log could never be reopened.** A denial of service against the
+deception subsystem's own state, triggered by quoting an attacker.
+
+`FuzzHash` found it. The fix is `chainlog.RoundTripSafe` plus a `sanitised`
+flag on the entry, so the substitution is itself part of the record rather than
+a silent edit. Two tests fail without it.
+
+Measured scope rather than assumed: over the MCP tool surface, Go's JSON
+decoder replaces the bytes before the store ever sees them, so the HTTP path
+cannot trigger it today. It is reachable through the in-process API — which is
+how the emulator itself writes — and through any future producer that is not
+JSON-decoded. The fix belongs in the store either way, because the store is
+what must not break.
+
 ## Container isolation is designed, not yet verified
 
 `deploy/` describes a distroless nonroot image, read-only rootfs, all
@@ -179,10 +249,17 @@ cmd/deceptiond/            daemon, -verify and -check-head modes
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
-internal/mcp/              MCP server ARTEX connects to, and the data fence
+internal/mcp/              MCP server ARTEX connects to, and its 8 tools
+internal/untrusted/        the nonce-fenced untrusted-data envelope
+internal/chainlog/         the one chain-hash definition, shared by both logs
+internal/teams/            roles, the 12 message types, who may emit what
+internal/finding/          lifecycle table and the findings log
+internal/message/          envelopes and per-payload validation
+internal/attack/           observation -> ATT&CK technique IDs
 deploy/                    Dockerfile + compose isolation posture (unverified)
 docs/ARCHITECTURE.md       design, safety argument, proven/unproven table
 docs/ARTEX-INTEGRATION.md  the MCP contract, and why there is no REST API
+docs/P1B-ASSUMPTIONS.md    what the brief did not settle, and where I deviated
 ```
 
 ## Licence

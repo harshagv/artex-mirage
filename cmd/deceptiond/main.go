@@ -24,6 +24,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
+	"github.com/harshagv/artex-mirage/internal/finding"
 	"github.com/harshagv/artex-mirage/internal/mcp"
 )
 
@@ -53,6 +54,7 @@ func run() error {
 		creds       = flag.String("accept-creds", "", "comma-separated user:password pairs accepted immediately")
 		mcpAddr     = flag.String("mcp-addr", "", "listen address for the MCP evidence server (empty disables it); the token comes from "+tokenEnv)
 		headFile    = flag.String("head-file", "", "path to export the evidence chain head to (empty disables it); keep it off-host to detect a rewrite")
+		findingsLog = flag.String("findings-path", "", "path to the finding log (empty disables the finding tools, leaving the MCP surface read-only)")
 		verifyLog   = flag.String("verify", "", "verify an existing evidence log and exit")
 		checkHead   = flag.String("check-head", "", "with -verify: also check the log against this exported head")
 	)
@@ -73,6 +75,13 @@ func run() error {
 				return fmt.Errorf("exported head disagrees with the log: %w", err)
 			}
 			fmt.Printf("exported head OK: %s matches the log\n", *checkHead)
+		}
+		if *findingsLog != "" {
+			fn, err := finding.VerifyFile(*findingsLog)
+			if err != nil {
+				return fmt.Errorf("finding chain is broken after %d records: %w", fn, err)
+			}
+			fmt.Printf("findings OK: %d records, chain intact\n", fn)
 		}
 		return nil
 	}
@@ -111,11 +120,27 @@ func run() error {
 
 	// Built before anything listens, so a misconfigured MCP server is a
 	// startup failure rather than a surprise once traffic is arriving.
-	var mcpSrv *http.Server
-	if *mcpAddr != "" {
-		mcpSrv, err = buildMCPServer(*mcpAddr, logPath, logger)
+	// The finding log is opened before anything listens, so a broken chain
+	// is a startup failure rather than a tool error under load.
+	var findings *finding.Store
+	if *findingsLog != "" {
+		findings, err = finding.Open(*findingsLog)
 		if err != nil {
 			return err
+		}
+		defer findings.Close()
+		fseq, fhead := findings.Head()
+		logger.Info("finding log opened", "path", *findingsLog, "records", fseq, "chain_head", fhead[:16]+"...")
+	}
+
+	var mcpSrv *http.Server
+	if *mcpAddr != "" {
+		mcpSrv, err = buildMCPServer(*mcpAddr, logPath, findings, logger)
+		if err != nil {
+			return err
+		}
+		if findings == nil {
+			logger.Info("mcp surface is read-only: pass -findings-path to enable the finding tools")
 		}
 	}
 
@@ -191,7 +216,7 @@ func run() error {
 }
 
 // buildMCPServer wires the evidence log to an MCP endpoint ARTEX can call.
-func buildMCPServer(addr, logPath string, logger *slog.Logger) (*http.Server, error) {
+func buildMCPServer(addr, logPath string, findings *finding.Store, logger *slog.Logger) (*http.Server, error) {
 	token := os.Getenv(tokenEnv)
 	if strings.TrimSpace(token) == "" {
 		return nil, fmt.Errorf(
@@ -204,6 +229,7 @@ func buildMCPServer(addr, logPath string, logger *slog.Logger) (*http.Server, er
 	srv, err := mcp.NewServer(mcp.Config{
 		Token:        token,
 		EvidencePath: logPath,
+		Findings:     findings,
 		Logger:       logger,
 	})
 	if err != nil {
