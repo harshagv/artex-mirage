@@ -16,6 +16,7 @@ package evidence
 import (
 	"bufio"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/harshagv/artex-mirage/internal/event"
 )
@@ -95,11 +97,61 @@ func Open(path string) (*Store, error) {
 // The write is flushed with Sync before Append returns. A honeypot that
 // buffers evidence loses exactly the records that matter when the process is
 // killed, which is a plausible end to an interesting session.
+// rawSuffix marks the base64 companion of a detail value whose original bytes
+// could not survive JSON encoding.
+const rawSuffix = "_raw_b64"
+
+// preserveRawBytes keeps evidence lossless.
+//
+// Detail values come straight off a socket, so they are arbitrary bytes, not
+// text. encoding/json silently replaces every invalid UTF-8 byte with U+FFFD,
+// which means a binary payload or a non-UTF-8 command line would be recorded
+// as a row of replacement characters -- corrupted by the very component whose
+// job is to preserve it, with a valid hash over the corrupted version.
+//
+// Rather than reject or mangle it, the exact bytes are kept alongside in a
+// "<key>_raw_b64" entry. The chain hashes the result, so the preserved bytes
+// are covered by the same integrity guarantee as everything else.
+//
+// The event is copied: callers reuse their Detail maps, and an emulator is not
+// expecting the evidence log to edit them.
+func preserveRawBytes(ev event.Event) event.Event {
+	var needs bool
+	for _, v := range ev.Detail {
+		if !utf8.ValidString(v) {
+			needs = true
+			break
+		}
+	}
+	if !needs {
+		return ev
+	}
+
+	detail := make(map[string]string, len(ev.Detail)+1)
+	for k, v := range ev.Detail {
+		if utf8.ValidString(v) || strings.HasSuffix(k, rawSuffix) {
+			detail[k] = v
+			continue
+		}
+		// The sanitised form is stored, not the raw bytes. This matters for
+		// the chain, not only for tidiness: the hash is taken over
+		// json(event), and json replaces invalid bytes on the way out. Were
+		// the raw bytes left in the struct, the value hashed on write and the
+		// value read back would differ, and every such record would verify as
+		// tampered. Storing the sanitised string makes the record round-trip
+		// stable by construction; the exact bytes live in the base64 copy.
+		detail[k] = strings.ToValidUTF8(v, "\uFFFD")
+		detail[k+rawSuffix] = base64.StdEncoding.EncodeToString([]byte(v))
+	}
+	ev.Detail = detail
+	return ev
+}
+
 func (s *Store) Append(ev event.Event) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	rec := Record{Seq: s.seq + 1, PrevHash: s.lastHash, Event: ev}
+	rec := Record{Seq: s.seq + 1, PrevHash: s.lastHash, Event: preserveRawBytes(ev)}
 	hash, err := chainHash(rec.Seq, rec.PrevHash, rec.Event)
 	if err != nil {
 		return Record{}, err

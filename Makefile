@@ -32,10 +32,14 @@ cover:
 	$(GO) test -race -count=1 -coverprofile=coverage.out $(PKGS)
 	$(GO) tool cover -func=coverage.out | tail -1
 
-## fuzz the attacker-facing parsers
+## fuzz everything an attacker can reach: the protocol parsers, the evidence
+## round trip, and the untrusted-data fence
 fuzz:
-	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz FuzzShellRespond -fuzztime $(FUZZTIME)
-	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz FuzzParseStringPayload -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz '^FuzzShellRespond$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz '^FuzzParseStringPayload$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/evidence/ -run XXX -fuzz '^FuzzAppendPreservesBytes$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/mcp/ -run XXX -fuzz '^FuzzFence$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/mcp/ -run XXX -fuzz '^FuzzFenceJSON$$' -fuzztime $(FUZZTIME)
 
 build:
 	$(GO) build -trimpath -o bin/deceptiond ./cmd/deceptiond

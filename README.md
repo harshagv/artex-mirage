@@ -48,12 +48,54 @@ after three failures:
 ./bin/deceptiond -ssh-addr 127.0.0.1:2222 -state-dir ./.state -accept-after 3
 ```
 
+### Serving the evidence to ARTEX over MCP
+
+The MCP endpoint is off unless `-mcp-addr` is given, and it will not run
+without a token. The token comes only from the environment — never a flag,
+because command lines are readable through `ps`:
+
+```bash
+export MIRAGE_MCP_TOKEN="$(openssl rand -hex 32)"
+```
+
+```bash
+./bin/deceptiond -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822 -state-dir ./.state -head-file ./.state/head.json -accept-creds 'admin:Summer2026!'
+```
+
+Then drive the handshake the way ARTEX does:
+
+```bash
+curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $MIRAGE_MCP_TOKEN" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"artex","version":"0"}}}'
+```
+
+Note the warning it logs on a loopback bind: **ARTEX's SSRF guard refuses
+loopback MCP URLs by default**, so a real ARTEX instance needs an RFC1918
+address here. Loopback is for your own `curl`.
+
+Everything the tools return is attacker-authored, so it arrives wrapped in a
+nonce-fenced untrusted-data block. See
+[docs/ARTEX-INTEGRATION.md](docs/ARTEX-INTEGRATION.md).
+
+### Detecting a rewritten evidence log
+
+The hash chain catches edits, deletions and reordering. It cannot catch a
+rewrite of the whole file, because the head hash lives in that same file. So
+export the head and check against it:
+
+```bash
+./bin/deceptiond -verify ./.state/evidence.jsonl -check-head ./.state/head.json
+```
+
+With `-head-file` the daemon exports the head on start, every 30s, and at
+shutdown. **That only helps if the head leaves the host** — on the same disk,
+writable by the same user, it is a speed bump.
+
 ### If `go` commands fail with "modules disabled"
 
 This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 `on`, so prefer `make` over bare `go` commands, or export it yourself.
 
-## What P0 actually does
+## What it actually does
 
 | | |
 |---|---|
@@ -63,6 +105,9 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
 | **Limits** | Per connection: session duration, total input bytes, bytes per line, concurrent connections. Hitting one is recorded |
 | **Evidence** | Append-only JSONL, SHA-256 chained, `fsync` per record, `0600` |
+| **MCP (P1)** | Streamable HTTP, bearer token required, three read-only tools, session ids enforced and revocable |
+| **Integrity (P1)** | Chain head exportable to a separate file; `-check-head` detects a full rewrite or truncation |
+| **Fidelity** | Non-UTF-8 bytes are kept losslessly in a `<key>_raw_b64` companion entry, inside the hashed record |
 
 ## The one guarantee worth stating
 
@@ -103,10 +148,11 @@ test — but a honeypot should not run on one layer.
 ## Layout
 
 ```
-cmd/deceptiond/            daemon and -verify mode
+cmd/deceptiond/            daemon, -verify and -check-head modes
 internal/event/            observation model (no verdict fields, deliberately)
-internal/evidence/         append-only hash-chained log
+internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
+internal/mcp/              MCP server ARTEX connects to, and the data fence
 deploy/                    Dockerfile + compose isolation posture (unverified)
 docs/ARCHITECTURE.md       design, safety argument, proven/unproven table
 docs/ARTEX-INTEGRATION.md  the MCP contract, and why there is no REST API

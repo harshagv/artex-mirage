@@ -24,15 +24,15 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0)
+## Current shape (P0 + P1)
 
 ```
                         ┌──────────────────────────────┐
    SSH client ─────────▶│  internal/emulator/sshpot    │
    (attacker, scanner,  │                              │
-    or your own probe)  │  transport + connection       │
-                        │  auth simulation              │
-                        │  synthetic shell (table)      │
+    or your own probe)  │  transport + connection      │
+                        │  auth simulation             │
+                        │  synthetic shell (table)     │
                         └──────────────┬───────────────┘
                                        │ event.Event
                                        ▼
@@ -40,11 +40,33 @@ rebuilt rather than reused; that trade was made deliberately.
                         │  internal/evidence           │
                         │  append-only, hash-chained   │
                         │  JSONL, fsync per record     │
+                        └──────┬────────────────┬──────┘
+                               │                │
+                               ▼                ▼
+                    evidence.jsonl (0600)   head.json (0600)
+                               │            exported head, so a
+                               │            rewrite is detectable
+                               ▼
+                        ┌──────────────────────────────┐
+                        │  internal/evidence (reader)  │
+                        │  sessions, events, head check│
                         └──────────────┬───────────────┘
-                                       │
+                                       │ read-only
                                        ▼
-                             evidence.jsonl (0600)
+                        ┌──────────────────────────────┐
+                        │  internal/mcp                │
+                        │  Streamable HTTP, bearer auth│
+                        │  3 read-only tools           │
+                        │  nonce-fenced untrusted data │
+                        └──────────────┬───────────────┘
+                                       │ ARTEX is the *client*
+                                       ▼
+                                   ARTEX agents
 ```
+
+The MCP path is strictly one-way: the tools read the log, and nothing ARTEX
+sends can write to it, reach the emulator, or start a process. The emulator and
+the MCP endpoint share only a file.
 
 `internal/event` holds the observation model and deliberately carries no
 verdict fields. Classification is the research team's job; an emulator with a
@@ -92,10 +114,38 @@ because appending would bury the break under valid-looking links.
 
 **The limit, stated rather than hidden:** the chain detects edits, deletions
 and reordering. It does **not** stop an attacker who rewrites the file from the
-tampered point onward, because the head hash lives in the same file. Closing
-that needs the head published where the honeypot cannot write it — a separate
-host, a transparency log, or an operator's notebook. P1 adds periodic head
-export; until then this is a known gap, not a solved problem.
+tampered point onward, because the head hash lives in the same file.
+
+P1 narrows this with `-head-file`: the head `(seq, hash)` is exported on start,
+every 30s, and at shutdown, and `-verify -check-head` compares the two.
+`TestCheckHeadDetectsFullRewrite` is the proof — it rebuilds the entire log
+with one login outcome flipped, confirms the forged chain still passes
+`VerifyFile` (it does: the chain is internally consistent), and shows that only
+the exported head catches it. `TestCheckHeadDetectsTruncation` covers the same
+trick by deletion.
+
+### Bytes, not text
+
+Detail values come off a socket, so they are arbitrary bytes. `encoding/json`
+silently replaces every invalid UTF-8 byte with U+FFFD, which meant a binary or
+non-UTF-8 payload was recorded as a row of replacement characters — corrupted
+by the component whose job is to preserve it, and committed to the chain in
+that state. Fuzzing found it; `FuzzAppendPreservesBytes` now owns the property.
+
+`Append` keeps the exact bytes in a `<key>_raw_b64` companion entry and stores
+the sanitised string under the original key. Storing the sanitised form is not
+cosmetic: the hash is taken over `json(event)`, so leaving raw bytes in the
+struct would make the value hashed on write differ from the value read back,
+and every such record would verify as tampered. The base64 copy is inside the
+hashed record, so it carries the same integrity guarantee as the rest.
+
+**What remains open:** the export is only as good as where it lands. A head
+file on the same filesystem, writable by the same user, is a speed bump — an
+attacker who rewrites the log can rewrite the head beside it. The control is
+real only when the head goes somewhere the honeypot cannot reach: a different
+host, an append-only bucket, a transparency log, or an operator's notebook.
+That shipping step is deployment policy, not code, so this is narrowed rather
+than closed.
 
 ## What is not yet proven
 
@@ -111,14 +161,22 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | Race-free under concurrent use | **Verified** — `-race` in the default gate; it caught a real `Addr`/`Serve` race during P0 |
 | Container isolation, no egress, nonroot, read-only rootfs | **UNVERIFIED** — Docker is not installed on the development host. `deploy/` is designed but never run. Gate: `make verify-docker` |
 | Realism against a fingerprinting scanner | **Not tested** — no `nmap -sV`, no `ssh-audit` run yet. P0 presents a plausible banner and a stable host key; that is not the same as passing a scanner |
-| MCP integration with ARTEX | **Not built** — P1. Contract in [ARTEX-INTEGRATION.md](ARTEX-INTEGRATION.md) |
+| MCP wire contract matches ARTEX's client | **Verified** — tests assert the exact shapes read out of ARTEX's `mcphttp/client.go`, and the handshake was driven end-to-end with `curl` against the real binary |
+| MCP endpoint is unauthenticated-proof | **Verified** — no token, wrong token, bare token, and a token *prefix* are all refused; the server will not start without a token of at least 16 chars |
+| MCP session ids cannot be replayed after teardown | **Verified** — and this was a real bug found by driving the running binary: the session table was written but never read, so DELETE returned 204 while the id kept working. Three tests now fail without the fix |
+| Attacker text reaches ARTEX as data, not instructions | **Verified** — nonce-fenced; `TestClientCannotForgeTheFence` seeds a session whose input *is* the closing delimiter and shows it cannot escape |
+| A rewritten evidence log is detectable | **Verified** — but only against a head stored out of the attacker's reach; see above |
+| Evidence survives byte-for-byte | **Verified, after a fix** — fuzzing found that `encoding/json` replaces invalid UTF-8 with U+FFFD, so a binary payload was being recorded as replacement characters under a valid hash. The store now keeps a base64 copy of any non-UTF-8 value; `FuzzAppendPreservesBytes` asserts the round trip |
+| MCP tools cannot write, execute, or reach the network | **Verified by construction** — the tool set is three readers over one file, and the forbidden-import guard covers the `internal/mcp` package too |
+| ARTEX actually consumes this endpoint | **Not tested** — no ARTEX instance has been pointed at it. The contract is verified against ARTEX's client *code*, which is not the same as a live client |
 
 ## Planned phases
 
 | Phase | Scope |
 |---|---|
-| **P0** | SSH emulator, event model, hash-chained evidence, Docker posture — *this* |
-| **P1** | MCP server, finding schema, message types, ATT&CK mapping, evidence head export |
+| **P0** | SSH emulator, event model, hash-chained evidence, Docker posture — **done** |
+| **P1** | MCP server, evidence reader, untrusted-data fencing, head export — **done** |
+| **P1b** | Finding schema, the spec's message types, ATT&CK mapping |
 | **P2** | Capability-scoped team roles with separation of duties enforced, not requested |
 | **P3** | QA team: regression gate, coverage targets, release-readiness report |
 | **P4** | Research team: protocol fuzzing, differential testing against RFC behaviour |
