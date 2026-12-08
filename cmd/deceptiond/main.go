@@ -131,8 +131,21 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	errCh := make(chan error, 1)
+	// Buffered for both producers: the emulator and the MCP server.
+	errCh := make(chan error, 2)
 	go func() { errCh <- pot.Serve(ctx) }()
+
+	// Nothing else starts until the emulator has actually bound. A bind
+	// failure must take the whole daemon down *before* the evidence endpoint
+	// is reachable -- otherwise a port clash leaves a window where the log is
+	// being served by a process that is on its way out.
+	select {
+	case err := <-errCh:
+		return err
+	case <-pot.Ready():
+	case <-ctx.Done():
+		return nil
+	}
 
 	if mcpSrv != nil {
 		logger.Info("mcp evidence server listening", "addr", *mcpAddr, "paths", "/ and /mcp")
