@@ -157,7 +157,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | Credentials and session input are recorded | **Verified** — real `x/crypto/ssh` client against the emulator |
 | Port forwarding and sftp refused | **Verified** |
 | Host key stable across restarts | **Verified** |
-| No panic on malformed input | **Fuzzed** — 8.0M execs on the shell, 0.3M on the payload parsers in a 20s budget on the target host |
+| No panic on malformed input | **Fuzzed** — in a 20s budget per target on the development host: 7.8M execs on the shell, 7.8M on the SSH payload parser, 8.2M on the byte-preservation logic, 5.7M on the fence, 1.3M on the fence's JSON path, 2.3k on the end-to-end evidence round trip (that one fsyncs per execution). Counts are not comparable between runs; see the Makefile |
 | Race-free under concurrent use | **Verified** — `-race` in the default gate; it caught a real `Addr`/`Serve` race during P0 |
 | Container isolation, no egress, nonroot, read-only rootfs | **UNVERIFIED** — Docker is not installed on the development host. `deploy/` is designed but never run. Gate: `make verify-docker` |
 | Realism against a fingerprinting scanner | **Not tested** — no `nmap -sV`, no `ssh-audit` run yet. P0 presents a plausible banner and a stable host key; that is not the same as passing a scanner |

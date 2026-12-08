@@ -35,11 +35,19 @@ cover:
 ## fuzz everything an attacker can reach: the protocol parsers, the evidence
 ## round trip and its byte handling, and the untrusted-data fence.
 ##
-## Reading the output: the exec rate is not comparable between runs. Go caches
-## each target's corpus under $(GOCACHE)/fuzz, and a large accumulated corpus
-## makes the engine spend much of a short run minimising inputs rather than
-## executing new ones -- which it reports as "0/sec", looking like a hang when
-## it is working. Use `make fuzz-reset` for a number you can compare, at the
+## Reading the output: the exec count is not comparable between runs. Go caches
+## each target's corpus under $(GOCACHE)/fuzz and reuses it, so a run starts
+## from whatever the last one found. Measured on FuzzFenceJSON at a 10s budget:
+## 760k execs from a 4-entry corpus, 722k from 106 entries, 410k from 133 --
+## the rate falls as the corpus grows, with wide run-to-run variance either way.
+##
+## The engine also prints "0/sec" snapshots mid-run, which look like a hang and
+## are not one: execs plateau for seconds at a time and then resume. The cause
+## is not established -- it is NOT baseline-coverage gathering, which completes
+## at elapsed 0s even with a 250-entry corpus. Treat a plateau as normal and
+## the absolute counts as a floor, not a benchmark.
+##
+## Use `make fuzz-reset` for a number comparable to another clean run, at the
 ## cost of discarding the accumulated corpus.
 ##
 ## FuzzAppendPreservesBytes fsyncs a file per execution, so it manages

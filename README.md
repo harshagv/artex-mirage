@@ -137,12 +137,18 @@ attacker bytes reach, so a panic there is a remote crash. `FuzzFence` and
 early. `FuzzPreserveRawBytes` and `FuzzAppendPreservesBytes` assert that
 recorded bytes come back unchanged — the second of those found a real defect.
 
-**Reading the output.** The exec rate is not comparable between runs. Go caches
-each target's corpus, and once that corpus is large the engine spends much of a
-short run minimising inputs rather than executing new ones — which it reports
-as `0/sec`, so a working run can look hung. Observed here: one target did 186k
-execs with a full cache and 1.85M on the same 20s budget after clearing it. For
-a number you can compare:
+**Reading the output.** The exec count is not comparable between runs. Go caches
+each target's corpus and reuses it, so a run starts from whatever the last one
+found. Measured on `FuzzFenceJSON` at a 10s budget: 760k execs from a 4-entry
+corpus, 722k from 106 entries, 410k from 133 — the rate falls as the corpus
+grows, with wide run-to-run variance either way.
+
+The engine also prints `0/sec` snapshots mid-run, which look like a hang and
+are not one: the exec count plateaus for seconds and then resumes. I could not
+establish why, and it is *not* baseline-coverage gathering — that completes at
+elapsed 0s even with a 250-entry corpus. Read a plateau as normal, and the
+absolute counts as a floor rather than a benchmark. For a number you can
+compare against another clean run:
 
 ```bash
 make fuzz-reset
