@@ -29,7 +29,7 @@ QA_OUT  ?= .qa
 # or operator agent, or human:<name>.
 QA_AGENTS ?=
 
-.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet
+.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit
 
 ## fmt, vet and test: the pre-commit gate
 check: fmt vet test
@@ -90,6 +90,7 @@ fuzz:
 	$(GO) test ./internal/coverage/ -run XXX -fuzz '^FuzzParseNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/readiness/ -run XXX -fuzz '^FuzzParseEventsNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/probe/ -run XXX -fuzz '^FuzzNormaliseNeverPanics$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz '^FuzzIdentNeverAcceptsAnInvalidLine$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run
@@ -105,6 +106,7 @@ build:
 	$(GO) build -trimpath -o bin/deceptiond ./cmd/deceptiond
 	$(GO) build -trimpath -o bin/qagate ./cmd/qagate
 	$(GO) build -trimpath -o bin/mirage-probe ./cmd/mirage-probe
+	$(GO) build -trimpath -o bin/mirage-lifecycle ./cmd/mirage-lifecycle
 
 ## Team 1's release gate: run the suite, then judge it. Exits 0 READY,
 ## 1 NOT_READY, 2 if the gate itself could not run -- that is qagate's status.
@@ -137,6 +139,22 @@ qa-ratchet:
 	@mkdir -p $(QA_OUT)
 	$(GO) test -count=1 -covermode=atomic -coverprofile=$(QA_OUT)/cover.out $(PKGS) >/dev/null
 	$(GO) run ./cmd/qagate -ratchet -coverprofile $(QA_OUT)/cover.out
+
+## Write a commit's id, message and changed files where mirage-lifecycle
+## reads them (remediate, verify). git runs here, not in a Go binary: the
+## module forbids os/exec outside the emulator's own process. Refuses a
+## commit that is not in HEAD's history -- verifying a fix that is not on
+## the branch being released would verify nothing.
+TRACE_REV ?= HEAD
+TRACE_OUT ?= $(QA_OUT)/trace
+trace-commit:
+	@set -e; \
+	git cat-file -e '$(TRACE_REV)^{commit}'; \
+	git merge-base --is-ancestor '$(TRACE_REV)' HEAD || { echo "trace: $(TRACE_REV) is not in HEAD's history"; exit 1; }; \
+	mkdir -p $(TRACE_OUT); \
+	git show -s --format=%H%n%B '$(TRACE_REV)' > $(TRACE_OUT)/commit-msg; \
+	git diff-tree --root --no-commit-id --name-only -r '$(TRACE_REV)' > $(TRACE_OUT)/commit-files; \
+	echo "trace: `head -1 $(TRACE_OUT)/commit-msg` -> $(TRACE_OUT)/commit-msg, commit-files"
 
 ## run bound to loopback, never accepting auth
 run-local: build

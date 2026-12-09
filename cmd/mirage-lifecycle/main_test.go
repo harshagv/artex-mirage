@@ -1,0 +1,263 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/harshagv/artex-mirage/internal/agentauth"
+	"github.com/harshagv/artex-mirage/internal/event"
+	"github.com/harshagv/artex-mirage/internal/evidence"
+	"github.com/harshagv/artex-mirage/internal/finding"
+	"github.com/harshagv/artex-mirage/internal/mcp"
+	"github.com/harshagv/artex-mirage/internal/teams"
+)
+
+const (
+	title     = "SSH emulator distinguishable from OpenSSH: an HTTP request on the SSH port"
+	component = "internal/emulator/sshpot"
+)
+
+type world struct {
+	url    string
+	store  *finding.Store
+	tokens map[teams.Role]string // role -> token file
+	dir    string
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	dir := t.TempDir()
+	ev, err := evidence.Open(filepath.Join(dir, "evidence.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ev.Append(event.Event{At: time.Now().UTC(), Kind: event.KindSessionOpen, Service: "ssh", SessionID: "s-1", RemoteAddr: "127.0.0.1:1"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = ev.Close()
+	fs, err := finding.Open(filepath.Join(dir, "findings.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fs.Close() })
+	reg, err := agentauth.Load(filepath.Join(dir, "agents.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{store: fs, tokens: map[teams.Role]string{}, dir: dir}
+	write := func(role teams.Role, tok string) {
+		p := filepath.Join(dir, string(role)+".token")
+		if err := os.WriteFile(p, []byte(tok+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w.tokens[role] = p
+	}
+	for _, role := range []teams.Role{teams.RoleResearch, teams.RoleQA, teams.RoleRemediation} {
+		_, tok, err := reg.Add(role, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(role, tok)
+	}
+	const deployment = "deployment-token-for-tests-0123456789"
+	write(teams.RoleOperator, deployment)
+	srv, err := mcp.NewServer(mcp.Config{Token: deployment, EvidencePath: filepath.Join(dir, "evidence.jsonl"), Findings: fs, Agents: reg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	w.url = ts.URL + "/mcp"
+	return w
+}
+
+func (w *world) submit(t *testing.T) string {
+	t.Helper()
+	id, err := w.store.Submit(teams.RoleResearch, finding.Opened{
+		Title: title, Summary: "s", Severity: finding.SeverityMedium, Component: component,
+		Techniques: []string{"T1595"}, Reproduction: []string{"probe http-request"},
+		Evidence: finding.EvidencePin{HeadSeq: 1, Head: strings.Repeat("c", 64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (w *world) file(t *testing.T, name, body string) string {
+	t.Helper()
+	p := filepath.Join(w.dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (w *world) run(t *testing.T, role teams.Role, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	full := append([]string{args[0], "-mcp", w.url, "-token-file", w.tokens[role]}, args[1:]...)
+	code := run(context.Background(), full, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func probeRun(runs int, showing bool) string {
+	cands := `[]`
+	if showing {
+		cands = `[{"title":"` + title + `"}]`
+	}
+	return `{"target":"emulator","server":"SSH-2.0-OpenSSH_8.9p1","reference":"SSH-2.0-OpenSSH_10.5",
+		"observations":[{"probe":"http-request","runs":` + strconv.Itoa(runs) + `}],"candidates":` + cands + `}`
+}
+
+var commitID = strings.Repeat("d", 40)
+
+func commitFiles(w *world, t *testing.T, id string, extra string) (string, string) {
+	tag := id + "-" + strconv.Itoa(len(extra))
+	msg := w.file(t, "msg-"+tag, commitID+"\nfix(sshpot): do the identification exchange ourselves\n\n"+
+		"x/crypto's readVersion skips non-SSH lines by design and cannot be configured.\n\nFinding: "+id+"\n")
+	files := w.file(t, "files-"+tag, component+"/ident.go\n"+component+"/ssh.go\n"+extra)
+	return msg, files
+}
+
+func TestTheWholeLifecycleIsDrivenByEvidence(t *testing.T) {
+	w := newWorld(t)
+	id := w.submit(t)
+	before := w.file(t, "before.json", probeRun(20, true))
+	after := w.file(t, "after.json", probeRun(20, false))
+	msg, files := commitFiles(w, t, id, "")
+	gate := w.file(t, "gate.json", `{"verdict":"READY","head_rev":"1234567","base_rev":"89abcde","totals":{"passed":400},"suite_fingerprint":"ff"}`)
+
+	steps := []struct {
+		role teams.Role
+		args []string
+		want finding.Status
+	}{
+		{teams.RoleQA, []string{"reproduce", "-finding", id, "-probe-run", before}, finding.StatusRemediation},
+		{teams.RoleRemediation, []string{"remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files}, finding.StatusVerification},
+		{teams.RoleQA, []string{"verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-probe-run", after}, finding.StatusRegressionTesting},
+		{teams.RoleQA, []string{"regress", "-finding", id, "-gate-report", gate}, finding.StatusAcceptance},
+		{teams.RoleOperator, []string{"advance", "-finding", id, "-message", "ISSUE_CLOSED", "-text", "accepted"}, finding.StatusClosed},
+	}
+	for _, st := range steps {
+		code, out, stderr := w.run(t, st.role, st.args...)
+		f, _ := w.store.Get(id)
+		if code != exitOK || f.Status != st.want {
+			t.Fatalf("%s by %s: exit %d, status %s; want %s\n%s%s", st.args[0], st.role, code, f.Status, st.want, out, stderr)
+		}
+	}
+
+	f, _ := w.store.Get(id)
+	r := f.LatestRemediation()
+	if r == nil || r.Commit != commitID || !strings.Contains(r.RootCause, "readVersion") || len(r.FilesChanged) != 2 {
+		t.Fatalf("remediation record = %+v", r)
+	}
+	agents := map[teams.MessageType]string{}
+	for _, h := range f.History {
+		agents[h.Driver] = h.AgentID
+	}
+	if agents[teams.MsgFindingValidated] != "qa-1" || agents[teams.MsgRemediationSubmitted] != "remediation-1" || agents[teams.MsgVerificationPassed] != "qa-1" {
+		t.Errorf("agents = %v", agents)
+	}
+	for _, h := range f.History {
+		if h.Driver == teams.MsgVerificationPassed && !strings.Contains(h.Reason, "20 runs per probe") {
+			t.Errorf("verification reason does not cite its evidence: %q", h.Reason)
+		}
+	}
+	_, out, _ := w.run(t, teams.RoleQA, "list")
+	if !strings.Contains(out, "CLOSED") || !strings.Contains(out, "fixed-by "+commitID[:12]) {
+		t.Errorf("list: %s", out)
+	}
+}
+
+func TestQASaysNoWhenTheEvidenceDoes(t *testing.T) {
+	w := newWorld(t)
+
+	// Not reproduced: rejected.
+	id := w.submit(t)
+	code, _, _ := w.run(t, teams.RoleQA, "reproduce", "-finding", id, "-probe-run", w.file(t, "clean.json", probeRun(20, false)))
+	if f, _ := w.store.Get(id); code != exitNegative || f.Status != finding.StatusRejected {
+		t.Errorf("unreproduced: exit %d, status %s", code, f.Status)
+	}
+
+	// Still showing after the fix: verification fails, back to remediation.
+	id = w.submit(t)
+	before := w.file(t, "b.json", probeRun(20, true))
+	w.run(t, teams.RoleQA, "reproduce", "-finding", id, "-probe-run", before)
+	msg, files := commitFiles(w, t, id, "")
+	if code, out, e := w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files); code != exitOK {
+		t.Fatalf("remediate: %d %s %s", code, out, e)
+	}
+	code, _, _ = w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-probe-run", before)
+	f, _ := w.store.Get(id)
+	if code != exitNegative || f.Status != finding.StatusRemediation {
+		t.Errorf("still showing: exit %d, status %s", code, f.Status)
+	}
+	if last := f.History[len(f.History)-1]; !strings.Contains(last.Reason, "still shows it") {
+		t.Errorf("failure reason = %q", last.Reason)
+	}
+
+	// Fixed on the wire, but the commit also changed a test it did not
+	// declare: verification fails on the trace, not the probe.
+	if code, out, e := w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files); code != exitOK {
+		t.Fatalf("second remediate: %d %s %s", code, out, e)
+	}
+	msg2, files2 := commitFiles(w, t, id, component+"/ssh_test.go\n")
+	code, _, _ = w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg2, "-commit-files", files2, "-probe-run", w.file(t, "a.json", probeRun(20, false)))
+	f, _ = w.store.Get(id)
+	if code != exitNegative || !strings.Contains(f.History[len(f.History)-1].Reason, "ssh_test.go") {
+		t.Errorf("hidden test: exit %d, reason %q", code, f.History[len(f.History)-1].Reason)
+	}
+
+	// A red gate is a regression.
+	id = w.submit(t)
+	w.run(t, teams.RoleQA, "reproduce", "-finding", id, "-probe-run", before)
+	msg, files = commitFiles(w, t, id, "")
+	w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files)
+	w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-probe-run", w.file(t, "a2.json", probeRun(20, false)))
+	red := w.file(t, "red.json", `{"verdict":"NOT_READY","head_rev":"1234567","blockers":[{"kind":"test_failed"}]}`)
+	code, _, _ = w.run(t, teams.RoleQA, "regress", "-finding", id, "-gate-report", red)
+	if f, _ := w.store.Get(id); code != exitNegative || f.Status != finding.StatusRemediation {
+		t.Errorf("red gate: exit %d, status %s", code, f.Status)
+	}
+}
+
+func TestRefusalsHappenBeforeConnecting(t *testing.T) {
+	w := newWorld(t)
+	id := w.submit(t)
+	msg, files := commitFiles(w, t, "F-someone-else", "")
+	dirty := w.file(t, "dirty.json", `{"verdict":"READY","head_rev":"1234567-dirty"}`)
+	filtered := w.file(t, "filtered.json", `{"target":"e","reference":"r","novel":[],"observations":[{"probe":"a","runs":20}]}`)
+	cases := map[string]struct {
+		role teams.Role
+		args []string
+	}{
+		"remediate without a trailer":         {teams.RoleRemediation, []string{"remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files}},
+		"remediate through advance":           {teams.RoleRemediation, []string{"advance", "-finding", id, "-message", "REMEDIATION_SUBMITTED"}},
+		"regress on a dirty tree":             {teams.RoleQA, []string{"regress", "-finding", id, "-gate-report", dirty}},
+		"reproduce from a known-filtered run": {teams.RoleQA, []string{"reproduce", "-finding", id, "-probe-run", filtered}},
+		"unknown command":                     {teams.RoleQA, []string{"bless", "-finding", id}},
+		"show two":                            {teams.RoleQA, []string{"show", "-finding", id + "," + id}},
+	}
+	for name, c := range cases {
+		code, _, stderr := w.run(t, c.role, c.args...)
+		if code != exitError || stderr == "" {
+			t.Errorf("%s: exit %d", name, code)
+		}
+	}
+	if f, _ := w.store.Get(id); f.Status != finding.StatusDiscovery || len(f.History) != 0 || len(f.Notes) != 0 {
+		t.Errorf("a refused command reached the server: status %s", f.Status)
+	}
+	// And a role that may not act is refused by the server, not by this tool.
+	code, out, _ := w.run(t, teams.RoleResearch, "reproduce", "-finding", id, "-probe-run", w.file(t, "x.json", probeRun(20, true)))
+	if code != exitError || !strings.Contains(out, "may not") {
+		t.Errorf("research reproducing: exit %d %s", code, out)
+	}
+}

@@ -1,8 +1,8 @@
 {
   "version": 1,
   "server": "SSH-2.0-OpenSSH_10.5",
-  "captured_at": "2026-12-09T01:52:08.731809Z",
-  "notes": "OpenSSH 10.5p1 (macOS), unprivileged, loopback, all authentication disabled, PerSourcePenalties no (else repeated probes trip the rate limiter and it is recorded instead of the protocol behaviour), MaxStartups default, LoginGraceTime 20; 20 runs per probe, 1s window",
+  "captured_at": "2026-12-09T07:38:53.259758Z",
+  "notes": "OpenSSH 10.5p1 (macOS), unprivileged, loopback, all authentication disabled, PerSourcePenalties no (OpenSSH 9.8+ otherwise penalises sources that connect without authenticating, and the penalty reply would be recorded as protocol behaviour), MaxStartups default, LoginGraceTime 20; 20 runs per probe, 1s window",
   "results": [
     {
       "probe": "silent",
@@ -433,6 +433,306 @@
         ],
         "text": [
           "(none)"
+        ]
+      },
+      "runs": 20
+    },
+    {
+      "probe": "ident-no-software",
+      "ident_prefix": "SSH-2.0",
+      "ident_crlf": true,
+      "ident": "SSH-2.0-OpenSSH_10.5",
+      "text": [
+        "Invalid SSH identification string."
+      ],
+      "messages": [],
+      "closed": true,
+      "bytes": 58,
+      "values": {
+        "closed": [
+          "true"
+        ],
+        "disconnect_reason": [
+          "0"
+        ],
+        "ident_crlf": [
+          "true"
+        ],
+        "ident_prefix": [
+          "SSH-2.0"
+        ],
+        "messages": [
+          "(none)"
+        ],
+        "text": [
+          "\"Invalid SSH identification string.\""
+        ]
+      },
+      "runs": 20
+    },
+    {
+      "probe": "ident-empty-software",
+      "ident_prefix": "SSH-2.0",
+      "ident_crlf": true,
+      "ident": "SSH-2.0-OpenSSH_10.5",
+      "text": [
+        "Invalid SSH identification string."
+      ],
+      "messages": [],
+      "closed": true,
+      "bytes": 58,
+      "values": {
+        "closed": [
+          "true"
+        ],
+        "disconnect_reason": [
+          "0"
+        ],
+        "ident_crlf": [
+          "true"
+        ],
+        "ident_prefix": [
+          "SSH-2.0"
+        ],
+        "messages": [
+          "(none)"
+        ],
+        "text": [
+          "\"Invalid SSH identification string.\""
+        ]
+      },
+      "runs": 20
+    },
+    {
+      "probe": "ssh3-ident",
+      "ident_prefix": "SSH-2.0",
+      "ident_crlf": true,
+      "ident": "SSH-2.0-OpenSSH_10.5",
+      "text": [
+        "Protocol major versions differ."
+      ],
+      "messages": [],
+      "closed": true,
+      "bytes": 55,
+      "values": {
+        "closed": [
+          "true"
+        ],
+        "disconnect_reason": [
+          "0"
+        ],
+        "ident_crlf": [
+          "true"
+        ],
+        "ident_prefix": [
+          "SSH-2.0"
+        ],
+        "messages": [
+          "(none)"
+        ],
+        "text": [
+          "\"Protocol major versions differ.\""
+        ]
+      },
+      "runs": 20
+    },
+    {
+      "probe": "lowercase-ident",
+      "ident_prefix": "SSH-2.0",
+      "ident_crlf": true,
+      "ident": "SSH-2.0-OpenSSH_10.5",
+      "text": [
+        "Invalid SSH identification string."
+      ],
+      "messages": [],
+      "closed": true,
+      "bytes": 58,
+      "values": {
+        "closed": [
+          "true"
+        ],
+        "disconnect_reason": [
+          "0"
+        ],
+        "ident_crlf": [
+          "true"
+        ],
+        "ident_prefix": [
+          "SSH-2.0"
+        ],
+        "messages": [
+          "(none)"
+        ],
+        "text": [
+          "\"Invalid SSH identification string.\""
+        ]
+      },
+      "runs": 20
+    },
+    {
+      "probe": "ident-with-comment",
+      "ident_prefix": "SSH-2.0",
+      "ident_crlf": true,
+      "ident": "SSH-2.0-OpenSSH_10.5",
+      "text": [],
+      "messages": [
+        20
+      ],
+      "kex_algorithms": [
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512",
+        "sntrup761x25519-sha512@openssh.com",
+        "curve25519-sha256",
+        "curve25519-sha256@libssh.org",
+        "ecdh-sha2-nistp256",
+        "ecdh-sha2-nistp384",
+        "ecdh-sha2-nistp521",
+        "ext-info-s",
+        "kex-strict-s-v00@openssh.com"
+      ],
+      "closed": false,
+      "bytes": 1014,
+      "values": {
+        "closed": [
+          "false"
+        ],
+        "disconnect_reason": [
+          "0"
+        ],
+        "ident_crlf": [
+          "true"
+        ],
+        "ident_prefix": [
+          "SSH-2.0"
+        ],
+        "messages": [
+          "KEXINIT"
+        ],
+        "text": [
+          "(none)"
+        ]
+      },
+      "runs": 20
+    },
+    {
+      "probe": "control-in-ident",
+      "ident_prefix": "SSH-2.0",
+      "ident_crlf": true,
+      "ident": "SSH-2.0-OpenSSH_10.5",
+      "text": [],
+      "messages": [
+        20
+      ],
+      "kex_algorithms": [
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512",
+        "sntrup761x25519-sha512@openssh.com",
+        "curve25519-sha256",
+        "curve25519-sha256@libssh.org",
+        "ecdh-sha2-nistp256",
+        "ecdh-sha2-nistp384",
+        "ecdh-sha2-nistp521",
+        "ext-info-s",
+        "kex-strict-s-v00@openssh.com"
+      ],
+      "closed": false,
+      "bytes": 1014,
+      "values": {
+        "closed": [
+          "false"
+        ],
+        "disconnect_reason": [
+          "0"
+        ],
+        "ident_crlf": [
+          "true"
+        ],
+        "ident_prefix": [
+          "SSH-2.0"
+        ],
+        "messages": [
+          "KEXINIT"
+        ],
+        "text": [
+          "(none)"
+        ]
+      },
+      "runs": 20
+    },
+    {
+      "probe": "high-byte-in-ident",
+      "ident_prefix": "SSH-2.0",
+      "ident_crlf": true,
+      "ident": "SSH-2.0-OpenSSH_10.5",
+      "text": [],
+      "messages": [
+        20
+      ],
+      "kex_algorithms": [
+        "mlkem768x25519-sha256",
+        "sntrup761x25519-sha512",
+        "sntrup761x25519-sha512@openssh.com",
+        "curve25519-sha256",
+        "curve25519-sha256@libssh.org",
+        "ecdh-sha2-nistp256",
+        "ecdh-sha2-nistp384",
+        "ecdh-sha2-nistp521",
+        "ext-info-s",
+        "kex-strict-s-v00@openssh.com"
+      ],
+      "closed": false,
+      "bytes": 1014,
+      "values": {
+        "closed": [
+          "false"
+        ],
+        "disconnect_reason": [
+          "0"
+        ],
+        "ident_crlf": [
+          "true"
+        ],
+        "ident_prefix": [
+          "SSH-2.0"
+        ],
+        "messages": [
+          "KEXINIT"
+        ],
+        "text": [
+          "(none)"
+        ]
+      },
+      "runs": 20
+    },
+    {
+      "probe": "empty-line-before-ident",
+      "ident_prefix": "SSH-2.0",
+      "ident_crlf": true,
+      "ident": "SSH-2.0-OpenSSH_10.5",
+      "text": [
+        "Invalid SSH identification string."
+      ],
+      "messages": [],
+      "closed": true,
+      "bytes": 58,
+      "values": {
+        "closed": [
+          "true"
+        ],
+        "disconnect_reason": [
+          "0"
+        ],
+        "ident_crlf": [
+          "true"
+        ],
+        "ident_prefix": [
+          "SSH-2.0"
+        ],
+        "messages": [
+          "(none)"
+        ],
+        "text": [
+          "\"Invalid SSH identification string.\""
         ]
       },
       "runs": 20

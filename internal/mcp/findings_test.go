@@ -457,9 +457,12 @@ func submitVia(t *testing.T, ts *httptest.Server, sid, token string) string {
 
 func advanceVia(t *testing.T, ts *httptest.Server, sid, token, id, msg string) string {
 	t.Helper()
-	text, isErr := callToolAs(t, ts, token, sid, "advance_finding", map[string]any{
-		"finding_id": id, "message": msg,
-	})
+	args := map[string]any{"finding_id": id, "message": msg}
+	if msg == "REMEDIATION_SUBMITTED" {
+		// Since P5 a remediation must say what it changed.
+		args["remediation"] = sampleRemediation
+	}
+	text, isErr := callToolAs(t, ts, token, sid, "advance_finding", args)
 	if isErr {
 		t.Fatalf("advance_finding %s: %s", msg, text)
 	}

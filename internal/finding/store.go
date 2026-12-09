@@ -54,6 +54,9 @@ type Entry struct {
 	Opened *Opened           `json:"opened,omitempty"`
 	Text   string            `json:"text,omitempty"`
 
+	// Remediation is set on a REMEDIATION_SUBMITTED transition.
+	Remediation *Remediation `json:"remediation,omitempty"`
+
 	// Sanitised records that some text in this entry was not valid UTF-8 and
 	// was replaced. The exact bytes are not lost: they are in the evidence
 	// log, under the finding's pin, where the store keeps a base64 copy.
@@ -159,7 +162,7 @@ func (s *Store) apply(e Entry) error {
 		f.UpdatedAt = e.At
 		f.History = append(f.History, Transition{
 			At: e.At, From: e.From, To: e.To, Actor: e.Actor, AgentID: e.AgentID,
-			Driver: e.Driver, Reason: e.Text,
+			Driver: e.Driver, Reason: e.Text, Remediation: e.Remediation.clone(),
 		})
 	case KindNote:
 		f, ok := s.state[e.FindingID]
@@ -244,6 +247,9 @@ func (s *Store) AdvanceBy(id string, by Actor, mt teams.MessageType, text string
 	if !ok {
 		return "", fmt.Errorf("no finding %q", id)
 	}
+	if mt == teams.MsgRemediationSubmitted {
+		return "", fmt.Errorf("finding %s: %w", id, ErrRemediationRequired)
+	}
 	to, err := Next(f.Status, actor, mt)
 	if err != nil {
 		return "", fmt.Errorf("finding %s: %w", id, err)
@@ -261,6 +267,31 @@ func (s *Store) AdvanceBy(id string, by Actor, mt teams.MessageType, text string
 		Kind: KindTransition, At: now, FindingID: id,
 		Actor: actor, AgentID: by.AgentID, Driver: mt,
 		From: from, To: to, Text: text,
+	})
+}
+
+// Remediate applies REMEDIATION_SUBMITTED with the record of what was done.
+// The role check comes first, so a role that may not remediate learns that,
+// not what a valid record would have looked like.
+func (s *Store) Remediate(id string, by Actor, r Remediation, text string) (Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	f, ok := s.state[id]
+	if !ok {
+		return "", fmt.Errorf("no finding %q", id)
+	}
+	to, err := Next(f.Status, by.Role, teams.MsgRemediationSubmitted)
+	if err != nil {
+		return "", fmt.Errorf("finding %s: %w", id, err)
+	}
+	if err := r.Validate(f.Opened.Component); err != nil {
+		return "", fmt.Errorf("finding %s: %w", id, err)
+	}
+	return to, s.appendLocked(Entry{
+		Kind: KindTransition, At: time.Now().UTC(), FindingID: id,
+		Actor: by.Role, AgentID: by.AgentID, Driver: teams.MsgRemediationSubmitted,
+		From: f.Status, To: to, Text: text, Remediation: r.clone(),
 	})
 }
 
@@ -349,6 +380,14 @@ func sanitiseEntry(e Entry) Entry {
 		o.Evidence.Head = fix(o.Evidence.Head)
 		e.Opened = &o
 	}
+	if e.Remediation != nil {
+		r := *e.Remediation
+		r.Commit = fix(r.Commit)
+		r.FilesChanged = fixAll(r.FilesChanged)
+		r.RootCause = fix(r.RootCause)
+		r.Approach = fix(r.Approach)
+		e.Remediation = &r
+	}
 	e.Sanitised = e.Sanitised || changed
 	return e
 }
@@ -386,6 +425,9 @@ func (s *Store) List() []Finding {
 func (f *Finding) clone() Finding {
 	out := *f
 	out.History = append([]Transition(nil), f.History...)
+	for i := range out.History {
+		out.History[i].Remediation = out.History[i].Remediation.clone()
+	}
 	out.Notes = append([]Note(nil), f.Notes...)
 	out.Opened.Techniques = append([]string(nil), f.Opened.Techniques...)
 	out.Opened.Reproduction = append([]string(nil), f.Opened.Reproduction...)

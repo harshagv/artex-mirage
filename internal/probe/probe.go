@@ -60,6 +60,18 @@ func Battery() []Probe {
 		{ID: "lines-before-ident", Description: "the client sends a line before its identification", send: []byte("hello\r\n" + probeIdent + "\r\n"), RFC: "RFC 4253 4.2: only the server may send lines first"},
 		{ID: "bad-packet-length", Description: "a valid identification, then a packet claiming 4 GiB", send: append([]byte(probeIdent+"\r\n"), bytes.Repeat([]byte{0xff}, 64)...), RFC: "RFC 4253 6.1: MUST handle packets of 35000 bytes; may reject larger"},
 		{ID: "kexinit-no-common", Description: "a key exchange offering no algorithm in common", send: append([]byte(probeIdent+"\r\n"), noCommonKexinit()...), RFC: "RFC 4253 7.1: no common algorithm MUST be a disconnect"},
+
+		// Added in P5, after the identification exchange was remediated, so
+		// the fix is measured on cases it was not written against: a fix that
+		// only satisfies the probes that found the problem is overfitted.
+		{ID: "ident-no-software", Description: "an identification with no software version", send: []byte("SSH-2.0\r\n"), RFC: "RFC 4253 4.2: SSH-protoversion-softwareversion"},
+		{ID: "ident-empty-software", Description: "an identification with an empty software version", send: []byte("SSH-2.0-\r\n"), RFC: "RFC 4253 4.2"},
+		{ID: "ssh3-ident", Description: "protocol version 3.0", send: []byte("SSH-3.0-mirage_probe\r\n"), RFC: "RFC 4253 5"},
+		{ID: "lowercase-ident", Description: "an identification in lower case", send: []byte("ssh-2.0-mirage_probe\r\n"), RFC: "RFC 4253 4.2"},
+		{ID: "ident-with-comment", Description: "an identification with a comment", send: []byte(probeIdent + " a comment\r\n"), RFC: "RFC 4253 4.2: SP comments"},
+		{ID: "control-in-ident", Description: "a control character inside the identification string", send: []byte("SSH-2.0-mirage\x01probe\r\n"), RFC: "RFC 4253 4.2: printable US-ASCII"},
+		{ID: "high-byte-in-ident", Description: "a non-ASCII byte inside the identification string", send: []byte("SSH-2.0-mirage\xffprobe\r\n"), RFC: "RFC 4253 4.2: printable US-ASCII"},
+		{ID: "empty-line-before-ident", Description: "an empty line before the identification", send: []byte("\r\n" + probeIdent + "\r\n"), RFC: "RFC 4253 4.2"},
 	}
 }
 

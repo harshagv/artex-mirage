@@ -41,6 +41,24 @@ import (
 	"github.com/harshagv/artex-mirage/internal/event"
 )
 
+// keyExchanges is x/crypto's default list without mlkem768x25519-sha256.
+// The emulator claims OpenSSH 8.9p1, and ML-KEM first shipped in OpenSSH 9.9
+// (2024-09-19): no configuration of a genuine 8.9 offers it, so offering it
+// identifies the emulator in one connection (P4 finding).
+//
+// sntrup761x25519-sha512@openssh.com, which 8.9 does offer by default, is
+// still missing: x/crypto does not implement it, and advertising an algorithm
+// that cannot be completed would break every OpenSSH 8.9-9.8 client, because
+// they prefer it. That difference stays, recorded as a known one.
+var keyExchanges = []string{
+	ssh.KeyExchangeCurve25519,
+	ssh.KeyExchangeECDHP256,
+	ssh.KeyExchangeECDHP384,
+	ssh.KeyExchangeECDHP521,
+	ssh.KeyExchangeDH14SHA256,
+	ssh.InsecureKeyExchangeDH14SHA1,
+}
+
 // DefaultServerVersion is the identification string the emulator presents.
 // It must begin with "SSH-2.0-" to be a valid identification string.
 const DefaultServerVersion = "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10"
@@ -165,6 +183,7 @@ func New(cfg Config) (*Emulator, error) {
 		PublicKeyCallback: e.publicKeyCallback,
 		AuthLogCallback:   e.authLogCallback,
 	}
+	e.sshCfg.KeyExchanges = keyExchanges
 	e.sshCfg.AddHostKey(signer)
 	return e, nil
 }
@@ -254,7 +273,28 @@ func (e *Emulator) handle(ctx context.Context, nc net.Conn) {
 	cfg.PasswordCallback = e.passwordCallbackFor(sessionID, remote)
 	cfg.PublicKeyCallback = e.publicKeyCallbackFor(sessionID, remote)
 
-	sc, chans, reqs, err := ssh.NewServerConn(nc, &cfg)
+	// The identification exchange is the emulator's own, not x/crypto's;
+	// see ident.go for why.
+	line, err := exchangeIdent(nc, e.cfg.ServerVersion)
+	if err != nil {
+		// phase stays "handshake": ATT&CK mapping keys on it, and this is the
+		// first step of the handshake. stage says which step.
+		detail := map[string]string{"phase": "handshake", "stage": "identification", "error": err.Error()}
+		if len(line) > 0 {
+			detail["client_ident"] = quoteIdent(line)
+		}
+		e.record(event.Event{
+			At:         time.Now().UTC(),
+			Kind:       event.KindProtocolError,
+			Service:    "ssh",
+			SessionID:  sessionID,
+			RemoteAddr: remote,
+			Detail:     detail,
+		})
+		return
+	}
+
+	sc, chans, reqs, err := ssh.NewServerConn(newIdentConn(nc, e.cfg.ServerVersion, line), &cfg)
 	if err != nil {
 		// Includes clients that scan and disconnect without authenticating,
 		// which is most of them, and is itself worth recording.
