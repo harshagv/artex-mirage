@@ -41,7 +41,7 @@
     <a class="button" href="https://github.com/harshagv/artex-mirage">Source on GitHub</a>
     <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md">Architecture</a>
   </div>
-  <p class="status"><span class="dot"></span> Status: <strong>P7f</strong>. SSH, Telnet, FTP, HTTP, SMTP, Redis and MySQL on one fake host. SMB is next. The teams' AI agents are not built yet.</p>
+  <p class="status"><span class="dot"></span> Status: <strong>P7</strong> complete. SSH, Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB tripwire on one fake host. The adversarial platform (P8) is next. The teams' AI agents are not built yet.</p>
 </section>
 
 <section class="wrap warn">
@@ -56,7 +56,7 @@
   <div class="grid">
     <article>
       <h3>Emulators</h3>
-      <p>SSH, plus opt-in Telnet, FTP, HTTP, SMTP, Redis and MySQL. All seven present one persona: the
+      <p>SSH, plus opt-in Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB. All eight present one persona: the
       same host, users, files and shell, because a host that differs by
       protocol is a fingerprint. Every limit (concurrency, deadline, input
       budget) is written once and shared.</p>
@@ -115,6 +115,10 @@
     answered locally and recorded as a proxy attempt. A test listens on the
     host the request names and fails if anything connects.</dd>
 
+    <dt>SMB is a tripwire</dt>
+    <dd>It negotiates as Samba, records the client's fingerprint, flags
+    SMB1-only sweeps and refuses every session without reading its token.</dd>
+
     <dt>MySQL executes nothing</dt>
     <dd>The login runs as MySQL 8.0's does for an uncached account, so the
     client sends its password. Logins are denied, or optionally let in to a
@@ -157,7 +161,7 @@
       <tr><td>No panic on malformed input</td><td><span class="tag ok">Fuzzed</span> Every parser an attacker can reach, in <code>make fuzz</code></td></tr>
       <tr><td>A finding traces to the commit that fixed it</td><td><span class="tag ok">Verified</span> Driven end to end through the lifecycle in P5</td></tr>
       <tr><td>SSH realism against a real OpenSSH</td><td><span class="tag mid">Measured</span> P4 found the differences; P5 fixed 10 of 12; 2 are limits of Go's x/crypto, left open with the reason</td></tr>
-      <tr><td>Telnet, FTP, HTTP, SMTP, Redis and MySQL realism</td><td><span class="tag no">Not measured</span> Written from the real servers' documented behaviour; no reference server to diff against yet</td></tr>
+      <tr><td>Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB realism</td><td><span class="tag no">Not measured</span> Written from the real servers' documented behaviour; no reference server to diff against yet</td></tr>
       <tr><td>Container isolation, no egress, non-root</td><td><span class="tag no">Unverified</span> Designed in <code>deploy/</code>, never run</td></tr>
       <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag no">Not tested</span> Verified against ARTEX's client code, not a running client</td></tr>
       <tr><td>A stolen agent credential is detectable</td><td><span class="tag no">No</span> Per-agent credentials bound the blast radius; they do not detect theft</td></tr>
@@ -177,8 +181,10 @@
     <li class="done"><b>P4</b> Research team's differential probing against a real OpenSSH</li>
     <li class="done"><b>P5</b> Remediation, finding-to-commit traceability</li>
     <li class="done"><b>P6</b> PostgreSQL replica, proven against the chain</li>
-    <li class="now"><b>P7</b> More services: Telnet ✓, FTP ✓, HTTP ✓, SMTP ✓, Redis ✓, SQL ✓, SMB</li>
-    <li><b>P8</b> Web, cloud and container deception</li>
+    <li class="done"><b>P7</b> More services: Telnet, FTP, HTTP, SMTP, Redis, MySQL, SMB tripwire</li>
+    <li class="now"><b>P8</b> Adversarial platform: target-aware findings, scenario engine, correlation</li>
+    <li><b>P9</b> Isolated lab environments and the ARTEX security lab</li>
+    <li><b>P10–P12</b> Console, team agents, web/cloud/container deception</li>
   </ol>
 </section>
 
@@ -189,7 +195,7 @@ cd artex-mirage
 make build
 ./bin/deceptiond -ssh-addr 127.0.0.1:2222 -state-dir ./.state
 ./bin/deceptiond -verify ./.state/evidence.jsonl</code></pre>
-  <p>Add <code>-telnet-addr</code>, <code>-ftp-addr</code>, <code>-http-addr</code>, <code>-smtp-addr</code>, <code>-redis-addr</code> or <code>-mysql-addr</code> to enable more
+  <p>Add <code>-telnet-addr</code>, <code>-ftp-addr</code>, <code>-http-addr</code>, <code>-smtp-addr</code>, <code>-redis-addr</code>, <code>-mysql-addr</code> or <code>-smb-addr</code> to enable more
   services; each is off until given an address. <code>make check</code> runs the
   tests, and <code>make qa</code> runs the release gate.</p>
 </section>
@@ -204,7 +210,7 @@ make build
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P4-RESEARCH.md">Research</a>: the probe harness, its findings, and its mistakes</li>
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P5-REMEDIATION.md">Remediation</a>: the fixes, and what was left open</li>
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P6-POSTGRES.md">PostgreSQL</a>: the replica and the forgeries it caught</li>
-    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P7-SERVICES.md">Services</a>: Telnet, FTP, HTTP, SMTP, Redis and MySQL, and what their realism rests on</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P7-SERVICES.md">Services</a>: Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB, and what their realism rests on</li>
   </ul>
 </section>
 

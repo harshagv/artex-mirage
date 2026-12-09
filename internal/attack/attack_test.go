@@ -476,6 +476,18 @@ func TestRedisAttemptsMapToWhatTheyWouldHaveDone(t *testing.T) {
 	if got := Map(Observation{Kind: event.KindSessionInput, Command: "select load_file('/etc/passwd')", Service: "mysql"}); got != nil {
 		t.Errorf("a mysql query mapped to %v as if it were shell input", IDs(got))
 	}
+	// SMB is a tripwire: negotiation, refused sessions and SMB1-only
+	// sweeps are worth alerting on, but none is a technique by itself.
+	for _, o := range []Observation{
+		{Kind: event.KindSessionInput, Command: "negotiate", Service: "smb"},
+		{Kind: event.KindRequestDenied, Reason: "smb_session_refused", Service: "smb"},
+		{Kind: event.KindRequestDenied, Reason: "smb1_only", Service: "smb"},
+		{Kind: event.KindSessionOpen, Service: "smb"},
+	} {
+		if got := Map(o); got != nil {
+			t.Errorf("%v mapped to %v", o, IDs(got))
+		}
+	}
 	if got := Map(Observation{Kind: event.KindSessionOpen, Service: "mysql"}); got != nil {
 		t.Errorf("a mysql connection mapped to %v", IDs(got))
 	}
