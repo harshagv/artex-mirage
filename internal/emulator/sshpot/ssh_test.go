@@ -214,9 +214,11 @@ func TestAcceptAfterLetsClientIn(t *testing.T) {
 		}
 		return false
 	})
+	// After three failures, as -accept-after documents and Telnet and FTP
+	// do: the fourth attempt is the one let in (F-tLviWtDxlgLfCXd2).
 	attempts := find(evs, event.KindAuthAttempt)
-	if len(attempts) != 3 {
-		t.Errorf("recorded %d attempts; want 3", len(attempts))
+	if len(attempts) != 4 {
+		t.Errorf("recorded %d attempts; want 4", len(attempts))
 	}
 	for i, a := range attempts[:len(attempts)-1] {
 		if a.Detail["accepted"] != "false" {

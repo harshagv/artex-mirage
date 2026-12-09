@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -58,24 +57,18 @@ func TestCategoryAScenariosPassAgainstTheEmulators(t *testing.T) {
 }
 
 // A-ssh-auth holds the SSH emulator to the documented meaning of
-// AcceptAfter -- accept after that many failures -- which Telnet and FTP
-// follow and SSH does not: SSH accepts the AcceptAfter-th attempt. Until
-// that discrepancy is resolved, the scenario fails, and only on the two
-// evidence requirements that count failures and name the accepted guess.
-func TestSSHAuthScenarioFindsTheAcceptAfterDiscrepancy(t *testing.T) {
+// AcceptAfter -- accept after that many failures -- which it broke until
+// F-tLviWtDxlgLfCXd2 was fixed. It now passes, with exactly three refusals
+// before the accepted fourth guess.
+func TestSSHAuthScenarioHoldsTheDocumentedAcceptAfter(t *testing.T) {
 	l := newLab(t)
 	res, recs := l.run(t, readScenario(t, "ssh-auth.json"))
-	if res.Passed || res.Criteria[CriterionEvidence] || !res.Criteria[CriterionExpected] || !res.Criteria[CriterionNoForbidden] {
-		t.Fatalf("criteria %v", res.Criteria)
+	if !res.Passed {
+		t.Fatalf("criteria %v\n%s", res.Criteria, strings.Join(notHeld(recs), "\n"))
 	}
-	var failed []int
-	for _, e := range entries(recs, RecEvidence) {
-		if !*e.Held {
-			failed = append(failed, e.Index)
-		}
-	}
-	if !slices.Equal(failed, []int{1, 2}) {
-		t.Errorf("evidence requirements not held: %v, want [1 2]\n%s", failed, strings.Join(notHeld(recs), "\n"))
+	ev := entries(recs, RecEvidence)
+	if len(ev[0].EvidenceSeqs) != 3 || len(ev[1].EvidenceSeqs) != 1 || ev[1].EvidenceSeqs[0] <= ev[0].EvidenceSeqs[2] {
+		t.Errorf("refusals at %v, acceptance at %v; want three refusals, then one acceptance after them", ev[0].EvidenceSeqs, ev[1].EvidenceSeqs)
 	}
 }
 
