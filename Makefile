@@ -93,6 +93,7 @@ fuzz:
 	$(GO) test ./internal/readiness/ -run XXX -fuzz '^FuzzParseEventsNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/probe/ -run XXX -fuzz '^FuzzNormaliseNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz '^FuzzIdentNeverAcceptsAnInvalidLine$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/telnetpot/ -run XXX -fuzz '^FuzzTelnetLayer$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run

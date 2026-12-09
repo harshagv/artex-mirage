@@ -4,7 +4,7 @@ A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes
 nothing.
 
-**Status: P6.** One emulator (SSH), the observation model, a hash-chained
+**Status: P7a.** Two emulators (SSH, and Telnet on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -27,7 +27,9 @@ harness, what it found, and the measurement mistakes it took to get there,
 [docs/P5-REMEDIATION.md](docs/P5-REMEDIATION.md) for the fixes, the
 finding-to-commit trail, and what was left open and why,
 [docs/P6-POSTGRES.md](docs/P6-POSTGRES.md) for the PostgreSQL replica and the
-forgeries it was driven against, and
+forgeries it was driven against,
+[docs/P7-SERVICES.md](docs/P7-SERVICES.md) for the services after SSH, the
+limits they share, and what their realism does not yet rest on, and
 [docs/P1B-ASSUMPTIONS.md](docs/P1B-ASSUMPTIONS.md) for what the brief did not
 settle and where this deviates from it.
 
@@ -186,6 +188,18 @@ With `-head-file` the daemon exports the head on start, every 30s, and at
 shutdown. **That only helps if the head leaves the host** — on the same disk,
 writable by the same user, it is a speed bump.
 
+### Adding Telnet
+
+```bash
+./bin/deceptiond -ssh-addr 0.0.0.0:2222 -telnet-addr 0.0.0.0:2323 -state-dir ./.state
+```
+
+Off unless given an address. Same host, same shell, same accepted
+credentials as SSH. A client's `NEW-ENVIRON` variables are recorded and never
+obeyed, so the `USER="-f root"` bypass (CVE-2026-24061) appears in the
+evidence and is still asked for a password. See
+[docs/P7-SERVICES.md](docs/P7-SERVICES.md).
+
 ### Replicating to PostgreSQL
 
 ```bash
@@ -243,6 +257,7 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | | |
 |---|---|
 | **Protocol** | SSH, via `golang.org/x/crypto/ssh`. Presents an OpenSSH identification string and a persistent ed25519 host key |
+| **Telnet (P7a)** | Opt-in. netkit-style negotiation, `login(1)`'s prompts, delay, retry limit and timeout, then the same persona shell as SSH. Terminal type and environment recorded verbatim |
 | **Auth** | Records every password and public key offered. Public keys are never accepted. Passwords accept on configured credentials or after N failures |
 | **Sessions** | `exec` and `shell`. Shell input is recorded line by line and answered from a fixed table |
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
@@ -393,6 +408,9 @@ cmd/mirage-pg/             replicates both logs to PostgreSQL and proves the rep
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
+internal/emulator/telnetpot/ the Telnet emulator
+internal/emulator/potnet/  what every TCP emulator after SSH shares: limits, ids, records
+internal/emulator/persona/ the one fake host every emulator presents
 internal/mcp/              MCP server ARTEX connects to, and its 8 tools
 internal/untrusted/        the nonce-fenced untrusted-data envelope
 internal/chainlog/         the one chain-hash definition, shared by both logs
@@ -421,6 +439,7 @@ docs/P3-QA-GATE.md         the release gate, its waivers, and its blind spots
 docs/P4-RESEARCH.md        the research harness, its findings, and its mistakes
 docs/P5-REMEDIATION.md     the fixes, the traceability, and what was left open
 docs/P6-POSTGRES.md        the PostgreSQL replica, its defences, and its limits
+docs/P7-SERVICES.md        the services after SSH, sub-phase by sub-phase
 ```
 
 ## Licence
