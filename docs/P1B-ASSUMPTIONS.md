@@ -30,6 +30,14 @@ Reversal path: the store's surface is `Submit`, `Advance`, `Get`, `List`, `Head`
 `hash`/`prev_hash` column pair, is a replacement rather than a rewrite. Deferred
 to P6 unless overruled sooner.
 
+**Update (P6): closed, as a replica rather than a replacement.** The files
+stay the record, and PostgreSQL holds a copy of both logs that is synced from
+them and proven against them. The reason for not replacing the stores: a
+database writer inside `deceptiond` would need a route off the emulator's
+no-egress network and a credential inside the process attackers talk to. The
+`hash`/`prev_hash` pair is there as planned, enforced by trigger on insert. See
+`docs/P6-POSTGRES.md`.
+
 ### Findings persist state as a fold, not a column
 
 A finding's current status is never stored beside its entries. It is replayed

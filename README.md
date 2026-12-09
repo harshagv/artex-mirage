@@ -4,7 +4,7 @@ A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes
 nothing.
 
-**Status: P5.** One emulator (SSH), the observation model, a hash-chained
+**Status: P6.** One emulator (SSH), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -13,8 +13,9 @@ claims, Team 1's release gate, which refuses a green test run produced by
 a weakened suite, and Team 2's research harness, which measured how a scanner
 can tell the emulator from a real OpenSSH and filed what it found as findings,
 and Team 3's remediation of ten of them, each traceable from finding to commit
-and back, and each closed only after QA verified it from evidence.
-The teams' AI agents are not built yet.
+and back, and each closed only after QA verified it from evidence, and a PostgreSQL
+replica of both logs that refuses to rewrite history and proves every row
+against the chain. The teams' AI agents are not built yet.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
 honest table of what is and is not yet proven,
@@ -24,7 +25,9 @@ model and what it deliberately does not do,
 cannot see, [docs/P4-RESEARCH.md](docs/P4-RESEARCH.md) for the research
 harness, what it found, and the measurement mistakes it took to get there,
 [docs/P5-REMEDIATION.md](docs/P5-REMEDIATION.md) for the fixes, the
-finding-to-commit trail, and what was left open and why, and
+finding-to-commit trail, and what was left open and why,
+[docs/P6-POSTGRES.md](docs/P6-POSTGRES.md) for the PostgreSQL replica and the
+forgeries it was driven against, and
 [docs/P1B-ASSUMPTIONS.md](docs/P1B-ASSUMPTIONS.md) for what the brief did not
 settle and where this deviates from it.
 
@@ -183,6 +186,24 @@ With `-head-file` the daemon exports the head on start, every 30s, and at
 shutdown. **That only helps if the head leaves the host** — on the same disk,
 writable by the same user, it is a speed bump.
 
+### Replicating to PostgreSQL
+
+```bash
+export MIRAGE_PG_URL='host=/path/to/socketdir user=owner dbname=mirage'   # never a flag
+./bin/mirage-pg migrate -writer mirage_sync -reader mirage_read
+./bin/mirage-pg sync   -evidence .state/evidence.jsonl -findings .state/findings.jsonl
+./bin/mirage-pg verify -evidence .state/evidence.jsonl -findings .state/findings.jsonl
+./bin/mirage-pg status
+```
+
+The files stay the record; the database is a replica that refuses UPDATE,
+DELETE, TRUNCATE and any insert that does not extend the chain. `verify`
+re-hashes every row, catching even a superuser who switched the triggers off,
+and exits 1 when the history does not hold. The host must be a socket or a
+private IP address. The tests start a throwaway PostgreSQL, so `make check`
+needs its binaries (`brew install postgresql@17`). See
+[docs/P6-POSTGRES.md](docs/P6-POSTGRES.md).
+
 ### Running the release gate
 
 ```bash
@@ -231,6 +252,7 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **Tools (P1b)** | Eight: four read, one verify, one pure mapping, and two writers that append to the finding log and nothing else. Which of them a caller is offered depends on its role |
 | **Identity (P2)** | One credential per agent, stored as a SHA-256 digest. The role comes from the credential, never from the request body; a call claiming another role is refused and logged. Revocation and rotation take effect on a running daemon |
 | **Findings (P1b)** | Six-stage lifecycle in one table, append-only chained log, every verdict reserved to QA. Status is folded from the history, never stored beside it |
+| **PostgreSQL (P6)** | A replica of both logs, synced from the files and proven against them. Append-only by trigger and by grant; `verify` recomputes the chain from the database alone. Views for every finding's status and every finding's fixing commit |
 | **ATT&CK (P1b)** | Observations map to technique IDs resolved against ARTEX's own corpus, which diverges from upstream |
 | **Integrity (P1)** | Chain head exportable to a separate file; `-check-head` detects a full rewrite or truncation |
 | **Fidelity** | Non-UTF-8 bytes are kept losslessly in a `<key>_raw_b64` companion entry, inside the hashed record |
@@ -367,6 +389,7 @@ cmd/deceptiond/            daemon, -verify and -check-head modes
 cmd/qagate/                Team 1's release gate (make qa)
 cmd/mirage-probe/          Team 2's research harness
 cmd/mirage-lifecycle/      moves findings through the lifecycle; QA decides from evidence
+cmd/mirage-pg/             replicates both logs to PostgreSQL and proves the replica
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
@@ -386,6 +409,7 @@ internal/scope/            what the research harness may reach, enforced at conn
 internal/probe/            the SSH probe battery, the differential, finding candidates
 internal/mcpclient/        a narrow MCP client for submitting findings
 internal/trace/            finding <-> commit traceability, and QA's decisions
+internal/pgstore/          the PostgreSQL schema, sync and verification
 audit/p5/                  the P5 lifecycle's evidence and finding logs, verifiable offline
 qa/                        coverage floors and waivers, reviewed like code
 deploy/                    Dockerfile + compose isolation posture (unverified)
@@ -396,6 +420,7 @@ docs/P2-IDENTITY.md        credentials, grants, and what they do not cover
 docs/P3-QA-GATE.md         the release gate, its waivers, and its blind spots
 docs/P4-RESEARCH.md        the research harness, its findings, and its mistakes
 docs/P5-REMEDIATION.md     the fixes, the traceability, and what was left open
+docs/P6-POSTGRES.md        the PostgreSQL replica, its defences, and its limits
 ```
 
 ## Licence

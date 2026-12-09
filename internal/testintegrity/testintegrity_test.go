@@ -217,6 +217,25 @@ func TestNonTestFilesAreIgnored(t *testing.T) {
 	}
 }
 
+// TestMainIsSetupNotATest: go test never reports a result for TestMain(m
+// *testing.M), so counting it as a test made every package with one look as
+// if a test had silently stopped running. A TestMain(*testing.T) does run.
+func TestMainIsSetupNotATest(t *testing.T) {
+	s, err := Snapshot(map[string][]byte{
+		"a/a_test.go": []byte("package a\nimport \"testing\"\nfunc TestMain(m *testing.M) { m.Run() }\n"),
+		"b/b_test.go": []byte("package b\nimport \"testing\"\nfunc TestMain(t *testing.T) { t.Fatal(1) }\n"),
+		"c/c_test.go": []byte("package c\nimport tst \"testing\"\nfunc TestMain(m *tst.M) { m.Run() }\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]Kind{"a.TestMain": KindHelper, "b.TestMain": KindTest, "c.TestMain": KindHelper} {
+		if got := s.Funcs[key].Kind; got != want {
+			t.Errorf("%s is a %s; want %s", key, got, want)
+		}
+	}
+}
+
 func TestExternalTestPackageDoesNotCollide(t *testing.T) {
 	s, err := Snapshot(map[string][]byte{
 		"pkg/a_test.go": []byte("package pkg\nimport \"testing\"\nfunc helper(t *testing.T) { t.Fatal(1) }\n"),
