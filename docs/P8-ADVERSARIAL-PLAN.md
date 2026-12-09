@@ -93,7 +93,7 @@ locally.
 | 7. Three isolated environments | Missing | One process, one unverified compose file, no runtime. And one MCP server currently serves both evidence reads and finding writes, so the read path ARTEX needs and the control plane are the same endpoint. **That must be split.** |
 | 8. Dashboard | Missing | No dashboard to extend. A new one is needed (section 5, phase P10). |
 | 9. Demos 1 to 5 | None runnable | Demos 2 to 5 need the lab. Demo 1 needs the lab for "ARTEX receives the event". |
-| 1. P7 services | In progress | SMTP, Redis, SQL and SMB remain. |
+| 1. P7 services | In progress | SMTP (P7d) and Redis (P7e) done; SQL and SMB remain. |
 
 ## 4. Design decisions
 
