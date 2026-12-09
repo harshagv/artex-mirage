@@ -462,6 +462,20 @@ func TestRedisAttemptsMapToWhatTheyWouldHaveDone(t *testing.T) {
 	if got := Map(Observation{Kind: event.KindSessionInput, Command: "root", Service: "mysql"}); got != nil {
 		t.Errorf("a mysql handshake mapped to %v", IDs(got))
 	}
+	for reason, want := range map[string][]string{
+		"mysql_webroot_write": {WebShell.ID}, "mysql_udf": {SharedModules.ID},
+		"mysql_file_read": {DataFromLocal.ID}, "mysql_file_write": nil,
+	} {
+		if got := IDs(Map(Observation{Kind: event.KindRequestDenied, Reason: reason, Service: "mysql"})); !slices.Equal(got, want) {
+			t.Errorf("%s mapped to %v, want %v", reason, got, want)
+		}
+	}
+	if got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Method: "password", Accepted: true, Service: "mysql"})); !slices.Equal(got, []string{ValidAccounts.ID}) {
+		t.Errorf("an accepted mysql login mapped to %v", got)
+	}
+	if got := Map(Observation{Kind: event.KindSessionInput, Command: "select load_file('/etc/passwd')", Service: "mysql"}); got != nil {
+		t.Errorf("a mysql query mapped to %v as if it were shell input", IDs(got))
+	}
 	if got := Map(Observation{Kind: event.KindSessionOpen, Service: "mysql"}); got != nil {
 		t.Errorf("a mysql connection mapped to %v", IDs(got))
 	}

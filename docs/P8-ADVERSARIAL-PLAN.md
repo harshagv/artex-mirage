@@ -158,7 +158,7 @@ P0 to P7:
 |---|---|---|
 | P7d | **SMTP** as Postfix 3.6.4 | Records `MAIL FROM`, `RCPT TO` and `AUTH`; hashes message bodies; **never relays and never delivers** |
 | P7e | **Redis** 6.0.16 | `CONFIG SET dir/dbfilename` plus `SAVE` (the cron-write attack), `MODULE LOAD` and `EVAL` are recorded, never performed. `REPLICAOF` / `SLAVEOF` is recorded and **never dials**, under the same rule as FTP's `PORT` |
-| P7f | **MySQL 8.0** | Handshake and authentication capture. **Done without the canned query answers first planned:** queries only arrive after a login succeeds, and none does. Whether to add an accepting mode is an open question for the owner |
+| P7f | **MySQL 8.0** | Handshake and authentication capture; denies every login by default. **`-mysql-accept-logins`** (the owner's choice, 2026-12-10) lets logins in to a canned, read-only query catalogue; file writes, UDFs and file reads are refused and recorded |
 | P7g | **SMB2** as Samba 4.15 | Negotiate and NTLMSSP session setup. The challenge-response is recorded as credential material; no share is ever served |
 
 All four are Ubuntu 22.04's versions, which match the persona.

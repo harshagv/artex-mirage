@@ -279,8 +279,8 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | The SMTP emulator never relays or delivers | **Verified** — foreign recipients refused and recorded; a test fails the build if the package imports or calls anything that dials or resolves, mutation-checked; driven with `curl` |
 | SMTP AUTH credentials never land in input records | **Verified** — the input record holds `AUTH <MECH>` only; mutation-checked |
 | The Redis emulator never writes, dials, loads or runs | **Verified** — a test fails the build on any file, process, plugin, dial, listen or resolve API in the package; REPLICAOF tested against a live listener; mutation-checked |
-| The MySQL emulator never logs anyone in or reaches out | **Verified** — every path ends in 1045; a test fails the build on any dial, listen, resolve, process or SQL API; mutation-checked |
-| MySQL is indistinguishable from a real MySQL | **NOT MEASURED** — written from the protocol documentation; login only |
+| The MySQL emulator never executes a statement or reaches out | **Verified** — denies every login by default; with `-mysql-accept-logins`, answers only from a canned catalogue, refusing file writes, UDFs and file reads; a test fails the build on any dial, listen, resolve, process or SQL API; mutation-checked |
+| MySQL is indistinguishable from a real MySQL | **NOT MEASURED** — written from the protocol documentation; a catalogue, not a database |
 | Redis is indistinguishable from a real Redis | **NOT MEASURED** — EVAL never runs; strings only; per-session keyspace is visible to a scanner comparing connections |
 | SMTP is indistinguishable from a real Postfix | **NOT MEASURED** — written from Postfix 3.6's behaviour and Ubuntu's defaults; AUTH is offered (a deliberate change); the persona's passwd lacks a `postfix` user |
 | HTTP is indistinguishable from a real Apache | **NOT MEASURED** — written from Apache 2.4.52's behaviour and Ubuntu's defaults; the default page is not Ubuntu's file and its size differs; no gzip; no TLS |

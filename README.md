@@ -253,10 +253,12 @@ test fails the build if it ever could.
 ./bin/deceptiond -mysql-addr 0.0.0.0:3306 -state-dir ./.state
 ```
 
-MySQL 8.0's login, with TLS and caching_sha2_password. Every login is
-denied; before that, the client sends its password as it would to a real
-server (in clear over TLS, RSA-encrypted without), and it is recorded. There
-is no SQL.
+MySQL 8.0's login, with TLS and caching_sha2_password. The client sends its
+password as it would to a real server (in clear over TLS, RSA-encrypted
+without), and it is recorded. Every login is then denied, or, with
+`-mysql-accept-logins`, let in to a canned read-only catalogue of answers
+in which file writes, UDF loading and file reads are refused and recorded.
+Nothing is executed.
 
 ### Replicating to PostgreSQL
 
@@ -320,7 +322,7 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **HTTP (P7c)** | Opt-in. Apache 2.4.52's default site, error pages and strict parsing. Bodies hashed with a bounded prefix kept; Basic auth recorded as a login; proxy attempts recorded, never forwarded; smuggling-shaped requests refused |
 | **SMTP (P7d)** | Opt-in. Postfix 3.6.4 with STARTTLS. Relay refused and recorded, local mail hashed and discarded, AUTH recorded and always failed; STARTTLS injection and bare-LF smuggling recorded; a test fails the build if the package can dial or resolve |
 | **Redis (P7e)** | Opt-in. Redis 6.0.16, exposed. The write chains (SSH key, cron, web shell), rogue-master REPLICAOF, MODULE LOAD and Lua escapes are answered as successes and recorded with what they would have done; none is performed. Per-session keyspace |
-| **MySQL (P7f)** | Opt-in. MySQL 8.0.40's login with its auto-generated TLS certificates. The password is obtained by caching_sha2_password's own full-authentication step; scrambles kept when a client stops short; connection attributes name the tool. Always denied, no SQL |
+| **MySQL (P7f)** | Opt-in. MySQL 8.0.40's login with its auto-generated TLS certificates. The password is obtained by caching_sha2_password's own full-authentication step; scrambles kept when a client stops short; connection attributes name the tool. Denied, or with `-mysql-accept-logins` let in to a canned read-only catalogue; OUTFILE, UDF and LOAD_FILE refused and recorded. Nothing executed |
 | **Auth** | Records every password and public key offered. Public keys are never accepted. Passwords accept on configured credentials or after N failures |
 | **Sessions** | `exec` and `shell`. Shell input is recorded line by line and answered from a fixed table |
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
