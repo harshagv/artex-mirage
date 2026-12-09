@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Shell holds the canned filesystem and command output the fake shell
@@ -44,6 +45,41 @@ const fakeHomeListing = `app.log
 backup
 deploy.sh
 releases`
+
+// Entry is one item in the user's home directory, for services that list
+// files (FTP) rather than run ls. HomeEntries and the shell's ls answer
+// agree; a test holds them to it.
+type Entry struct {
+	Name    string
+	Dir     bool
+	Size    int64
+	ModTime time.Time
+	// Content is what a download of the file returns. Empty for a directory.
+	Content string
+}
+
+const fakeAppLog = `2026-11-08T14:12:01Z INFO  release 2026.11.2 deployed
+2026-11-08T14:12:03Z INFO  health check passed
+2026-11-09T02:00:00Z INFO  nightly backup complete
+`
+
+const fakeDeploySh = `#!/bin/bash
+set -euo pipefail
+cd /home/deploy/releases
+tar -xzf "$1"
+systemctl restart app
+`
+
+// HomeEntries is the home directory, in ls order.
+func HomeEntries() []Entry {
+	at := time.Date(2026, 11, 8, 14, 12, 0, 0, time.UTC)
+	return []Entry{
+		{Name: "app.log", Size: int64(len(fakeAppLog)), ModTime: at.Add(11*time.Hour + 48*time.Minute), Content: fakeAppLog},
+		{Name: "backup", Dir: true, Size: 4096, ModTime: at},
+		{Name: "deploy.sh", Size: int64(len(fakeDeploySh)), ModTime: at.Add(-30 * 24 * time.Hour), Content: fakeDeploySh},
+		{Name: "releases", Dir: true, Size: 4096, ModTime: at},
+	}
+}
 
 // Prompt is what the shell writes before each line of input.
 func (s Shell) Prompt() string {

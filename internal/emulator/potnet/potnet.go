@@ -178,7 +178,8 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 	sess.in = &budgetReader{r: conn, remaining: s.cfg.MaxInputBytes}
 	// One deadline for the whole connection: a client that sends nothing
 	// must not hold a slot.
-	_ = conn.SetDeadline(start.Add(s.cfg.MaxSessionDuration))
+	sess.deadline = start.Add(s.cfg.MaxSessionDuration)
+	_ = conn.SetDeadline(sess.deadline)
 	// Cancelling Serve ends live sessions promptly instead of at their
 	// deadline.
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
@@ -230,6 +231,7 @@ type Session struct {
 	Service string
 
 	conn        net.Conn
+	deadline    time.Time
 	in          *budgetReader
 	srv         *Server
 	closeReason string
@@ -258,6 +260,10 @@ func (s *Session) LocalAddr() net.Addr { return s.conn.LocalAddr() }
 // it past MaxSessionDuration, which is why there is no SetDeadline.
 // Safe to call from another goroutine, such as a protocol's own timer.
 func (s *Session) Expire() { _ = s.conn.SetDeadline(time.Now()) }
+
+// Deadline is when the session ends. A protocol's secondary connections,
+// such as FTP's data channel, must end no later.
+func (s *Session) Deadline() time.Time { return s.deadline }
 
 // CloseReason sets the reason recorded with the session's close: why the
 // emulator ended it, or what the client did to end it.

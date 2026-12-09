@@ -147,13 +147,14 @@ type Observation struct {
 // the honest answer for a session close.
 func Map(o Observation) []Technique {
 	var out []Technique
+	// remote is nil for a service that is not an interactive login.
 	remote := remoteService(o.Service)
 
 	switch o.Kind {
 	case event.KindAuthAttempt:
 		switch {
 		case o.Accepted:
-			out = append(out, ValidAccounts, remote)
+			out = append(append(out, ValidAccounts), remote...)
 		case o.Method == "password":
 			if o.DistinctUsers > 1 {
 				out = append(out, PasswordSpraying)
@@ -165,12 +166,16 @@ func Map(o Observation) []Technique {
 			// T1098.004 (SSH Authorized Keys), which is persistence by
 			// *writing* a key -- something the emulator never observes,
 			// because it has no filesystem to write to.
-			out = append(out, remote)
+			out = append(out, remote...)
 		default:
-			out = append(out, remote)
+			out = append(out, remote...)
 		}
 
 	case event.KindSessionExec, event.KindSessionInput:
+		if !shellService(o.Service) {
+			// An FTP command is not a shell command, however it is spelled.
+			break
+		}
 		out = append(out, UnixShell)
 		out = append(out, commandTechniques[firstWord(o.Command)]...)
 		if firstWord(o.Command) == "cat" {
@@ -178,12 +183,20 @@ func Map(o Observation) []Technique {
 		}
 
 	case event.KindSessionOpen:
-		out = append(out, remote)
+		out = append(out, remote...)
 
 	case event.KindRequestDenied:
-		if strings.Contains(o.Reason, "direct-tcpip") || strings.Contains(o.Reason, "forward") {
+		switch {
+		case strings.Contains(o.Reason, "direct-tcpip") || strings.Contains(o.Reason, "forward"):
 			out = append(out, ProtocolTunneling, Proxy)
+		case o.Reason == "ftp_bounce":
+			// PORT naming someone else's address: an attempt to use this
+			// server to reach a third party.
+			out = append(out, Proxy)
 		}
+
+	case event.KindFileUpload:
+		out = append(out, IngressTool)
 
 	case event.KindProtocolError:
 		if o.Phase == "handshake" {
@@ -194,15 +207,27 @@ func Map(o Observation) []Technique {
 	return dedupe(out)
 }
 
-// remoteService is the Remote Services technique for a login service. Only
-// SSH has a sub-technique; claiming T1021.004 for a Telnet login would put a
-// protocol in ARTEX's report that was never spoken.
-func remoteService(service string) Technique {
+// remoteService is the Remote Services technique for an interactive login
+// service, or nil for one that is not (FTP: a valid login there is T1078, but
+// not a remote session). Only SSH has a sub-technique; claiming T1021.004 for
+// a Telnet login would put a protocol in ARTEX's report that was never spoken.
+func remoteService(service string) []Technique {
 	switch service {
 	case "", "ssh":
-		return RemoteServicesSSH
+		return []Technique{RemoteServicesSSH}
+	case "telnet":
+		return []Technique{RemoteServices}
 	}
-	return RemoteServices
+	return nil
+}
+
+// shellService reports whether a service's input lines are shell commands.
+func shellService(service string) bool {
+	switch service {
+	case "", "ssh", "telnet":
+		return true
+	}
+	return false
 }
 
 // firstWord returns the command name, lowercased.

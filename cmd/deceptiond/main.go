@@ -17,12 +17,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/harshagv/artex-mirage/internal/agentauth"
 	"github.com/harshagv/artex-mirage/internal/capability"
+	"github.com/harshagv/artex-mirage/internal/emulator/ftppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/telnetpot"
 	"github.com/harshagv/artex-mirage/internal/event"
@@ -53,6 +55,9 @@ func run() error {
 	var (
 		sshAddr     = flag.String("ssh-addr", "0.0.0.0:2222", "listen address for the SSH emulator")
 		telnetAddr  = flag.String("telnet-addr", "", "listen address for the Telnet emulator (empty disables it), e.g. 0.0.0.0:2323")
+		ftpAddr     = flag.String("ftp-addr", "", "listen address for the FTP emulator (empty disables it), e.g. 0.0.0.0:2121")
+		ftpPasvAddr = flag.String("ftp-pasv-address", "", "IPv4 address FTP's PASV advertises, when clients reach the honeypot on a different address than it listens on")
+		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
 		acceptAfter = flag.Int("accept-after", 3, "accept authentication after this many failed attempts (0 never accepts)")
@@ -167,6 +172,29 @@ func run() error {
 			return err
 		}
 		emulators = append(emulators, tel)
+	}
+	if *ftpAddr != "" {
+		lo, hi, err := parsePortRange(*ftpPasvPort)
+		if err != nil {
+			return fmt.Errorf("-ftp-pasv-ports: %w", err)
+		}
+		ftp, err := ftppot.New(ftppot.Config{
+			Addr:              *ftpAddr,
+			Hostname:          *hostname,
+			AcceptAfter:       *acceptAfter,
+			AcceptCredentials: accepted,
+			PasvAddress:       *ftpPasvAddr,
+			PasvMinPort:       lo,
+			PasvMaxPort:       hi,
+			Sink:              sinkAdapter{store},
+			Logger:            logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, ftp)
+	} else if *ftpPasvAddr != "" || *ftpPasvPort != "" {
+		return errors.New("-ftp-pasv-address and -ftp-pasv-ports need -ftp-addr")
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a
@@ -544,4 +572,18 @@ func missingRoles(present []teams.Role) []teams.Role {
 		out = append(out, r)
 	}
 	return out
+}
+
+// parsePortRange reads "lo-hi". Empty is no range.
+func parsePortRange(s string) (int, int, error) {
+	if s == "" {
+		return 0, 0, nil
+	}
+	a, b, ok := strings.Cut(s, "-")
+	lo, err1 := strconv.Atoi(a)
+	hi, err2 := strconv.Atoi(b)
+	if !ok || err1 != nil || err2 != nil || lo < 1024 || hi > 65535 || lo > hi {
+		return 0, 0, fmt.Errorf("%q is not a range of unprivileged ports like 30000-30009", s)
+	}
+	return lo, hi, nil
 }

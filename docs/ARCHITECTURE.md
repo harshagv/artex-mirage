@@ -24,14 +24,15 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5 + P6 + P7a)
+## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5 + P6 + P7a + P7b)
 
 ```
                         ┌──────────────────────────────┐
    SSH client ─────────▶│  internal/emulator/sshpot    │
    Telnet (opt-in) ────▶│  internal/emulator/telnetpot │
-                        │  (telnet runs on potnet;     │
-                        │   both serve persona's shell)│
+   FTP (opt-in) ───────▶│  internal/emulator/ftppot    │
+                        │  (telnet, ftp run on potnet; │
+                        │   all share one persona)     │
    (attacker, scanner,  │                              │
     or your own probe)  │  transport + connection      │
                         │  auth simulation             │
@@ -267,6 +268,9 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | The database is current | **No** — it lags the files until the next `mirage-pg sync`, and no scheduler is shipped. `verify` reports the lag |
 | Telnet records credentials, environment and shell input, and obeys none of it | **Verified** — over real TCP and against the running binary; `USER=-f root` (CVE-2026-24061) is recorded and the client is still asked for a password. Fuzzed (5.4M execs), mutation-checked |
 | Telnet is indistinguishable from a real telnetd | **NOT MEASURED** — written from netkit telnetd's and `login(1)`'s documented behaviour; no reference telnetd on the development host to diff against |
+| The FTP emulator never connects out | **Verified** — a listener on the exact address `PORT` names is never connected to; mutation-checked by making the emulator dial. A bounce (foreign address) is refused and recorded as one. Driven with a real `curl` in active mode |
+| FTP uploads are captured without being kept | **Verified** — SHA-256 and size recorded, content discarded; the recorded hash equals `shasum` of the file, and the payload's text appears nowhere in the evidence |
+| FTP is indistinguishable from a real vsftpd | **NOT MEASURED** — written from vsftpd 3.0.5's behaviour and Ubuntu's defaults; no reference server to diff against. An uploaded file downloads as empty, which a careful client can see |
 | A Telnet login maps to the right ATT&CK technique | **Verified against the corpus** — `T1021 Remote Services`, not `T1021.004 SSH`; an absent service keeps meaning SSH |
 | ARTEX actually consumes this endpoint | **Not tested** — no ARTEX instance has been pointed at it. The contract is verified against ARTEX's client *code*, which is not the same as a live client |
 
@@ -282,7 +286,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P4** | Research team: protocol probing, differential testing against a real OpenSSH and RFC 4253 — **done** (the scoped harness and its findings; an AI research agent to drive it is not built) |
 | **P5** | Remediation team: root-cause analysis, finding-to-commit traceability — **done** (10 of 12 realism findings fixed and closed through the lifecycle; an AI remediation agent is not built) |
 | **P6** | PostgreSQL persistence: a replica of both logs, append-only by trigger and grant, proven against the chain — **done** |
-| **P7** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB — **in progress**: P7a (shared framework and persona, Telnet) done; see `docs/P7-SERVICES.md` |
+| **P7** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB — **in progress**: P7a (shared framework and persona, Telnet) and P7b (FTP) done; see `docs/P7-SERVICES.md` |
 | **P8** | Web, cloud and container deception |
 
 ## The capability model (P2)
