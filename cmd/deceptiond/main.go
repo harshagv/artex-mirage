@@ -24,6 +24,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/agentauth"
 	"github.com/harshagv/artex-mirage/internal/capability"
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
+	"github.com/harshagv/artex-mirage/internal/emulator/telnetpot"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/finding"
@@ -51,6 +52,7 @@ func main() {
 func run() error {
 	var (
 		sshAddr     = flag.String("ssh-addr", "0.0.0.0:2222", "listen address for the SSH emulator")
+		telnetAddr  = flag.String("telnet-addr", "", "listen address for the Telnet emulator (empty disables it), e.g. 0.0.0.0:2323")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
 		acceptAfter = flag.Int("accept-after", 3, "accept authentication after this many failed attempts (0 never accepts)")
@@ -145,6 +147,28 @@ func run() error {
 		return err
 	}
 
+	// Every emulator after SSH is opt-in: the default surface stays one
+	// service, and each additional one is a decision.
+	type emulator interface {
+		Serve(context.Context) error
+		Ready() <-chan struct{}
+	}
+	emulators := []emulator{pot}
+	if *telnetAddr != "" {
+		tel, err := telnetpot.New(telnetpot.Config{
+			Addr:              *telnetAddr,
+			Hostname:          *hostname,
+			AcceptAfter:       *acceptAfter,
+			AcceptCredentials: accepted,
+			Sink:              sinkAdapter{store},
+			Logger:            logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, tel)
+	}
+
 	// Built before anything listens, so a misconfigured MCP server is a
 	// startup failure rather than a surprise once traffic is arriving.
 	// The finding log is opened before anything listens, so a broken chain
@@ -212,27 +236,38 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Buffered for both producers: the emulator and the MCP server.
-	errCh := make(chan error, 2)
-	go func() { errCh <- pot.Serve(ctx) }()
+	// One slot per emulator; the MCP server reports on its own channel, so
+	// the count of emulators still running stays exact.
+	errCh := make(chan error, len(emulators))
+	mcpErr := make(chan error, 1)
+	for _, em := range emulators {
+		go func() { errCh <- em.Serve(ctx) }()
+	}
+	running := len(emulators)
 
-	// Nothing else starts until the emulator has actually bound. A bind
+	// Nothing else starts until every emulator has actually bound. A bind
 	// failure must take the whole daemon down *before* the evidence endpoint
 	// is reachable -- otherwise a port clash leaves a window where the log is
 	// being served by a process that is on its way out.
-	select {
-	case err := <-errCh:
-		return err
-	case <-pot.Ready():
-	case <-ctx.Done():
-		return nil
+	for _, em := range emulators {
+		select {
+		case err := <-errCh:
+			if err == nil {
+				err = errors.New("an emulator stopped before it was ready")
+			}
+			stop() // the others are told to stop; their deadlines bound the wait
+			return err
+		case <-em.Ready():
+		case <-ctx.Done():
+			return nil
+		}
 	}
 
 	if mcpSrv != nil {
 		logger.Info("mcp evidence server listening", "addr", *mcpAddr, "paths", "/ and /mcp")
 		go func() {
 			if err := mcpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errCh <- fmt.Errorf("mcp server: %w", err)
+				mcpErr <- fmt.Errorf("mcp server: %w", err)
 			}
 		}()
 	}
@@ -248,12 +283,30 @@ func run() error {
 	var runErr error
 	select {
 	case runErr = <-errCh:
+		running-- // one stopped on its own, which is an error even if nil
+		if runErr == nil {
+			runErr = errors.New("an emulator stopped unexpectedly")
+		}
+		stop()
+	case runErr = <-mcpErr:
+		stop()
 	case <-ctx.Done():
 		logger.Info("shutting down")
+	}
+	// Every emulator is waited for, so the final head export below describes
+	// a log nothing is still writing to.
+	timeout := time.After(10 * time.Second)
+	for ; running > 0; running-- {
 		select {
-		case runErr = <-errCh:
-		case <-time.After(10 * time.Second):
-			runErr = errors.New("emulator did not stop within 10s")
+		case err := <-errCh:
+			if runErr == nil {
+				runErr = err
+			}
+		case <-timeout:
+			if runErr == nil {
+				runErr = fmt.Errorf("%d emulator(s) did not stop within 10s", running)
+			}
+			running = 0
 		}
 	}
 

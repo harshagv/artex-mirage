@@ -154,6 +154,7 @@ func (s *Server) findingDescriptors() []toolDescriptor {
 				"type": "object",
 				"properties": map[string]any{
 					"kind":           map[string]any{"type": "string", "description": "Event kind, e.g. auth.attempt or session.exec."},
+					"service":        map[string]any{"type": "string", "description": "The event's service: ssh (the default) or telnet."},
 					"method":         map[string]any{"type": "string", "description": "For auth.attempt: password or publickey."},
 					"accepted":       map[string]any{"type": "boolean"},
 					"command":        map[string]any{"type": "string", "description": "For session.exec or session.input."},
@@ -423,6 +424,7 @@ func roleArgumentAgrees(s *Server, arg string, who agentauth.Principal, tool str
 func (s *Server) toolMapAttack(raw json.RawMessage) (toolResult, error) {
 	var args struct {
 		Kind          string `json:"kind"`
+		Service       string `json:"service"`
 		Method        string `json:"method"`
 		Accepted      bool   `json:"accepted"`
 		Command       string `json:"command"`
@@ -439,6 +441,7 @@ func (s *Server) toolMapAttack(raw json.RawMessage) (toolResult, error) {
 
 	techniques := attack.Map(attack.Observation{
 		Kind:          eventKind(args.Kind),
+		Service:       args.Service,
 		Method:        args.Method,
 		Accepted:      args.Accepted,
 		Command:       args.Command,

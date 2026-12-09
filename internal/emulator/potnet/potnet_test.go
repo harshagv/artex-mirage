@@ -1,0 +1,288 @@
+package potnet
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/harshagv/artex-mirage/internal/event"
+)
+
+type memSink struct {
+	mu  sync.Mutex
+	evs []event.Event
+}
+
+func (m *memSink) Append(e event.Event) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.evs = append(m.evs, e)
+	return nil
+}
+
+func (m *memSink) all() []event.Event {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]event.Event(nil), m.evs...)
+}
+
+// waitFor polls until pred holds over the recorded events.
+func (m *memSink) waitFor(t *testing.T, what string, pred func([]event.Event) bool) []event.Event {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if evs := m.all(); pred(evs) {
+			return evs
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s; have %+v", what, m.all())
+	return nil
+}
+
+func closes(evs []event.Event) []event.Event {
+	var out []event.Event
+	for _, e := range evs {
+		if e.Kind == event.KindSessionClose {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func start(t *testing.T, cfg Config, h Handler) (*Server, *memSink, context.CancelFunc, chan error) {
+	t.Helper()
+	sink := &memSink{}
+	cfg.Sink = sink
+	if cfg.Service == "" {
+		cfg.Service = "test"
+	}
+	cfg.Addr = "127.0.0.1:0"
+	srv, err := New(cfg, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx) }()
+	select {
+	case <-srv.Ready():
+	case err := <-done:
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("Serve did not return after cancel")
+		}
+	})
+	return srv, sink, cancel, done
+}
+
+func dial(t *testing.T, srv *Server) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp", srv.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// drain reads until the session ends. io.Copy reports a clean EOF as nil;
+// for a handler that is the client closing, so it is returned as io.EOF.
+func drain(s *Session) error {
+	_, err := io.Copy(io.Discard, s)
+	if err == nil {
+		err = io.EOF
+	}
+	return err
+}
+
+func TestNewRefusesAnIncompleteConfig(t *testing.T) {
+	h := func(context.Context, *Session) {}
+	sink := &memSink{}
+	for name, c := range map[string]struct {
+		cfg Config
+		h   Handler
+	}{
+		"no service":     {Config{Sink: sink}, h},
+		"no sink":        {Config{Service: "x"}, h},
+		"no handler":     {Config{Service: "x", Sink: sink}, nil},
+		"negative limit": {Config{Service: "x", Sink: sink, MaxInputBytes: -1}, h},
+	} {
+		if _, err := New(c.cfg, c.h); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestOpenAndCloseAreRecordedWithTheReason(t *testing.T) {
+	srv, sink, _, _ := start(t, Config{Service: "echo"}, func(_ context.Context, s *Session) {
+		buf := make([]byte, 5)
+		_, err := io.ReadFull(s, buf)
+		_ = s.WriteString(strings.ToUpper(string(buf)))
+		if err == nil {
+			err = drain(s)
+		}
+		s.CloseReason(ReasonFor(err))
+	})
+	c := dial(t, srv)
+	_, _ = c.Write([]byte("hello"))
+	got := make([]byte, 5)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "HELLO" {
+		t.Fatalf("echo: %q %v", got, err)
+	}
+	c.Close()
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	open, cl := evs[0], closes(evs)[0]
+	if open.Kind != event.KindSessionOpen || open.Service != "echo" || !strings.HasPrefix(open.SessionID, "echo-1-") {
+		t.Errorf("open = %+v", open)
+	}
+	if cl.SessionID != open.SessionID || cl.Detail["reason"] != "client_closed" || cl.Detail["bytes_in"] != "5" || cl.Detail["duration_ms"] == "" {
+		t.Errorf("close = %+v", cl)
+	}
+	if open.RemoteAddr == "" || open.RemoteAddr != cl.RemoteAddr {
+		t.Errorf("remote addr: %q / %q", open.RemoteAddr, cl.RemoteAddr)
+	}
+}
+
+func TestTheInputBudgetStopsAtTheLimit(t *testing.T) {
+	srv, sink, _, _ := start(t, Config{MaxInputBytes: 100}, func(_ context.Context, s *Session) {
+		s.CloseReason(ReasonFor(drain(s)))
+	})
+	c := dial(t, srv)
+	_, _ = c.Write([]byte(strings.Repeat("A", 1000)))
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	cl := closes(evs)[0]
+	if cl.Detail["reason"] != ErrBudgetExhausted.Error() || cl.Detail["bytes_in"] != "100" {
+		t.Errorf("close = %+v; want the budget reason and exactly 100 bytes read", cl.Detail)
+	}
+}
+
+func TestASilentClientIsCutOffAtTheDeadline(t *testing.T) {
+	srv, sink, _, _ := start(t, Config{MaxSessionDuration: 150 * time.Millisecond}, func(_ context.Context, s *Session) {
+		s.CloseReason(ReasonFor(drain(s)))
+	})
+	began := time.Now()
+	_ = dial(t, srv)
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	if r := closes(evs)[0].Detail["reason"]; r != "deadline" {
+		t.Errorf("reason %q", r)
+	}
+	if d := time.Since(began); d > 3*time.Second {
+		t.Errorf("took %v", d)
+	}
+}
+
+func TestConnectionsBeyondTheCapAreRecordedAndDropped(t *testing.T) {
+	release := make(chan struct{})
+	srv, sink, _, _ := start(t, Config{MaxConcurrent: 1}, func(_ context.Context, s *Session) {
+		<-release
+	})
+	defer close(release)
+	_ = dial(t, srv)
+	sink.waitFor(t, "first open", func(e []event.Event) bool { return len(e) == 1 })
+	second := dial(t, srv)
+	evs := sink.waitFor(t, "denial", func(e []event.Event) bool { return len(e) == 2 })
+	if evs[1].Kind != event.KindRequestDenied || evs[1].Detail["reason"] != "max_concurrent_reached" {
+		t.Errorf("second connection: %+v", evs[1])
+	}
+	_ = second.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := second.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("the dropped connection reads %v; want EOF", err)
+	}
+}
+
+func TestCancellingServeEndsLiveSessions(t *testing.T) {
+	srv, sink, cancel, done := start(t, Config{MaxSessionDuration: time.Hour}, func(_ context.Context, s *Session) {
+		s.CloseReason(ReasonFor(drain(s)))
+	})
+	_ = dial(t, srv)
+	sink.waitFor(t, "open", func(e []event.Event) bool { return len(e) == 1 })
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve: %v", err)
+		}
+		done <- nil // for the cleanup
+	case <-time.After(3 * time.Second):
+		t.Fatal("a session with an hour left held Serve open")
+	}
+	if cl := closes(sink.all()); len(cl) != 1 {
+		t.Errorf("closes: %+v", cl)
+	}
+}
+
+func TestAHandlerPanicIsContained(t *testing.T) {
+	calls := 0
+	var mu sync.Mutex
+	srv, sink, _, _ := start(t, Config{}, func(_ context.Context, s *Session) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n == 1 {
+			panic("emulator bug")
+		}
+	})
+	dial(t, srv)
+	sink.waitFor(t, "first close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	dial(t, srv)
+	evs := sink.waitFor(t, "second close", func(e []event.Event) bool { return len(closes(e)) == 2 })
+	if r := closes(evs)[0].Detail["reason"]; r != "emulator_error" {
+		t.Errorf("panic close reason %q", r)
+	}
+	if _, has := closes(evs)[1].Detail["reason"]; has {
+		t.Errorf("the next session inherited a reason: %+v", closes(evs)[1].Detail)
+	}
+}
+
+func TestExpireCutsAPendingRead(t *testing.T) {
+	srv, sink, _, _ := start(t, Config{MaxSessionDuration: time.Hour}, func(_ context.Context, s *Session) {
+		time.AfterFunc(100*time.Millisecond, s.Expire)
+		s.CloseReason(ReasonFor(drain(s)))
+	})
+	_ = dial(t, srv)
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	if r := closes(evs)[0].Detail["reason"]; r != "deadline" {
+		t.Errorf("reason %q", r)
+	}
+}
+
+func TestReasonFor(t *testing.T) {
+	for err, want := range map[error]string{
+		nil:                      "",
+		io.EOF:                   "client_closed",
+		ErrBudgetExhausted:       "session_input_budget_exhausted",
+		os.ErrDeadlineExceeded:   "deadline",
+		errors.New("ECONNRESET"): "read_error",
+	} {
+		if got := ReasonFor(err); got != want {
+			t.Errorf("ReasonFor(%v) = %q; want %q", err, got, want)
+		}
+	}
+}
+
+func TestTwoServersNeverShareASessionID(t *testing.T) {
+	a, _ := New(Config{Service: "a", Sink: &memSink{}}, func(context.Context, *Session) {})
+	b, _ := New(Config{Service: "b", Sink: &memSink{}}, func(context.Context, *Session) {})
+	seen := map[string]bool{}
+	for i := 0; i < 100; i++ {
+		for _, id := range []string{a.nextID(), b.nextID()} {
+			if seen[id] {
+				t.Fatalf("duplicate id %s", id)
+			}
+			seen[id] = true
+		}
+	}
+}

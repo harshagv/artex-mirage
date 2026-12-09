@@ -50,6 +50,9 @@ var (
 	PasswordSpraying  = Technique{"T1110.003", "Password Spraying"}
 	ValidAccounts     = Technique{"T1078.003", "Local Accounts"}
 	RemoteServicesSSH = Technique{"T1021.004", "SSH"}
+	// RemoteServices is the parent technique, for a remote login service
+	// ATT&CK has no sub-technique for (Telnet).
+	RemoteServices    = Technique{"T1021", "Remote Services"}
 	UnixShell         = Technique{"T1059.004", "Unix Shell"}
 	PasswdAndShadow   = Technique{"T1003.008", "/etc/passwd and /etc/shadow"}
 	SystemOwnerUser   = Technique{"T1033", "System Owner/User Discovery"}
@@ -67,7 +70,7 @@ var (
 	// All is every technique this package can emit, for the corpus check.
 	All = []Technique{
 		PasswordGuessing, PasswordSpraying, ValidAccounts, RemoteServicesSSH,
-		UnixShell, PasswdAndShadow, SystemOwnerUser, SystemInfo,
+		RemoteServices, UnixShell, PasswdAndShadow, SystemOwnerUser, SystemInfo,
 		ProcessDiscovery, FileDiscovery, IngressTool, SudoCaching,
 		ProtocolTunneling, Proxy, ActiveScanning, ClearHistory,
 		AccountDiscovery,
@@ -115,6 +118,12 @@ var catTargets = map[string][]Technique{
 type Observation struct {
 	Kind event.Kind
 
+	// Service is the emulator that observed it: ssh, telnet, ... Empty means
+	// ssh. Every observation before P7 came from the SSH emulator, and
+	// ARTEX's map_attack callers do not send the field, so an absent service
+	// keeps the meaning it always had.
+	Service string
+
 	// Method, Accepted: for auth.attempt.
 	Method   string
 	Accepted bool
@@ -138,12 +147,13 @@ type Observation struct {
 // the honest answer for a session close.
 func Map(o Observation) []Technique {
 	var out []Technique
+	remote := remoteService(o.Service)
 
 	switch o.Kind {
 	case event.KindAuthAttempt:
 		switch {
 		case o.Accepted:
-			out = append(out, ValidAccounts, RemoteServicesSSH)
+			out = append(out, ValidAccounts, remote)
 		case o.Method == "password":
 			if o.DistinctUsers > 1 {
 				out = append(out, PasswordSpraying)
@@ -155,9 +165,9 @@ func Map(o Observation) []Technique {
 			// T1098.004 (SSH Authorized Keys), which is persistence by
 			// *writing* a key -- something the emulator never observes,
 			// because it has no filesystem to write to.
-			out = append(out, RemoteServicesSSH)
+			out = append(out, remote)
 		default:
-			out = append(out, RemoteServicesSSH)
+			out = append(out, remote)
 		}
 
 	case event.KindSessionExec, event.KindSessionInput:
@@ -168,7 +178,7 @@ func Map(o Observation) []Technique {
 		}
 
 	case event.KindSessionOpen:
-		out = append(out, RemoteServicesSSH)
+		out = append(out, remote)
 
 	case event.KindRequestDenied:
 		if strings.Contains(o.Reason, "direct-tcpip") || strings.Contains(o.Reason, "forward") {
@@ -182,6 +192,17 @@ func Map(o Observation) []Technique {
 	}
 
 	return dedupe(out)
+}
+
+// remoteService is the Remote Services technique for a login service. Only
+// SSH has a sub-technique; claiming T1021.004 for a Telnet login would put a
+// protocol in ARTEX's report that was never spoken.
+func remoteService(service string) Technique {
+	switch service {
+	case "", "ssh":
+		return RemoteServicesSSH
+	}
+	return RemoteServices
 }
 
 // firstWord returns the command name, lowercased.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,7 +128,9 @@ func TestNoDuplicateTechniqueIDs(t *testing.T) {
 // either techniques or a deliberate nil. Adding a command to the shell without
 // deciding what it means is then a test failure rather than a silent gap.
 func TestEveryShellCommandIsConsidered(t *testing.T) {
-	path := filepath.Join(moduleRoot(t), "internal", "emulator", "sshpot", "shell.go")
+	// The shell moved from sshpot/shell.go to persona in P7a, when Telnet
+	// came to share it; this reads where it lives now.
+	path := filepath.Join(moduleRoot(t), "internal", "emulator", "persona", "persona.go")
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, path, nil, 0)
 	if err != nil {
@@ -156,7 +159,7 @@ func TestEveryShellCommandIsConsidered(t *testing.T) {
 		return true
 	})
 	if len(labels) == 0 {
-		t.Fatal("found no string case labels in shell.go; the parser or the shell changed shape")
+		t.Fatal("found no string case labels in persona.go; the parser or the shell changed shape")
 	}
 
 	var unconsidered []string
@@ -344,4 +347,36 @@ func FuzzMapNeverPanics(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestRemoteServicesFollowsTheService: a Telnet login is not an SSH login.
+// Telnet has no sub-technique, so it maps to the parent; an absent service
+// keeps its pre-P7 meaning, ssh.
+func TestRemoteServicesFollowsTheService(t *testing.T) {
+	for _, c := range []struct {
+		service string
+		want    Technique
+		not     Technique
+	}{
+		{"", RemoteServicesSSH, RemoteServices},
+		{"ssh", RemoteServicesSSH, RemoteServices},
+		{"telnet", RemoteServices, RemoteServicesSSH},
+	} {
+		for _, o := range []Observation{
+			{Kind: event.KindAuthAttempt, Method: "password", Accepted: true},
+			{Kind: event.KindSessionOpen},
+		} {
+			o.Service = c.service
+			got := IDs(Map(o))
+			if !slices.Contains(got, c.want.ID) || slices.Contains(got, c.not.ID) {
+				t.Errorf("service %q, %s: %v; want %s and not %s", c.service, o.Kind, got, c.want.ID, c.not.ID)
+			}
+		}
+	}
+	// What the shell sees does not depend on how the attacker got there.
+	ssh := IDs(Map(Observation{Kind: event.KindSessionInput, Command: "cat /etc/passwd"}))
+	tel := IDs(Map(Observation{Kind: event.KindSessionInput, Command: "cat /etc/passwd", Service: "telnet"}))
+	if !slices.Equal(ssh, tel) {
+		t.Errorf("shell input maps differently by service: %v vs %v", ssh, tel)
+	}
 }
