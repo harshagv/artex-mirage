@@ -16,6 +16,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/finding"
 	"github.com/harshagv/artex-mirage/internal/mcp"
+	"github.com/harshagv/artex-mirage/internal/scenario"
 	"github.com/harshagv/artex-mirage/internal/teams"
 )
 
@@ -335,5 +336,72 @@ func TestALabFindingIsTracedToItsPatch(t *testing.T) {
 	f, _ = w.store.Get(id)
 	if f.Status != finding.StatusRemediation || !strings.Contains(f.History[len(f.History)-1].Reason, "the patch hashes to") {
 		t.Errorf("after an edited patch: %s, %q", f.Status, f.History[len(f.History)-1].Reason)
+	}
+}
+
+// writeRun writes a finished scenario run log for scenario id.
+func writeRun(t *testing.T, w *world, name, id string, passed bool) string {
+	t.Helper()
+	path := filepath.Join(w.dir, name)
+	l, err := scenario.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	file := []byte(`{"id":"` + id + `"}`)
+	for _, e := range []scenario.Entry{
+		{Kind: scenario.RecRunStart, ScenarioFile: file, ScenarioSHA256: scenario.Digest(file)},
+		{Kind: scenario.RecVerdict, Passed: &passed},
+		{Kind: scenario.RecRunEnd},
+	} {
+		e.At, e.RunID, e.ScenarioID = time.Now(), "R-"+name, id
+		if err := l.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
+}
+
+// A finding found by a scenario is reproduced and verified by runs of that
+// scenario: failing before the fix, passing after it.
+func TestScenarioRunsDriveQA(t *testing.T) {
+	w := newWorld(t)
+	id, err := w.store.Submit(teams.RoleResearch, finding.Opened{
+		Title: "found by a scenario", Summary: "scenario A-demo fails", Severity: finding.SeverityLow,
+		Component: component, Evidence: finding.EvidencePin{HeadSeq: 1, Head: strings.Repeat("c", 64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failing := writeRun(t, w, "fail.jsonl", "A-demo", false)
+	if code, _, stderr := w.run(t, teams.RoleQA, "reproduce", "-finding", id, "-scenario-run", failing, "-probe-run", failing); code != exitError || !strings.Contains(stderr, "one of -probe-run and -scenario-run") {
+		t.Errorf("both kinds of run: %d %s", code, stderr)
+	}
+	if code, out, stderr := w.run(t, teams.RoleQA, "reproduce", "-finding", id, "-scenario-run", failing); code != exitOK {
+		t.Fatalf("reproduce: %d %s %s", code, out, stderr)
+	}
+	msg, files := commitFiles(w, t, id, "")
+	if code, out, stderr := w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files); code != exitOK {
+		t.Fatalf("remediate: %d %s %s", code, out, stderr)
+	}
+	// The failing run predates the fix, so it cannot verify it either way.
+	if code, _, _ := w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-scenario-run", failing); code != exitNegative {
+		t.Errorf("verify on a run from before the fix: %d", code)
+	}
+	f, _ := w.store.Get(id)
+	if !strings.Contains(f.History[len(f.History)-1].Reason, "before the remediation was submitted") {
+		t.Errorf("reason %q", f.History[len(f.History)-1].Reason)
+	}
+	// Back to verification with a fresh submission, then a passing run.
+	if code, out, stderr := w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files); code != exitOK {
+		t.Fatalf("remediate again: %d %s %s", code, out, stderr)
+	}
+	time.Sleep(10 * time.Millisecond)
+	passing := writeRun(t, w, "pass.jsonl", "A-demo", true)
+	if code, out, stderr := w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-scenario-run", passing); code != exitOK {
+		t.Fatalf("verify: %d %s %s", code, out, stderr)
+	}
+	if f, _ := w.store.Get(id); f.Status != finding.StatusRegressionTesting {
+		t.Errorf("status %s", f.Status)
 	}
 }
