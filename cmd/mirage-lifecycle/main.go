@@ -417,9 +417,19 @@ func (s session) verifyLab(ctx context.Context, f finding.Finding, c trace.Commi
 // regress is QA's regression run: the whole release gate, not just the fix.
 func (s session) regress(ctx context.Context, id string, rep readiness.Report) int {
 	if rep.Verdict == readiness.Ready {
+		// A READY gate can still have passed weakenings on a waiver; the
+		// record names them rather than claiming there were none.
+		weakened := "no weakening"
+		if n := len(rep.Waived); n > 0 {
+			keys := make([]string, n)
+			for i, w := range rep.Waived {
+				keys[i] = w.Key
+			}
+			weakened = fmt.Sprintf("%d waived weakening(s): %s", n, strings.Join(keys, ", "))
+		}
 		if _, err := s.advance(ctx, id, teams.MsgTestResult, fmt.Sprintf(
-			"release gate READY at %s against %s: %d tests passed, 0 failed, no weakening, suite %s",
-			rep.HeadRev, rep.BaseRev, rep.Totals.Passed, rep.SuiteFingerprint)); err != nil {
+			"release gate READY at %s against %s: %d tests passed, 0 failed, %s, suite %s",
+			rep.HeadRev, rep.BaseRev, rep.Totals.Passed, weakened, rep.SuiteFingerprint)); err != nil {
 			return s.errorf(id, err)
 		}
 		return exitOK

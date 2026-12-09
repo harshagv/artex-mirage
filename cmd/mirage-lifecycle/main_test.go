@@ -405,3 +405,31 @@ func TestScenarioRunsDriveQA(t *testing.T) {
 		t.Errorf("status %s", f.Status)
 	}
 }
+
+// A READY gate that passed weakenings on waivers is recorded as such, by
+// key; "no weakening" is said only when there were none.
+func TestRegressionRecordNamesWaivedWeakenings(t *testing.T) {
+	for _, c := range []struct {
+		waived, want, not string
+	}{
+		{`[]`, ", no weakening,", "waived"},
+		{`[{"kind":"test_removed","key":"pkg.TestOld"},{"kind":"assertions_reduced","key":"pkg.TestOther"}]`,
+			"2 waived weakening(s): pkg.TestOld, pkg.TestOther", "no weakening"},
+	} {
+		w := newWorld(t)
+		id := w.submit(t)
+		msg, files := commitFiles(w, t, id, "")
+		w.run(t, teams.RoleQA, "reproduce", "-finding", id, "-probe-run", w.file(t, "before.json", probeRun(20, true)))
+		w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files)
+		w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-probe-run", w.file(t, "after.json", probeRun(20, false)))
+		gate := w.file(t, "gate.json", `{"verdict":"READY","head_rev":"1234567","base_rev":"89abcde","totals":{"passed":400},"suite_fingerprint":"ff","waived":`+c.waived+`}`)
+		if code, out, stderr := w.run(t, teams.RoleQA, "regress", "-finding", id, "-gate-report", gate); code != exitOK {
+			t.Fatalf("regress: %d %s %s", code, out, stderr)
+		}
+		f, _ := w.store.Get(id)
+		why := f.History[len(f.History)-1].Reason
+		if !strings.Contains(why, c.want) || strings.Contains(why, c.not) {
+			t.Errorf("record %q; want %q and not %q", why, c.want, c.not)
+		}
+	}
+}
