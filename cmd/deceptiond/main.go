@@ -25,6 +25,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/agentauth"
 	"github.com/harshagv/artex-mirage/internal/capability"
 	"github.com/harshagv/artex-mirage/internal/emulator/ftppot"
+	"github.com/harshagv/artex-mirage/internal/emulator/httppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/telnetpot"
 	"github.com/harshagv/artex-mirage/internal/event"
@@ -57,6 +58,7 @@ func run() error {
 		telnetAddr  = flag.String("telnet-addr", "", "listen address for the Telnet emulator (empty disables it), e.g. 0.0.0.0:2323")
 		ftpAddr     = flag.String("ftp-addr", "", "listen address for the FTP emulator (empty disables it), e.g. 0.0.0.0:2121")
 		ftpPasvAddr = flag.String("ftp-pasv-address", "", "IPv4 address FTP's PASV advertises, when clients reach the honeypot on a different address than it listens on")
+		httpAddr    = flag.String("http-addr", "", "listen address for the HTTP emulator (empty disables it), e.g. 0.0.0.0:8080")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
@@ -195,6 +197,18 @@ func run() error {
 		emulators = append(emulators, ftp)
 	} else if *ftpPasvAddr != "" || *ftpPasvPort != "" {
 		return errors.New("-ftp-pasv-address and -ftp-pasv-ports need -ftp-addr")
+	}
+	if *httpAddr != "" {
+		web, err := httppot.New(httppot.Config{
+			Addr:     *httpAddr,
+			Hostname: *hostname,
+			Sink:     sinkAdapter{store},
+			Logger:   logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, web)
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a

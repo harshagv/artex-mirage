@@ -393,6 +393,12 @@ func TestFTPIsNotAShell(t *testing.T) {
 	if got := IDs(Map(Observation{Kind: event.KindRequestDenied, Reason: "ftp_bounce", Service: "ftp"})); !slices.Equal(got, []string{Proxy.ID}) {
 		t.Errorf("bounce: %v", got)
 	}
+	if got := IDs(Map(Observation{Kind: event.KindRequestDenied, Reason: "http_proxy_request", Service: "http"})); !slices.Equal(got, []string{Proxy.ID}) {
+		t.Errorf("http proxy probe: %v", got)
+	}
+	if got := Map(Observation{Kind: event.KindSessionInput, Command: "GET /etc/passwd HTTP/1.1", Service: "http"}); got != nil {
+		t.Errorf("an http request mapped to %v", IDs(got))
+	}
 	if got := Map(Observation{Kind: event.KindRequestDenied, Reason: "active_mode_not_dialed", Service: "ftp"}); got != nil {
 		t.Errorf("a PORT to the client's own address mapped to %v", IDs(got))
 	}

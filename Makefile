@@ -95,6 +95,7 @@ fuzz:
 	$(GO) test ./internal/emulator/sshpot/ -run XXX -fuzz '^FuzzIdentNeverAcceptsAnInvalidLine$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/telnetpot/ -run XXX -fuzz '^FuzzTelnetLayer$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/ftppot/ -run XXX -fuzz '^FuzzParsePort$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/httppot/ -run XXX -fuzz '^FuzzReadRequest$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run

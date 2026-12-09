@@ -11,6 +11,7 @@
     "github.com/harshagv/artex-mirage/internal/chainlog": 90,
     "github.com/harshagv/artex-mirage/internal/coverage": 87.1,
     "github.com/harshagv/artex-mirage/internal/emulator/ftppot": 83.7,
+    "github.com/harshagv/artex-mirage/internal/emulator/httppot": 90.2,
     "github.com/harshagv/artex-mirage/internal/emulator/persona": 87.1,
     "github.com/harshagv/artex-mirage/internal/emulator/potnet": 87.5,
     "github.com/harshagv/artex-mirage/internal/emulator/sshpot": 85.5,

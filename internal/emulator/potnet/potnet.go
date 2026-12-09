@@ -261,6 +261,17 @@ func (s *Session) LocalAddr() net.Addr { return s.conn.LocalAddr() }
 // Safe to call from another goroutine, such as a protocol's own timer.
 func (s *Session) Expire() { _ = s.conn.SetDeadline(time.Now()) }
 
+// ReadWithin limits the next reads to d from now: a protocol's idle timeout,
+// such as HTTP keep-alive. Like Expire it can only shorten the session; a
+// limit past the session's deadline is the deadline.
+func (s *Session) ReadWithin(d time.Duration) {
+	t := time.Now().Add(d)
+	if t.After(s.deadline) {
+		t = s.deadline
+	}
+	_ = s.conn.SetReadDeadline(t)
+}
+
 // Deadline is when the session ends. A protocol's secondary connections,
 // such as FTP's data channel, must end no later.
 func (s *Session) Deadline() time.Time { return s.deadline }
