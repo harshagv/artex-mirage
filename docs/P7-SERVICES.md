@@ -612,10 +612,10 @@ it is, and the text itself would mostly be third parties' content.
 - **Realism against a real Postfix: not measured.** These replies are
   written from Postfix 3.6's documented behaviour; ETRN's reply and the
   over-long-line reply are the least certain.
-- **The persona's `/etc/passwd` has no `postfix` user.** A real host
-  running Postfix would have one, and the same is true of vsftpd's `ftp`
-  user. An attacker with both a shell and port 25 can see the mismatch.
-  Planned as one persona fix at the end of P7, once all the services exist.
+- ~~The persona's `/etc/passwd` has no `postfix` user.~~ **Fixed at the end
+  of P7:** `ftp`, `postfix`, `redis` and `mysql` are now on the host, so
+  they are also valid local recipients. `TestServiceUsersArePresent` pins
+  them.
 - **A real Postfix lets its own network relay** (`mynetworks`). This one
   refuses every client.
 
@@ -759,8 +759,8 @@ A protocol error is answered and closes, as Redis closes.
   - `COMMAND` returns a short table;
   - RESP3 (`HELLO 3`) is refused;
   - only strings are implemented: no lists, hashes or sets.
-- **The persona's `/etc/passwd` has no `redis` user.** It is planned with
-  the other service users at the end of P7.
+- ~~The persona's `/etc/passwd` has no `redis` user.~~ Fixed at the end of
+  P7.
 
 ## P7f: MySQL
 
@@ -978,8 +978,8 @@ packets, and those that set `CLIENT_DEPRECATE_EOF`.
 - **Realism against a real MySQL: not measured.** The capability flags, the
   handling of malformed packets and the catalogue's answers are written
   from the documentation.
-- **The persona's `/etc/passwd` has no `mysql` user.** It is planned with
-  the other service users at the end of P7.
+- ~~The persona's `/etc/passwd` has no `mysql` user.~~ Fixed at the end of
+  P7.
 
 ## P7g: SMB, as a tripwire
 

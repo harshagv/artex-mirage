@@ -31,6 +31,10 @@ bin:x:2:2:bin:/bin:/usr/sbin/nologin
 sys:x:3:3:sys:/dev:/usr/sbin/nologin
 www-data:x:33:33:www-data:/var/www:/usr/sbin/nologin
 sshd:x:109:65534::/run/sshd:/usr/sbin/nologin
+ftp:x:110:116:ftp daemon,,,:/srv/ftp:/usr/sbin/nologin
+postfix:x:111:117::/var/spool/postfix:/usr/sbin/nologin
+redis:x:112:118::/var/lib/redis:/usr/sbin/nologin
+mysql:x:113:119:MySQL Server,,,:/nonexistent:/bin/false
 deploy:x:1000:1000:Deploy Account:/home/deploy:/bin/bash`
 
 const fakeShadowDenied = `cat: /etc/shadow: Permission denied`

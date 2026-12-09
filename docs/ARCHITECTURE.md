@@ -285,7 +285,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | The SMB tripwire never grants a session or reads a token | **Verified** — every SESSION_SETUP is ACCESS_DENIED; a marker in the token never reaches a record; no dial/listen/resolve/process API; mutation-checked; driven with macOS `smbutil` |
 | SMB is indistinguishable from a real Samba | **NOT MEASURED** — a real Samba would let a session through or map it to guest |
 | Redis is indistinguishable from a real Redis | **NOT MEASURED** — EVAL never runs; strings only; per-session keyspace is visible to a scanner comparing connections |
-| SMTP is indistinguishable from a real Postfix | **NOT MEASURED** — written from Postfix 3.6's behaviour and Ubuntu's defaults; AUTH is offered (a deliberate change); the persona's passwd lacks a `postfix` user |
+| SMTP is indistinguishable from a real Postfix | **NOT MEASURED** — written from Postfix 3.6's behaviour and Ubuntu's defaults; AUTH is offered (a deliberate change) |
 | HTTP is indistinguishable from a real Apache | **NOT MEASURED** — written from Apache 2.4.52's behaviour and Ubuntu's defaults; the default page is not Ubuntu's file and its size differs; no gzip; no TLS |
 | FTP is indistinguishable from a real vsftpd | **NOT MEASURED** — written from vsftpd 3.0.5's behaviour and Ubuntu's defaults; no reference server to diff against. An uploaded file downloads as empty, which a careful client can see |
 | A Telnet login maps to the right ATT&CK technique | **Verified against the corpus** — `T1021 Remote Services`, not `T1021.004 SSH`; an absent service keeps meaning SSH |
