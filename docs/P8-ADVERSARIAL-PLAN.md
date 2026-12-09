@@ -270,6 +270,15 @@ says.
    nothing new and the request asks for them.
 4. **P11, the AI team agents:** whether and when, and with which provider.
 
+**Decided on 2026-12-10:**
+
+- **Order:** P7d to P7g first, then P8a to P8c.
+- **Container runtime:** the owner installs Docker Desktop. Stage 2 starts
+  once it is running.
+- **Lab LLM provider:** to be decided later. Nothing before Stage 3 needs
+  it.
+- **P11:** not yet decided.
+
 ## 7. Boundaries for Target B
 
 These are in addition to every rule in `docs/ARCHITECTURE.md`.
