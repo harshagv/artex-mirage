@@ -4,6 +4,8 @@ A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes
 nothing.
 
+Website: <https://artex-mirage.harshagv.me>
+
 **Status: P7b.** Three emulators (SSH, plus Telnet and FTP on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
@@ -444,6 +446,7 @@ internal/pgstore/          the PostgreSQL schema, sync and verification
 audit/p5/                  the P5 lifecycle's evidence and finding logs, verifiable offline
 qa/                        coverage floors and waivers, reviewed like code
 deploy/                    Dockerfile + compose isolation posture (unverified)
+site/                      the project website, static, deployed to GitHub Pages
 docs/ARCHITECTURE.md       design, safety argument, proven/unproven table
 docs/ARTEX-INTEGRATION.md  the MCP contract, and why there is no REST API
 docs/P1B-ASSUMPTIONS.md    what the brief did not settle, and where I deviated

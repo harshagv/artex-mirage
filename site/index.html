@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>artex-mirage — a honeypot that reports to ARTEX and executes nothing</title>
+<meta name="description" content="A honeypot and cyber-deception subsystem for ARTEX. It emulates services, records what reaches them in a hash-chained log, and executes nothing.">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./">artex-mirage</a>
+    <nav>
+      <a href="#guarantees">Guarantees</a>
+      <a href="#proven">Proven / not</a>
+      <a href="#phases">Phases</a>
+      <a href="#docs">Docs</a>
+      <a href="https://github.com/harshagv/artex-mirage">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+<section class="hero wrap">
+  <p class="eyebrow">Defensive security · Apache-2.0 · Go</p>
+  <h1>A honeypot that reports to ARTEX,<br>and executes nothing.</h1>
+  <p class="lede">
+    artex-mirage emulates network services, records everything that reaches
+    them in a hash-chained evidence log, and serves that evidence to
+    <a href="https://github.com/BaaRai/ARTEX">ARTEX</a>'s three agent teams
+    over MCP. Those teams are QA, security research and remediation. There is
+    no code path from anything an attacker sends to a process.
+  </p>
+  <div class="cta">
+    <a class="button" href="https://github.com/harshagv/artex-mirage">Source on GitHub</a>
+    <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+  </div>
+  <p class="status"><span class="dot"></span> Status: <strong>P7b</strong>. SSH, Telnet and FTP on one fake host. HTTP, SMTP, Redis, SQL and SMB are next. The teams' AI agents are not built yet.</p>
+</section>
+
+<section class="wrap warn">
+  <p><strong>This is a honeypot.</strong> Credentials offered to it are recorded
+  verbatim, because the credentials an attacker tries are the intelligence. The
+  evidence log is therefore a credential store, written <code>0600</code>.
+  Never point a real user or service at it.</p>
+</section>
+
+<section class="wrap" id="what">
+  <h2>What it does</h2>
+  <div class="grid">
+    <article>
+      <h3>Emulators</h3>
+      <p>SSH, plus opt-in Telnet and FTP. All three present one persona: the
+      same host, users, files and shell, because a host that differs by
+      protocol is a fingerprint. Every limit (concurrency, deadline, input
+      budget) is written once and shared.</p>
+    </article>
+    <article>
+      <h3>Evidence</h3>
+      <p>An append-only JSONL log, SHA-256 chained, with an <code>fsync</code> per
+      record. Bytes that are not valid text survive losslessly. The chain head
+      can be exported off-host, so even a full rewrite of the log is
+      detectable.</p>
+    </article>
+    <article>
+      <h3>MCP for ARTEX</h3>
+      <p>Streamable HTTP with one credential per agent. The role comes from the
+      credential, never from the request. Attacker text reaches the agents
+      inside a nonce-fenced envelope, as data rather than instructions.</p>
+    </article>
+    <article>
+      <h3>Finding lifecycle</h3>
+      <p>Discovery → reproduction → remediation → verification → regression
+      → acceptance. There are 12 message types, and every verdict belongs to
+      QA alone. Each fix is traceable from its finding to its commit and back.</p>
+    </article>
+    <article>
+      <h3>Release gate</h3>
+      <p>The release gate refuses a green test run produced by a weakened
+      suite: a removed test, fewer assertions, an added skip, or a coverage
+      floor lowered without a waiver.</p>
+    </article>
+    <article>
+      <h3>PostgreSQL replica</h3>
+      <p>Both logs are replicated, append-only by trigger and by grant. Every
+      row is re-hashed against the chain, which catches even a superuser who
+      switched the triggers off to forge a verdict.</p>
+    </article>
+  </div>
+</section>
+
+<section class="wrap" id="guarantees">
+  <h2>The guarantees, and how each is held</h2>
+  <dl class="claims">
+    <dt>The emulators execute nothing</dt>
+    <dd>A guard test fails the build if <code>os/exec</code> is imported
+    anywhere in the module. The shell is a lookup table, not an interpreter:
+    <code>wget</code> answers "unable to resolve host address" and fetches
+    nothing.</dd>
+
+    <dt>FTP never connects out</dt>
+    <dd><code>PORT</code> is recorded and refused, and a bounce aimed at a third
+    party is flagged as one. A test puts a listener on the exact address
+    requested and fails if anything connects. It does fail when the emulator
+    is made to dial.</dd>
+
+    <dt>Uploads are captured, not kept</dt>
+    <dd>An FTP upload is hashed (SHA-256 and size) and discarded. The
+    payload's bytes are never written to the host.</dd>
+
+    <dt>A team cannot judge its own work</dt>
+    <dd>The lifecycle refuses every role, message and state combination outside
+    its table: 40 permitted, 344 refused, all walked by a test. Remediation
+    cannot pass its own verification, or touch QA's tests.</dd>
+
+    <dt>History cannot be quietly rewritten</dt>
+    <dd>Both logs are hash-chained. In P6 a superuser forged a failed
+    verification into a pass in the database. <code>mirage-pg verify</code>
+    caught it at the exact record and exited 1.</dd>
+  </dl>
+</section>
+
+<section class="wrap" id="proven">
+  <h2>What is proven, and what is not</h2>
+  <p class="note">So nobody reads a passing test suite as more than it is.</p>
+  <table>
+    <thead><tr><th>Claim</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Emulators execute nothing</td><td><span class="tag ok">Verified</span> Guard tests, which fail on an injected violation</td></tr>
+      <tr><td>No panic on malformed input</td><td><span class="tag ok">Fuzzed</span> Every parser an attacker can reach, in <code>make fuzz</code></td></tr>
+      <tr><td>A finding traces to the commit that fixed it</td><td><span class="tag ok">Verified</span> Driven end to end through the lifecycle in P5</td></tr>
+      <tr><td>SSH realism against a real OpenSSH</td><td><span class="tag mid">Measured</span> P4 found the differences; P5 fixed 10 of 12; 2 are limits of Go's x/crypto, left open with the reason</td></tr>
+      <tr><td>Telnet and FTP realism</td><td><span class="tag no">Not measured</span> Written from the real servers' documented behaviour; no reference server to diff against yet</td></tr>
+      <tr><td>Container isolation, no egress, non-root</td><td><span class="tag no">Unverified</span> Designed in <code>deploy/</code>, never run</td></tr>
+      <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag no">Not tested</span> Verified against ARTEX's client code, not a running client</td></tr>
+      <tr><td>A stolen agent credential is detectable</td><td><span class="tag no">No</span> Per-agent credentials bound the blast radius; they do not detect theft</td></tr>
+    </tbody>
+  </table>
+  <p class="more">The full table is in <a href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md#what-is-not-yet-proven">ARCHITECTURE.md</a>.</p>
+</section>
+
+<section class="wrap" id="phases">
+  <h2>Phases</h2>
+  <ol class="phases">
+    <li class="done"><b>P0</b> SSH emulator, event model, hash-chained evidence</li>
+    <li class="done"><b>P1</b> MCP server, untrusted-data fencing, head export</li>
+    <li class="done"><b>P1b</b> Finding lifecycle, 12 message types, ATT&amp;CK mapping</li>
+    <li class="done"><b>P2</b> Per-agent credentials, capability grants</li>
+    <li class="done"><b>P3</b> QA team's release gate</li>
+    <li class="done"><b>P4</b> Research team's differential probing against a real OpenSSH</li>
+    <li class="done"><b>P5</b> Remediation, finding-to-commit traceability</li>
+    <li class="done"><b>P6</b> PostgreSQL replica, proven against the chain</li>
+    <li class="now"><b>P7</b> More services: Telnet ✓, FTP ✓, HTTP, SMTP, Redis, SQL, SMB</li>
+    <li><b>P8</b> Web, cloud and container deception</li>
+  </ol>
+</section>
+
+<section class="wrap" id="start">
+  <h2>Quick start</h2>
+<pre><code>git clone https://github.com/harshagv/artex-mirage
+cd artex-mirage
+make build
+./bin/deceptiond -ssh-addr 127.0.0.1:2222 -state-dir ./.state
+./bin/deceptiond -verify ./.state/evidence.jsonl</code></pre>
+  <p>Add <code>-telnet-addr</code> or <code>-ftp-addr</code> to enable more
+  services; each is off until given an address. <code>make check</code> runs the
+  tests, and <code>make qa</code> runs the release gate.</p>
+</section>
+
+<section class="wrap" id="docs">
+  <h2>Documentation</h2>
+  <ul class="docs">
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md">Architecture</a>: design, the safety argument, and the proven/unproven table</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARTEX-INTEGRATION.md">ARTEX integration</a>: the MCP contract</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P2-IDENTITY.md">Identity</a>: credentials, grants, and what they do not cover</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P3-QA-GATE.md">QA gate</a>: the release gate and its blind spots</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P4-RESEARCH.md">Research</a>: the probe harness, its findings, and its mistakes</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P5-REMEDIATION.md">Remediation</a>: the fixes, and what was left open</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P6-POSTGRES.md">PostgreSQL</a>: the replica and the forgeries it caught</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P7-SERVICES.md">Services</a>: Telnet and FTP, and what their realism rests on</li>
+  </ul>
+</section>
+
+</main>
+
+<footer class="wrap foot">
+  <p>Apache-2.0 · <a href="https://github.com/harshagv/artex-mirage">harshagv/artex-mirage</a> ·
+  This site makes no third-party requests and sets no cookies.</p>
+</footer>
+
+</body>
+</html>
