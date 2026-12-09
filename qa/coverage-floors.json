@@ -12,6 +12,7 @@
     "github.com/harshagv/artex-mirage/internal/coverage": 87.1,
     "github.com/harshagv/artex-mirage/internal/emulator/ftppot": 83.7,
     "github.com/harshagv/artex-mirage/internal/emulator/httppot": 90.2,
+    "github.com/harshagv/artex-mirage/internal/emulator/mysqlpot": 78.2,
     "github.com/harshagv/artex-mirage/internal/emulator/persona": 88,
     "github.com/harshagv/artex-mirage/internal/emulator/potnet": 88.7,
     "github.com/harshagv/artex-mirage/internal/emulator/redispot": 75.9,

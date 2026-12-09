@@ -11,7 +11,7 @@ sub-phase, with its own gate and commit. This document grows with them.
 | **P7c** | **HTTP** | **done** |
 | **P7d** | **SMTP** | **done** |
 | **P7e** | **Redis** | **done** |
-| P7f | SQL | planned |
+| **P7f** | **SQL (MySQL)** | **done** |
 | P7g | SMB | planned |
 
 Every new service is **off unless given a listen address**. The default
@@ -760,5 +760,134 @@ A protocol error is answered and closes, as Redis closes.
   - RESP3 (`HELLO 3`) is refused;
   - only strings are implemented: no lists, hashes or sets.
 - **The persona's `/etc/passwd` has no `redis` user.** It is planned with
+  the other service users at the end of P7.
+
+## P7f: MySQL
+
+```bash
+./bin/deceptiond -mysql-addr 0.0.0.0:3306 ...
+```
+
+It presents the login of MySQL 8.0.40, Ubuntu 22.04's package
+(`8.0.40-0ubuntu0.22.04.1`):
+
+- protocol 10;
+- 8.0's capability flags;
+- `utf8mb4_0900_ai_ci`;
+- a 20-byte nonce made as MySQL makes it;
+- `caching_sha2_password`, 8.0's default;
+- TLS, with the certificates MySQL generates for itself on first start: a
+  CA and a server certificate, serials 1 and 2,
+  `MySQL_Server_8.0.40_Auto_Generated_…`, ten years.
+  - These, and the RSA key pair `caching_sha2_password` uses, are
+    generated once and kept in `-state-dir/mysql-keys.pem` (0600).
+
+**There is no SQL.** Nothing logs in, so no query is ever read. Every login
+ends in MySQL's own
+`1045 (28000) Access denied for user '<user>'@'<ip>' (using password: YES)`.
+
+### How the password is obtained, without inventing anything
+
+For an account whose password is not in the server's cache, MySQL 8.0
+runs a fixed sequence. This emulator runs it for every account:
+
+1. The client sends a scramble. The server answers
+   `perform_full_authentication`.
+2. The client sends the password itself:
+   - **Over TLS** it sends it in clear. TLS is what the `mysql` client
+     prefers by default.
+   - **Without TLS** it asks for the server's RSA public key, and sends the
+     password XORed with the nonce and encrypted with RSA-OAEP. The Go and
+     Python drivers do this.
+
+Either way the server reads the password, and so does this emulator. It is
+recorded with `password_source` set to `tls_cleartext` or `rsa`.
+
+- A client speaking `mysql_native_password` (older tools, many brute
+  forcers) is switched to `caching_sha2_password` with an AuthSwitchRequest,
+  as 8.0 switches it.
+- A client that gives up partway is still recorded:
+  - with its stage;
+  - with the scramble it sent (`scramble_caching_sha2` or
+    `scramble_native`) and the nonce. These are enough to test a word list
+    against offline. A test proves the recorded inputs check the right
+    password.
+- An empty password is answered at once with `using password: NO`.
+
+**The handshake record holds the client's connection attributes.**
+`_client_name`, `_client_version`, `_os` and `program_name` identify the
+tool better than anything else a login carries.
+
+### What it assumes about the host
+
+A real Ubuntu MySQL with no remote accounts answers a remote client with
+`Host '…' is not allowed to connect` *before* the handshake, and nothing is
+learned. **This one behaves as a server with an account at host `%`**, the
+usual way such a server is exposed, so every client reaches the password
+step.
+
+### Safety
+
+- `TestThereIsNoWayToReachOut` fails the build if the package imports
+  `database/sql`, `os/exec`, `net/http`, `plugin`, `syscall` or `unsafe`,
+  or calls any `Dial`, `Listen`, `Lookup` or `Resolver` function.
+- Bounds:
+  - 16 KiB per packet (MySQL's `1153` error past it);
+  - 64 KiB per session, TLS handshake included;
+  - 10 s per read (`connect_timeout`);
+  - the packet sequence is checked (`1156` out of order).
+- A non-MySQL client gets `1043 Bad handshake` and is not recorded as a
+  login.
+
+### ATT&CK
+
+- A failed login maps to `T1110.001 Password Guessing`.
+- The handshake and the connection map to nothing. A database login is not
+  an interactive remote service. Tests pin both.
+
+### Verified
+
+- **Protocol tests over real TCP and TLS** (78.2% coverage, as the gate measures it) under `-race`,
+  three consecutive passes. They cover:
+  - the greeting;
+  - the password over TLS;
+  - the password over RSA;
+  - the native-client switch;
+  - abandoned logins;
+  - empty passwords;
+  - protocol errors (not MySQL, out of order, too large, SSL not offered,
+    silent, budget);
+  - key persistence and corruption;
+  - the no-reach-out guard.
+
+  The test client is written from the protocol documentation.
+- **`FuzzParseResponse`.** 20 s clean; added to `make fuzz`.
+- **Mutation-checked.** Each of these was broken in turn and made the test
+  written for it fail:
+  - a login accepted;
+  - the TLS password dropped;
+  - the RSA nonce XOR skipped;
+  - packet size unbounded;
+  - sequence unchecked;
+  - an abandoned login unrecorded;
+  - the key file world-readable;
+  - a dialler added;
+  - native clients not switched;
+  - the connect timeout ignored.
+- **Driven against the real binary.** No MySQL client is installed, and
+  installing one is a download this run did not make.
+  - `openssl s_client -starttls mysql` shows the auto-generated chain over
+    TLS 1.3.
+  - A Python client written from the protocol documentation did both paths.
+    Its RSA-OAEP was done by `openssl pkeyutl`, not Go. The passwords
+    `Autumn2026#` (TLS) and `hunter2 with spaces` (RSA) were recorded
+    exactly. The chain verifies.
+
+### Not verified
+
+- **Realism against a real MySQL: not measured.** The capability flags and
+  the handling of malformed packets are written from the documentation.
+  Nothing past the login exists to be compared.
+- **The persona's `/etc/passwd` has no `mysql` user.** It is planned with
   the other service users at the end of P7.
 

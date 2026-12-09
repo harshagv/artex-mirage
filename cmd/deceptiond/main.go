@@ -27,6 +27,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/capability"
 	"github.com/harshagv/artex-mirage/internal/emulator/ftppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/httppot"
+	"github.com/harshagv/artex-mirage/internal/emulator/mysqlpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/redispot"
 	"github.com/harshagv/artex-mirage/internal/emulator/smtppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
@@ -66,6 +67,7 @@ func run() error {
 		smtpNoTLS   = flag.Bool("smtp-no-starttls", false, "do not offer STARTTLS (by default it is offered with a self-signed certificate kept in -state-dir, as Ubuntu's Postfix does)")
 		redisAddr   = flag.String("redis-addr", "", "listen address for the Redis emulator (empty disables it), e.g. 0.0.0.0:6379")
 		redisAuth   = flag.Bool("redis-requirepass", false, "behave as a Redis with requirepass set: every command waits for AUTH, which never succeeds (by default it is the exposed, password-less Redis the write-chain attacks expect)")
+		mysqlAddr   = flag.String("mysql-addr", "", "listen address for the MySQL emulator (empty disables it), e.g. 0.0.0.0:3306; its TLS certificates and RSA key are generated once and kept in -state-dir")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
@@ -252,6 +254,22 @@ func run() error {
 		emulators = append(emulators, kv)
 	} else if *redisAuth {
 		return errors.New("-redis-requirepass needs -redis-addr")
+	}
+	if *mysqlAddr != "" {
+		keys, err := mysqlpot.LoadOrCreateKeys(filepath.Join(*stateDir, "mysql-keys.pem"))
+		if err != nil {
+			return fmt.Errorf("mysql keys: %w", err)
+		}
+		db, err := mysqlpot.New(mysqlpot.Config{
+			Addr:   *mysqlAddr,
+			Keys:   keys,
+			Sink:   sinkAdapter{store},
+			Logger: logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, db)
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a
