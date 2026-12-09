@@ -163,6 +163,27 @@ passed 10 runs out of 10 without `-race` and 10 out of 10 with it.
 Both are blocked on the SSH library, not on effort. They stay in REMEDIATION
 with an operator note saying so, rather than being closed as "won't fix".
 
+**Rechecked against x/crypto 0.52.0 (2026-12-09), when Dependabot proposed
+the bump from 0.44.0. Both are still blocked.**
+
+- The 255-byte limit is the same constant in 0.52.0.
+- `sntrup761` is implemented nowhere in `x/crypto/ssh`.
+- The files that would carry either change (`transport.go`, `handshake.go`
+  and `kex.go`) are byte-identical between the two versions.
+
+The bump was merged anyway, for its server-side hardening against a hostile
+client:
+
+- A rejected channel is removed from the connection, where it used to stay
+  until disconnect. The emulator rejects every non-session channel.
+- Unsolicited request replies are dropped. In 0.44 they could block a
+  connection's read loop, and the emulator never reads those replies. That
+  hazard is inferred from reading the code, not reproduced.
+- Oversized RSA keys and invalid DSA parameters are rejected before
+  verification.
+
+Check again on the next x/crypto bump: compare those three files first.
+
 ## Honest limits
 
 - **One person drove all four roles**, each with its own credential. The
