@@ -396,6 +396,15 @@ func TestFTPIsNotAShell(t *testing.T) {
 	if got := IDs(Map(Observation{Kind: event.KindRequestDenied, Reason: "http_proxy_request", Service: "http"})); !slices.Equal(got, []string{Proxy.ID}) {
 		t.Errorf("http proxy probe: %v", got)
 	}
+	if got := Map(Observation{Kind: event.KindSessionInput, Command: "VRFY root", Service: "smtp"}); got != nil {
+		t.Errorf("an smtp command mapped to %v", IDs(got))
+	}
+	if got := Map(Observation{Kind: event.KindRequestDenied, Reason: "smtp_relay_denied", Service: "smtp"}); got != nil {
+		t.Errorf("a refused relay mapped to %v", IDs(got))
+	}
+	if got := Map(Observation{Kind: event.KindMailMessage, Service: "smtp"}); got != nil {
+		t.Errorf("a mail message mapped to %v", IDs(got))
+	}
 	if got := Map(Observation{Kind: event.KindSessionInput, Command: "GET /etc/passwd HTTP/1.1", Service: "http"}); got != nil {
 		t.Errorf("an http request mapped to %v", IDs(got))
 	}

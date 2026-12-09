@@ -46,6 +46,19 @@ backup
 deploy.sh
 releases`
 
+// LocalUsers are the account names in the persona's /etc/passwd, in order,
+// for services that answer whether a user exists (SMTP's VRFY and RCPT). A
+// test holds them to what the shell's cat /etc/passwd prints.
+func LocalUsers() []string {
+	var out []string
+	for _, line := range strings.Split(fakePasswd, "\n") {
+		if name, _, ok := strings.Cut(line, ":"); ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // Entry is one item in the user's home directory, for services that list
 // files (FTP) rather than run ls. HomeEntries and the shell's ls answer
 // agree; a test holds them to it.

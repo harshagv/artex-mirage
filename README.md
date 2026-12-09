@@ -6,7 +6,7 @@ nothing.
 
 Website: <https://artex-mirage.harshagv.me>
 
-**Status: P7c.** Four emulators (SSH, plus Telnet, FTP and HTTP on the same fake host), the observation model, a hash-chained
+**Status: P7d.** Five emulators (SSH, plus Telnet, FTP, HTTP and SMTP on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -224,6 +224,17 @@ Apache 2.4.52 as Ubuntu ships it, with its own strict parser rather than Go's
 credentials. A request for another host is recorded as a proxy attempt and
 never forwarded.
 
+### Adding SMTP
+
+```bash
+./bin/deceptiond -smtp-addr 0.0.0.0:2525 -state-dir ./.state
+```
+
+Postfix 3.6.4 as Ubuntu ships it, with STARTTLS on a self-signed certificate
+kept in the state directory. It never relays and never delivers: foreign
+recipients are refused, and local mail is hashed and discarded. Every AUTH is
+recorded and fails.
+
 ### Replicating to PostgreSQL
 
 ```bash
@@ -284,6 +295,7 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **Telnet (P7a)** | Opt-in. netkit-style negotiation, `login(1)`'s prompts, delay, retry limit and timeout, then the same persona shell as SSH. Terminal type and environment recorded verbatim |
 | **FTP (P7b)** | Opt-in. vsftpd 3.0.5 on the persona's home. Active mode never dials, and a bounce is recorded as one; passive accepts only the client's own IP; uploads are hashed and discarded |
 | **HTTP (P7c)** | Opt-in. Apache 2.4.52's default site, error pages and strict parsing. Bodies hashed with a bounded prefix kept; Basic auth recorded as a login; proxy attempts recorded, never forwarded; smuggling-shaped requests refused |
+| **SMTP (P7d)** | Opt-in. Postfix 3.6.4 with STARTTLS. Relay refused and recorded, local mail hashed and discarded, AUTH recorded and always failed; STARTTLS injection and bare-LF smuggling recorded; a test fails the build if the package can dial or resolve |
 | **Auth** | Records every password and public key offered. Public keys are never accepted. Passwords accept on configured credentials or after N failures |
 | **Sessions** | `exec` and `shell`. Shell input is recorded line by line and answered from a fixed table |
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
@@ -437,6 +449,7 @@ internal/emulator/sshpot/  the SSH emulator
 internal/emulator/telnetpot/ the Telnet emulator
 internal/emulator/ftppot/  the FTP emulator
 internal/emulator/httppot/ the HTTP emulator
+internal/emulator/smtppot/ the SMTP emulator
 internal/emulator/potnet/  what every TCP emulator after SSH shares: limits, ids, records
 internal/emulator/persona/ the one fake host every emulator presents
 internal/mcp/              MCP server ARTEX connects to, and its 8 tools
