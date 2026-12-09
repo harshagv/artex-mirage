@@ -34,15 +34,25 @@ const (
 // is folded from the entries rather than stored, so there is no second copy to
 // disagree with them.
 type Entry struct {
-	Kind      Kind              `json:"kind"`
-	At        time.Time         `json:"at"`
-	FindingID string            `json:"finding_id"`
-	Actor     teams.Role        `json:"actor"`
-	Driver    teams.MessageType `json:"driver"`
-	From      Status            `json:"from,omitempty"`
-	To        Status            `json:"to,omitempty"`
-	Opened    *Opened           `json:"opened,omitempty"`
-	Text      string            `json:"text,omitempty"`
+	Kind      Kind       `json:"kind"`
+	At        time.Time  `json:"at"`
+	FindingID string     `json:"finding_id"`
+	Actor     teams.Role `json:"actor"`
+
+	// AgentID names the credential that acted, when one did. The role says
+	// which team; this says which agent inside it, which is the question an
+	// incident actually asks. It is empty for an in-process caller, such as
+	// the emulator, because there is no agent to name.
+	//
+	// omitempty keeps records written before per-agent credentials hashing
+	// exactly as they did, so an older log still verifies.
+	AgentID string `json:"agent_id,omitempty"`
+
+	Driver teams.MessageType `json:"driver"`
+	From   Status            `json:"from,omitempty"`
+	To     Status            `json:"to,omitempty"`
+	Opened *Opened           `json:"opened,omitempty"`
+	Text   string            `json:"text,omitempty"`
 
 	// Sanitised records that some text in this entry was not valid UTF-8 and
 	// was replaced. The exact bytes are not lost: they are in the evidence
@@ -132,12 +142,13 @@ func (s *Store) apply(e Entry) error {
 			return fmt.Errorf("finding %s opened twice", e.FindingID)
 		}
 		s.state[e.FindingID] = &Finding{
-			ID:          e.FindingID,
-			Status:      StatusDiscovery,
-			SubmittedBy: e.Actor,
-			CreatedAt:   e.At,
-			UpdatedAt:   e.At,
-			Opened:      *e.Opened,
+			ID:               e.FindingID,
+			Status:           StatusDiscovery,
+			SubmittedBy:      e.Actor,
+			SubmittedByAgent: e.AgentID,
+			CreatedAt:        e.At,
+			UpdatedAt:        e.At,
+			Opened:           *e.Opened,
 		}
 	case KindTransition:
 		f, ok := s.state[e.FindingID]
@@ -147,7 +158,8 @@ func (s *Store) apply(e Entry) error {
 		f.Status = e.To
 		f.UpdatedAt = e.At
 		f.History = append(f.History, Transition{
-			At: e.At, From: e.From, To: e.To, Actor: e.Actor, Driver: e.Driver, Reason: e.Text,
+			At: e.At, From: e.From, To: e.To, Actor: e.Actor, AgentID: e.AgentID,
+			Driver: e.Driver, Reason: e.Text,
 		})
 	case KindNote:
 		f, ok := s.state[e.FindingID]
@@ -155,7 +167,7 @@ func (s *Store) apply(e Entry) error {
 			return fmt.Errorf("note for unknown finding %s", e.FindingID)
 		}
 		f.UpdatedAt = e.At
-		f.Notes = append(f.Notes, Note{At: e.At, Actor: e.Actor, Driver: e.Driver, Text: e.Text})
+		f.Notes = append(f.Notes, Note{At: e.At, Actor: e.Actor, AgentID: e.AgentID, Driver: e.Driver, Text: e.Text})
 	default:
 		return fmt.Errorf("unknown entry kind %q", e.Kind)
 	}
@@ -164,7 +176,28 @@ func (s *Store) apply(e Entry) error {
 
 // Submit opens a new finding. Only a role permitted to emit FINDING_SUBMITTED
 // may do so.
+// Actor is who is acting: a role, and the agent credential it authenticated
+// with when it has one.
+//
+// Two entry points exist for a reason worth stating. The plain Submit and
+// Advance take a bare role and are what an in-process caller uses -- the
+// emulator has no agent identity and inventing one would put a fiction in the
+// audit trail. SubmitBy and AdvanceBy take an Actor and are what the MCP layer
+// uses, where the role was established by a credential and the agent behind it
+// is known.
+type Actor struct {
+	Role    teams.Role
+	AgentID string
+}
+
+// Submit records a new finding from an in-process caller.
 func (s *Store) Submit(actor teams.Role, o Opened) (string, error) {
+	return s.SubmitBy(Actor{Role: actor}, o)
+}
+
+// SubmitBy records a new finding, naming the agent that submitted it.
+func (s *Store) SubmitBy(by Actor, o Opened) (string, error) {
+	actor := by.Role
 	if !teams.MayEmit(actor, teams.MsgFindingSubmitted) {
 		return "", fmt.Errorf("%w: %s may not submit findings (permitted: %s)",
 			ErrNotPermitted, actor, joinRoles(teams.Emitters(teams.MsgFindingSubmitted)))
@@ -188,7 +221,8 @@ func (s *Store) Submit(actor teams.Role, o Opened) (string, error) {
 	defer s.mu.Unlock()
 	return id, s.appendLocked(Entry{
 		Kind: KindOpened, At: time.Now().UTC(), FindingID: id,
-		Actor: actor, Driver: teams.MsgFindingSubmitted, To: StatusDiscovery,
+		Actor: actor, AgentID: by.AgentID,
+		Driver: teams.MsgFindingSubmitted, To: StatusDiscovery,
 		Opened: &o,
 	})
 }
@@ -196,6 +230,13 @@ func (s *Store) Submit(actor teams.Role, o Opened) (string, error) {
 // Advance applies a message to a finding: a transition, or a note when the
 // message is informational.
 func (s *Store) Advance(id string, actor teams.Role, mt teams.MessageType, text string) (Status, error) {
+	return s.AdvanceBy(id, Actor{Role: actor}, mt, text)
+}
+
+// AdvanceBy applies a message to a finding, naming the agent that sent it.
+func (s *Store) AdvanceBy(id string, by Actor, mt teams.MessageType, text string) (Status, error) {
+	actor := by.Role
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -211,12 +252,14 @@ func (s *Store) Advance(id string, actor teams.Role, mt teams.MessageType, text 
 	now := time.Now().UTC()
 	if IsInformational(mt) {
 		return f.Status, s.appendLocked(Entry{
-			Kind: KindNote, At: now, FindingID: id, Actor: actor, Driver: mt, Text: text,
+			Kind: KindNote, At: now, FindingID: id,
+			Actor: actor, AgentID: by.AgentID, Driver: mt, Text: text,
 		})
 	}
 	from := f.Status
 	return to, s.appendLocked(Entry{
-		Kind: KindTransition, At: now, FindingID: id, Actor: actor, Driver: mt,
+		Kind: KindTransition, At: now, FindingID: id,
+		Actor: actor, AgentID: by.AgentID, Driver: mt,
 		From: from, To: to, Text: text,
 	})
 }
@@ -289,6 +332,11 @@ func sanitiseEntry(e Entry) Entry {
 
 	e.Text = fix(e.Text)
 	e.FindingID = fix(e.FindingID)
+	// An agent id comes from the operator's registry rather than from an
+	// attacker, so this is belt and braces. It is here anyway because the
+	// invariant worth holding is "no string in a record can break the chain",
+	// not "no string we currently expect to be dangerous can".
+	e.AgentID = fix(e.AgentID)
 	if e.Opened != nil {
 		// Copied, so a caller's struct is not edited underneath it.
 		o := *e.Opened

@@ -63,6 +63,8 @@ fuzz:
 	$(GO) test ./internal/chainlog/ -run XXX -fuzz '^FuzzHash$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/attack/ -run XXX -fuzz '^FuzzMapNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/message/ -run XXX -fuzz '^FuzzFencedNeverLeaksAnObservation$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/agentauth/ -run XXX -fuzz '^FuzzLookupNeverPanics$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/capability/ -run XXX -fuzz '^FuzzMayWriteNeverPanics$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run

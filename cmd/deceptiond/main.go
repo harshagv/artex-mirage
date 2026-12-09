@@ -21,11 +21,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/harshagv/artex-mirage/internal/agentauth"
+	"github.com/harshagv/artex-mirage/internal/capability"
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/finding"
 	"github.com/harshagv/artex-mirage/internal/mcp"
+	"github.com/harshagv/artex-mirage/internal/teams"
 )
 
 // tokenEnv is the only way to supply the MCP bearer token.
@@ -57,10 +60,34 @@ func run() error {
 		findingsLog = flag.String("findings-path", "", "path to the finding log (empty disables the finding tools, leaving the MCP surface read-only)")
 		verifyLog   = flag.String("verify", "", "verify an existing evidence log and exit")
 		checkHead   = flag.String("check-head", "", "with -verify: also check the log against this exported head")
+
+		agentsFile  = flag.String("agents-file", "", "path to the per-agent credential registry; without it only the deployment token exists, and it carries the operator role alone")
+		addAgent    = flag.String("add-agent", "", "mint a credential for this role (research|qa|remediation|operator), print it once, and exit; needs -agents-file")
+		agentNote   = flag.String("agent-note", "", "with -add-agent: a note stored alongside the credential, e.g. which ARTEX agent holds it")
+		listAgents  = flag.Bool("list-agents", false, "list the credential registry (no secrets) and exit; needs -agents-file")
+		rotateAgent = flag.String("rotate-agent", "", "revoke this agent id and issue a replacement for the same role, then exit; needs -agents-file")
+		revokeAgent = flag.String("revoke-agent", "", "revoke this agent id and exit; needs -agents-file")
+		showGrants  = flag.Bool("show-grants", false, "print what each role is allowed to do, and whether this build enforces it, then exit")
 	)
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	// The grant table is printed from the binary rather than from a document,
+	// so a reviewer reads the boundary that is actually compiled in.
+	if *showGrants {
+		for _, role := range teams.AllRoles {
+			fmt.Print(capability.Describe(role))
+		}
+		return nil
+	}
+
+	// Credential administration runs without starting any listener, and each
+	// mode exits. A registry is a set of authenticators: changing one while
+	// serving traffic is not something to do by accident.
+	if *addAgent != "" || *listAgents || *rotateAgent != "" || *revokeAgent != "" {
+		return manageAgents(*agentsFile, *addAgent, *agentNote, *listAgents, *rotateAgent, *revokeAgent)
+	}
 
 	// Verification is a separate mode so an operator can check a log without
 	// starting any listener.
@@ -133,14 +160,43 @@ func run() error {
 		logger.Info("finding log opened", "path", *findingsLog, "records", fseq, "chain_head", fhead[:16]+"...")
 	}
 
+	// The credential registry is loaded before anything listens, so a
+	// malformed one is a startup failure rather than a 401 nobody can explain.
+	var agents *agentauth.Registry
+	if *agentsFile != "" {
+		agents, err = agentauth.Load(*agentsFile)
+		if err != nil {
+			return err
+		}
+		logger.Info("agent registry loaded",
+			"path", *agentsFile, "active", agents.Active(), "roles", rolesList(agents.RolesPresent()))
+	}
+
 	var mcpSrv *http.Server
 	if *mcpAddr != "" {
-		mcpSrv, err = buildMCPServer(*mcpAddr, logPath, findings, logger)
+		mcpSrv, err = buildMCPServer(*mcpAddr, logPath, findings, agents, logger)
 		if err != nil {
 			return err
 		}
 		if findings == nil {
 			logger.Info("mcp surface is read-only: pass -findings-path to enable the finding tools")
+		}
+		if findings != nil {
+			switch {
+			case agents == nil:
+				logger.Warn("no -agents-file: the deployment token is the only credential and carries the operator role, "+
+					"so research, qa and remediation cannot act at all",
+					"fix", "deceptiond -agents-file <path> -add-agent research")
+			case agents.Active() == 0:
+				logger.Warn("agent registry has no usable credential: only the operator role can act",
+					"path", *agentsFile)
+			default:
+				missing := missingRoles(agents.RolesPresent())
+				if len(missing) > 0 {
+					logger.Warn("agent registry has no credential for some roles; they cannot act",
+						"missing", rolesList(missing))
+				}
+			}
 		}
 	}
 
@@ -216,7 +272,7 @@ func run() error {
 }
 
 // buildMCPServer wires the evidence log to an MCP endpoint ARTEX can call.
-func buildMCPServer(addr, logPath string, findings *finding.Store, logger *slog.Logger) (*http.Server, error) {
+func buildMCPServer(addr, logPath string, findings *finding.Store, agents *agentauth.Registry, logger *slog.Logger) (*http.Server, error) {
 	token := os.Getenv(tokenEnv)
 	if strings.TrimSpace(token) == "" {
 		return nil, fmt.Errorf(
@@ -230,6 +286,7 @@ func buildMCPServer(addr, logPath string, findings *finding.Store, logger *slog.
 		Token:        token,
 		EvidencePath: logPath,
 		Findings:     findings,
+		Agents:       agents,
 		Logger:       logger,
 	})
 	if err != nil {
@@ -307,4 +364,131 @@ func parseCreds(spec string) (map[string]string, error) {
 		out[user] = password
 	}
 	return out, nil
+}
+
+// manageAgents handles the credential administration modes. Each one exits; a
+// registry is a set of authenticators, and editing it while serving traffic is
+// not something to do by accident.
+func manageAgents(path, add, note string, list bool, rotate, revoke string) error {
+	if path == "" {
+		return errors.New("credential administration needs -agents-file: the path to the registry to read or change")
+	}
+	chosen := 0
+	for _, on := range []bool{add != "", list, rotate != "", revoke != ""} {
+		if on {
+			chosen++
+		}
+	}
+	if chosen > 1 {
+		return errors.New("-add-agent, -list-agents, -rotate-agent and -revoke-agent are one at a time")
+	}
+
+	reg, err := agentauth.Load(path)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case list:
+		creds := reg.List()
+		if len(creds) == 0 {
+			fmt.Printf("%s holds no credentials\n", path)
+			return nil
+		}
+		fmt.Printf("%-16s %-12s %-20s %-8s %s\n", "AGENT", "ROLE", "CREATED", "STATE", "NOTE")
+		for _, c := range creds {
+			state := "active"
+			if c.Revoked {
+				state = "revoked"
+			}
+			fmt.Printf("%-16s %-12s %-20s %-8s %s\n",
+				c.AgentID, c.Role, c.Created.Format(time.RFC3339), state, c.Note)
+		}
+		return nil
+
+	case revoke != "":
+		if err := reg.Revoke(revoke); err != nil {
+			return err
+		}
+		fmt.Printf("revoked %s; it will be refused from the next request\n", revoke)
+		return nil
+
+	case add != "":
+		role := teams.Role(add)
+		if !teams.ValidRole(role) {
+			return fmt.Errorf("unknown role %q; one of %s", add, rolesList(teams.AllRoles))
+		}
+		id, token, err := reg.Add(role, note)
+		if err != nil {
+			return err
+		}
+		printCredential(path, id, role, token)
+		return nil
+
+	case rotate != "":
+		// The role is read before rotating, so the operator is told what the
+		// replacement is for. Printing a credential without its role invites
+		// pasting it into the wrong agent's configuration.
+		var role teams.Role
+		for _, c := range reg.List() {
+			if c.AgentID == rotate {
+				role = c.Role
+				break
+			}
+		}
+		id, token, err := reg.Rotate(rotate)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("revoked %s\n", rotate)
+		printCredential(path, id, role, token)
+		return nil
+	}
+	return nil
+}
+
+// printCredential shows a freshly minted secret. It goes to stdout once and is
+// never logged: the registry stores only a digest, so this is the one moment
+// it exists in readable form. It is printed rather than written to a file
+// because the operator has to put it somewhere this process should not know
+// about -- ARTEX's own configuration.
+func printCredential(path, agentID string, role teams.Role, token string) {
+	fmt.Printf("agent:    %s\n", agentID)
+	if role != "" {
+		fmt.Printf("role:     %s\n", role)
+	}
+	fmt.Printf("registry: %s\n", path)
+	fmt.Printf("token:    %s\n", token)
+	fmt.Println()
+	fmt.Println("This token is shown once and is not recoverable: the registry stores only its")
+	fmt.Println("SHA-256 digest. Put it in ARTEX's MCP row as the Authorization bearer value for")
+	fmt.Println("this agent. If it leaks, rotate it:")
+	fmt.Printf("  deceptiond -agents-file %s -rotate-agent %s\n", path, agentID)
+}
+
+// rolesList renders roles for a message.
+func rolesList(roles []teams.Role) string {
+	out := make([]string, 0, len(roles))
+	for _, r := range roles {
+		out = append(out, string(r))
+	}
+	return strings.Join(out, ", ")
+}
+
+// missingRoles reports which of the three team roles have no usable
+// credential. The operator role is left out: the deployment token always
+// carries it, so it is never missing.
+func missingRoles(present []teams.Role) []teams.Role {
+	have := map[teams.Role]bool{}
+	for _, r := range present {
+		have[r] = true
+	}
+	var out []teams.Role
+	for _, r := range teams.AllRoles {
+		if r == teams.RoleOperator || have[r] {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }

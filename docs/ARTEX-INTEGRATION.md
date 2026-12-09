@@ -74,8 +74,8 @@ consumer of evidence and a participant in the finding lifecycle.
 | `verify_evidence` | verify | chain integrity for the whole evidence log |
 | `list_findings` | read | findings raised against the emulator, filterable by status |
 | `get_finding` | read | one finding with its full transition history |
-| `submit_finding` | **write** | Team 2 lodges a structured finding |
-| `advance_finding` | **write** | a team emits a lifecycle message against a finding |
+| `submit_finding` | **write** | Team 2 lodges a structured finding (research credential only) |
+| `advance_finding` | **write** | a team emits a lifecycle message against a finding (qa, remediation or operator) |
 | `map_attack` | pure | observation → ATT&CK technique IDs, touches no state |
 
 The two writers append to the finding log and nothing else — never emulator
@@ -88,18 +88,48 @@ What the writers cannot do is the part worth checking. `submit_finding` reads
 the evidence head itself rather than accepting one from the caller, so an agent
 cannot pin a finding to a head that never existed. `advance_finding` consults
 the role permission table, so remediation emitting `VERIFICATION_PASSED` is
-refused — and the refusal is logged at WARN, because a role acting outside its
-remit is a security event, not a typo. See the capability model in
-[ARCHITECTURE.md](ARCHITECTURE.md) and the limitation below.
+refused — and the refusal is logged at WARN with the agent's identity, because
+a role acting outside its remit is a security event, not a typo.
 
-### The role on a call is a claim, not an identity
+The tool list is also per caller: research is offered `submit_finding` and not
+`advance_finding`, qa and remediation the reverse. A tool a caller may not call
+is not advertised to it, and the capability check runs before the arguments are
+parsed. See the capability model in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-One bearer token authenticates the ARTEX **deployment**. The `role` field on a
-tool call is supplied by the caller. So the separation of duties holds against
-an honest ARTEX running misbehaving agents — the realistic failure — and not
-against a compromised ARTEX, which can claim `role: "qa"` and pass its own
-verification. Per-agent credentials are P2. This is stated here rather than
-left implicit because it is the first question a reviewer should ask.
+### Each agent authenticates as itself
+
+There is no `role` argument any more. The role comes from the credential the
+request presents, and a `role` field that disagrees with it is refused rather
+than ignored — ignoring it would let an agent configured with the wrong
+credential succeed under a role it did not ask for, and the mismatch would
+surface later as a lifecycle refusal pointing at the wrong cause.
+
+Issue one credential per ARTEX agent:
+
+```bash
+deceptiond -agents-file /var/lib/deceptiond/agents.json -add-agent research
+```
+
+Each `-add-agent` prints a token once — the registry stores only its SHA-256
+digest — which goes in that agent's MCP row as the `Authorization` bearer
+value. If one leaks:
+
+```bash
+deceptiond -agents-file /var/lib/deceptiond/agents.json -rotate-agent qa-1
+```
+
+Rotation takes effect on the running daemon; no restart.
+
+`MIRAGE_MCP_TOKEN` is still required and still authenticates the deployment,
+but it now carries the **operator** role and nothing else. A deployment with no
+`-agents-file` therefore cannot act as research, qa or remediation at all, and
+the daemon warns about it at startup. That is deliberate: a shared token that
+could claim any role was the hole P2 exists to close.
+
+What this does not buy: a leaked token is indistinguishable from the agent it
+was issued to. Per-agent credentials bound the damage to one role and make the
+audit trail name an agent; they do not detect theft.
+[P2-IDENTITY.md](P2-IDENTITY.md) is explicit about the rest of the gap.
 
 Two choices in the implementation are worth stating, because both were forced
 by ARTEX's own client rather than chosen for elegance:
@@ -118,7 +148,8 @@ deceptiond -ssh-addr 0.0.0.0:2222 \
            -mcp-addr 10.0.0.5:8822 \
            -state-dir /var/lib/deceptiond \
            -head-file /var/lib/deceptiond/head.json \
-           -findings-path /var/lib/deceptiond/findings.jsonl
+           -findings-path /var/lib/deceptiond/findings.jsonl \
+           -agents-file /var/lib/deceptiond/agents.json
 ```
 
 The token is read **only** from `MIRAGE_MCP_TOKEN`, never a flag: command lines
@@ -190,9 +221,11 @@ Nothing is copied, but two things are worth reading:
   intended is the failure mode that survives silently.
 
   **It is not upstream ATT&CK.** Measured against the shipped file: 706
-  entries, technique numbers running to T1700, tactics named `stealth` and
-  `defense-impairment` rather than `defense-evasion`, and no T1562 at all —
-  T1562.001 "Disable or Modify Tools" is **T1685** there. Its `sha256` field is
+  entries, technique numbers running to T1700, no tactics field at all — each
+  entry carries `category`, `description`, `id`, `name`, `truncated` and `url`,
+  and the category vocabulary has `stealth` (151 entries) and
+  `defense-impairment` (57) where upstream has `defense-evasion`. There is no
+  T1562 at all: T1562.001 "Disable or Modify Tools" is **T1685** there. Its `sha256` field is
   upstream provenance, not a self-hash. A mapping written from memory of
   upstream ATT&CK would therefore produce IDs ARTEX cannot resolve.
   `TestCorpusIsNotTheAttackWeRemember` pins the divergence so a future reader

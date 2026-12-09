@@ -4,9 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
+	"github.com/harshagv/artex-mirage/internal/agentauth"
+	"github.com/harshagv/artex-mirage/internal/capability"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
+	"github.com/harshagv/artex-mirage/internal/teams"
 )
 
 // The evidence tools are read-only. The honeypot is the authority on what it
@@ -27,7 +32,14 @@ const (
 	maxEventLimit    = 500
 )
 
-func (s *Server) toolDescriptors() []toolDescriptor {
+// toolDescriptors returns the tools visible to a role.
+//
+// Two filters apply, and they answer different questions. The store filter
+// asks whether a tool can work at all in this deployment; the grant filter
+// asks whether this caller may use it. Both end in the tool not being
+// advertised, because a tool an agent cannot successfully call is one it will
+// otherwise keep calling.
+func (s *Server) toolDescriptors(role teams.Role) []toolDescriptor {
 	out := []toolDescriptor{
 		{
 			Name: "list_sessions",
@@ -101,12 +113,19 @@ func (s *Server) toolDescriptors() []toolDescriptor {
 		// map_attack needs no store: it is a pure function over an
 		// observation, and useful on its own.
 		for _, d := range s.findingDescriptors() {
-			if d.Name == "map_attack" {
+			if d.Name == capability.ToolMapAttack {
 				out = append(out, d)
 			}
 		}
 	}
-	return out
+
+	granted := out[:0]
+	for _, d := range out {
+		if capability.MayCallTool(role, d.Name) {
+			granted = append(granted, d)
+		}
+	}
+	return granted
 }
 
 // eventKind converts a tool argument to an event kind. An unrecognised kind
@@ -115,14 +134,14 @@ func (s *Server) toolDescriptors() []toolDescriptor {
 // mapping.
 func eventKind(s string) event.Kind { return event.Kind(s) }
 
-func (s *Server) handleToolCall(w http.ResponseWriter, req request) {
+func (s *Server) handleToolCall(w http.ResponseWriter, req request, who agentauth.Principal) {
 	var params callToolParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
 		writeJSON(w, http.StatusOK, newError(req.ID, codeInvalidParams, "params must be an object with name and arguments"))
 		return
 	}
 
-	result, err := s.dispatch(params)
+	result, err := s.dispatch(params, who)
 	if err != nil {
 		// A tool failure is reported in the result, not as a JSON-RPC error:
 		// ARTEX reads a JSON-RPC error as a transport failure and will not
@@ -133,23 +152,38 @@ func (s *Server) handleToolCall(w http.ResponseWriter, req request) {
 	writeJSON(w, http.StatusOK, newResult(req.ID, result))
 }
 
-func (s *Server) dispatch(params callToolParams) (toolResult, error) {
+func (s *Server) dispatch(params callToolParams, who agentauth.Principal) (toolResult, error) {
+	// The capability gate runs before the tool does, and before the arguments
+	// are even looked at. A role reaching for a tool outside its grant is a
+	// security event: it is logged at WARN with the agent's identity, because
+	// the interesting question after an incident is which agent tried, not
+	// that some caller did.
+	if !capability.MayCallTool(who.Role, params.Name) {
+		if slices.Contains(capability.AllTools, params.Name) {
+			s.cfg.Logger.Warn("tool call refused: outside the caller's grant",
+				"tool", params.Name, "principal", who.String(), "role", who.Role, "agent", who.AgentID)
+			return toolResult{}, fmt.Errorf("%w: %s may not call %s (its grant: %s)",
+				errNotGranted, who.Role, params.Name, strings.Join(capability.ToolsFor(who.Role), ", "))
+		}
+		return toolResult{}, fmt.Errorf("%w: %q", errUnknownTool, params.Name)
+	}
+
 	switch params.Name {
-	case "list_sessions":
+	case capability.ToolListSessions:
 		return s.toolListSessions(params.Arguments)
-	case "get_session":
+	case capability.ToolGetSession:
 		return s.toolGetSession(params.Arguments)
-	case "verify_evidence":
+	case capability.ToolVerifyEvidence:
 		return s.toolVerifyEvidence()
-	case "list_findings":
+	case capability.ToolListFindings:
 		return s.toolListFindings(params.Arguments)
-	case "get_finding":
+	case capability.ToolGetFinding:
 		return s.toolGetFinding(params.Arguments)
-	case "submit_finding":
-		return s.toolSubmitFinding(params.Arguments)
-	case "advance_finding":
-		return s.toolAdvanceFinding(params.Arguments)
-	case "map_attack":
+	case capability.ToolSubmitFinding:
+		return s.toolSubmitFinding(params.Arguments, who)
+	case capability.ToolAdvanceFinding:
+		return s.toolAdvanceFinding(params.Arguments, who)
+	case capability.ToolMapAttack:
 		return s.toolMapAttack(params.Arguments)
 	default:
 		return toolResult{}, fmt.Errorf("%w: %q", errUnknownTool, params.Name)

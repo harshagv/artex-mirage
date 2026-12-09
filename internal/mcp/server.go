@@ -14,7 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/harshagv/artex-mirage/internal/agentauth"
 	"github.com/harshagv/artex-mirage/internal/finding"
+	"github.com/harshagv/artex-mirage/internal/teams"
 )
 
 // Protocol versions this server speaks, newest first.
@@ -44,6 +46,17 @@ type Config struct {
 	// the smallest surface is the default, and the first writer is opted into.
 	Findings *finding.Store
 
+	// Agents, when set, holds per-agent credentials. Each agent then
+	// authenticates as itself and the server takes its role from the
+	// credential rather than from the request body.
+	//
+	// Without it the only credential is Token, which carries the operator
+	// role and nothing else. That is deliberately restrictive: research, qa
+	// and remediation cannot act at all until the operator has issued them
+	// credentials. P1b let any caller claim any role, and the way to not have
+	// that hole is for there to be no way to claim a role.
+	Agents *agentauth.Registry
+
 	// ServerName and Version appear in the initialize result.
 	ServerName string
 	Version    string
@@ -58,6 +71,7 @@ type Config struct {
 type Server struct {
 	cfg      Config
 	findings *finding.Store
+	agents   *agentauth.Registry
 	tokenRaw []byte
 
 	mu       sync.Mutex
@@ -90,6 +104,7 @@ func NewServer(cfg Config) (*Server, error) {
 	return &Server{
 		cfg:      cfg,
 		findings: cfg.Findings,
+		agents:   cfg.Agents,
 		tokenRaw: []byte(cfg.Token),
 		sessions: map[string]time.Time{},
 	}, nil
@@ -98,9 +113,11 @@ func NewServer(cfg Config) (*Server, error) {
 // ServeHTTP implements the Streamable HTTP transport: JSON-RPC over POST, with
 // DELETE tearing down a session.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !s.authorised(r) {
+	who, ok := s.principal(r)
+	if !ok {
 		// No detail: an unauthenticated caller learns nothing about whether
-		// the path, the method or the token was wrong.
+		// the path, the method or the token was wrong — nor whether the token
+		// it tried belongs to an agent that exists but was revoked.
 		w.Header().Set("WWW-Authenticate", `Bearer realm="artex-mirage"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -108,7 +125,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodPost:
-		s.handlePost(w, r)
+		s.handlePost(w, r, who)
 	case http.MethodDelete:
 		if sid := r.Header.Get("Mcp-Session-Id"); sid != "" {
 			s.mu.Lock()
@@ -125,8 +142,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// authorised does a constant-time comparison of the bearer token.
-func (s *Server) authorised(r *http.Request) bool {
+// principal authenticates a request and reports who is calling.
+//
+// The deployment token resolves to the operator. An agent credential resolves
+// to that agent and its role. Nothing in the request body contributes: the
+// role a caller gets is the role its credential carries, which is the whole
+// difference between this and P1b.
+func (s *Server) principal(r *http.Request) (agentauth.Principal, bool) {
 	header := r.Header.Get("Authorization")
 	raw, ok := strings.CutPrefix(header, "Bearer ")
 	if !ok {
@@ -137,12 +159,23 @@ func (s *Server) authorised(r *http.Request) bool {
 	}
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return false
+		return agentauth.Principal{}, false
 	}
-	return subtle.ConstantTimeCompare([]byte(raw), s.tokenRaw) == 1
+
+	// The deployment token is checked first and in constant time. An agent
+	// credential is never equal to it, so order costs nothing here.
+	if subtle.ConstantTimeCompare([]byte(raw), s.tokenRaw) == 1 {
+		return agentauth.Principal{Kind: agentauth.KindDeployment, Role: teams.RoleOperator}, true
+	}
+	if s.agents != nil {
+		if who, ok := s.agents.Lookup(raw); ok {
+			return who, true
+		}
+	}
+	return agentauth.Principal{}, false
 }
 
-func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, who agentauth.Principal) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 	if err != nil {
 		writeJSON(w, http.StatusOK, newError(nil, codeParseError, "request body too large or unreadable"))
@@ -189,9 +222,12 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		writeJSON(w, http.StatusOK, newResult(req.ID, map[string]any{}))
 	case "tools/list":
-		writeJSON(w, http.StatusOK, newResult(req.ID, toolsListResult{Tools: s.toolDescriptors()}))
+		// Advertised per caller: an agent is not told about tools its role
+		// may not call. Listing them would teach it to retry something that
+		// cannot work, and would leak the shape of the other teams' surface.
+		writeJSON(w, http.StatusOK, newResult(req.ID, toolsListResult{Tools: s.toolDescriptors(who.Role)}))
 	case "tools/call":
-		s.handleToolCall(w, req)
+		s.handleToolCall(w, req, who)
 	default:
 		writeJSON(w, http.StatusOK, newError(req.ID, codeMethodNotFound, "unknown method: "+req.Method))
 	}
@@ -292,3 +328,14 @@ func (s *Server) Handler() http.Handler {
 }
 
 var errUnknownTool = fmt.Errorf("unknown tool")
+
+// errNotGranted is returned when an authenticated caller asks for a tool its
+// role does not hold. It is distinct from errUnknownTool on purpose: "you may
+// not" and "there is no such thing" are different answers, and conflating them
+// would leave an operator debugging a permission problem that looks like a
+// typo.
+var errNotGranted = fmt.Errorf("not granted")
+
+// errRoleMismatch is returned when a tool call's role argument disagrees with
+// the credential it authenticated with.
+var errRoleMismatch = fmt.Errorf("role mismatch")

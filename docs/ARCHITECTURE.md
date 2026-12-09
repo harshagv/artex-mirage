@@ -24,7 +24,7 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0 + P1 + P1b)
+## Current shape (P0 + P1 + P1b + P2)
 
 ```
                         ┌──────────────────────────────┐
@@ -65,14 +65,17 @@ rebuilt rather than reused; that trade was made deliberately.
               ┌──────────────────────────┐  ARTEX agents
               │  internal/finding        │  (research / qa /
               │  lifecycle + chained log │   remediation / operator)
-              └────────────┬─────────────┘
+              └────────────┬─────────────┘   each with its own credential
                            ▼
                    findings.jsonl (0600)
 
-  internal/teams    — roles, the 12 message types, who may emit what
-  internal/message  — envelopes, per-payload validation, fencing
-  internal/attack   — observation → ATT&CK technique IDs
-  internal/chainlog — the one chain-hash definition both logs use
+  internal/agentauth  — per-agent credentials; the role comes from the
+                        credential, never from the request body
+  internal/capability — one grant table per role, and what it enforces
+  internal/teams      — roles, the 12 message types, who may emit what
+  internal/message    — envelopes, per-payload validation, fencing
+  internal/attack     — observation → ATT&CK technique IDs
+  internal/chainlog   — the one chain-hash definition both logs use
 ```
 
 The read path is still strictly one-way: nothing ARTEX sends can reach the
@@ -83,6 +86,11 @@ lifecycle table. The emulator and the MCP endpoint still share only files.
 Two tools write: `submit_finding` and `advance_finding`. Both are enabled only
 when the operator passes `-findings-path`, so the smallest surface remains the
 default and the first writer is opted into rather than assumed.
+
+Since P2 every request is attributed to a principal: the deployment token is
+the operator, and an agent credential is that agent and its role. The
+capability gate runs before a tool's arguments are parsed, and `tools/list`
+returns only what the caller may call.
 
 `internal/event` holds the observation model and deliberately carries no
 verdict fields. Classification is the research team's job; an emulator with a
@@ -220,7 +228,13 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | A finding's evidence pin cannot be forged by the caller | **Verified** — `submit_finding` reads the evidence head itself; a test asserts a caller-supplied head is ignored |
 | Attacker bytes cannot brick the finding log | **Verified, after a fix I introduced** — `docs/P1B-ASSUMPTIONS.md` records it in full |
 | Finding state cannot disagree with finding history | **Verified by construction** — status is folded from the entries on open, never stored beside them |
-| A role claim on an MCP call is authentic | **NOT VERIFIED, and cannot be today** — one bearer token authenticates the ARTEX *deployment*, not each agent. A compromised ARTEX can claim any role. This is P2's job |
+| A role on an MCP call is authentic | **Verified** — the role comes from the presenting credential; a `role` argument that disagrees is refused and logged. Driven over the wire: a qa credential claiming research, and the deployment token claiming qa, are both refused |
+| A role cannot reach a tool outside its grant | **Verified** — refused before arguments are parsed, and not advertised to that caller. `TestEveryAdvertisedToolIsCallableByItsAudience` closes the loop between the table and the dispatcher |
+| A leaked agent credential can be revoked on a running daemon | **Verified, after a real defect** — the first version cached the registry, so revocation did nothing until restart while the CLI said otherwise. Found by driving the binary, not by the suite. See `docs/P2-IDENTITY.md` |
+| The finding log names which agent acted | **Verified** — agent id on every entry and on the folded view, so `get_finding` answers it without reading the raw log |
+| The grant table agrees with the emitter table | **Verified** — a test compares them and caught a real inconsistency in the first draft (the operator held an unusable `submit_finding` grant) |
+| An agent's file writes and network egress are bounded | **NOT ENFORCED HERE, and declared** — this process does not run the agents, so it cannot bound their sockets or their file writes beyond refusing a remediation submission that names a test file. `-show-grants` prints which is which. P3's job, since P3 is where the agents exist |
+| A stolen agent credential is detectable | **No** — it is indistinguishable from the agent it was issued to. Per-agent credentials bound the blast radius; they do not detect theft. Mitigation is rotation |
 | The ATT&CK mapping resolves against ARTEX's corpus | **Verified when `ARTEX_ATTACK_JSON` is set** — ID *and* technique name, because an ID resolving to the wrong technique is the failure that survives silently. The test skips loudly without the corpus |
 | ARTEX actually consumes this endpoint | **Not tested** — no ARTEX instance has been pointed at it. The contract is verified against ARTEX's client *code*, which is not the same as a live client |
 
@@ -231,14 +245,14 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P0** | SSH emulator, event model, hash-chained evidence, Docker posture — **done** |
 | **P1** | MCP server, evidence reader, untrusted-data fencing, head export — **done** |
 | **P1b** | Finding schema and lifecycle, the 12 message types, role permission table, ATT&CK mapping, 5 finding tools — **done** |
-| **P2** | Capability-scoped team roles with separation of duties enforced, not requested |
+| **P2** | Per-agent credentials, capability grants enforced at the MCP boundary, agent-level audit — **done** |
 | **P3** | QA team: regression gate, coverage targets, release-readiness report |
 | **P4** | Research team: protocol fuzzing, differential testing against RFC behaviour |
 | **P5** | Remediation team: root-cause analysis, finding-to-commit traceability |
 | **P6** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB |
 | **P7** | Web, cloud and container deception |
 
-## The capability model (P2, designed now because it shapes P1)
+## The capability model (P2)
 
 The brief states team boundaries as rules: Team 3 must not modify Team 1's
 tests; Team 2 must never modify the emulator. As prompt instructions those are
@@ -258,11 +272,15 @@ grant. Team 1's verification is therefore independent by construction rather
 than by assertion — which is the only version of "independent verification"
 worth the name.
 
-P1b delivers the *first half* of this: the message-level half. The emitter table
-in `internal/teams` means remediation cannot emit a verdict, and
-`RemediationSubmitted.Validate` means it cannot submit a change touching a test
-file. What is still missing is the half that makes the role claim itself
-trustworthy — per-agent credentials, so the server knows which agent is calling
-rather than taking its word. Until P2 lands, read every guarantee on this page
-as holding against an honest ARTEX running misbehaving agents, which is the
-realistic failure, and not against a compromised ARTEX.
+P1b delivered the message-level half: the emitter table means remediation
+cannot emit a verdict, and `RemediationSubmitted.Validate` means it cannot
+submit a change touching a test file. P2 delivered the other half — the role on
+a call is now established by a credential rather than asserted in the body, so
+those rules bind a *named agent* instead of whoever holds a shared token.
+
+The table above is the designed grant. What this process actually enforces is
+tool access, and the test-file rule. File writes and network egress are the
+contract an agent runner must apply, and `deceptiond -show-grants` labels each
+grant `enforced` or `declared` so the distinction is visible from the binary
+rather than only from this page. `docs/P2-IDENTITY.md` has the full account,
+including what P2 deliberately does not do.

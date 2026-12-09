@@ -4,12 +4,17 @@ A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes
 nothing.
 
-**Status: P1b.** One emulator (SSH), the observation model, a hash-chained
-evidence log, an MCP server ARTEX connects to, and the finding lifecycle the
-three agent teams coordinate through — roles, the twelve message types, and a
-transition table that refuses every combination outside it. The teams' own
-agents are P3-P5. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the
-phase plan and an honest table of what is and is not yet proven, and
+**Status: P2.** One emulator (SSH), the observation model, a hash-chained
+evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
+agent teams coordinate through — roles, the twelve message types, and a
+transition table that refuses every combination outside it — and per-agent
+credentials, so a role is something an agent *is* rather than something it
+claims. The teams' own agents are P3-P5.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
+honest table of what is and is not yet proven,
+[docs/P2-IDENTITY.md](docs/P2-IDENTITY.md) for the credential and capability
+model and what it deliberately does not do, and
 [docs/P1B-ASSUMPTIONS.md](docs/P1B-ASSUMPTIONS.md) for what the brief did not
 settle and where this deviates from it.
 
@@ -80,36 +85,73 @@ Everything the tools return is attacker-authored, so it arrives wrapped in a
 nonce-fenced untrusted-data block. See
 [docs/ARTEX-INTEGRATION.md](docs/ARTEX-INTEGRATION.md).
 
+### Issuing agent credentials
+
+The role on a tool call comes from the credential that makes it. Mint one per
+agent; each token is printed once, because the registry stores only its
+SHA-256 digest:
+
+```bash
+./bin/deceptiond -agents-file ./.state/agents.json -add-agent research
+```
+
+Repeat for `qa` and `remediation`. To see what exists, with no secrets:
+
+```bash
+./bin/deceptiond -agents-file ./.state/agents.json -list-agents
+```
+
+To read the permission boundary off the binary rather than off this file —
+including which grants are actually enforced and which are only declared:
+
+```bash
+./bin/deceptiond -show-grants
+```
+
+If a token leaks, rotate it. This takes effect on the running daemon:
+
+```bash
+./bin/deceptiond -agents-file ./.state/agents.json -rotate-agent qa-1
+```
+
 ### Driving the finding lifecycle
 
-The two write tools appear only when a finding log is configured:
+The two write tools appear only when a finding log is configured, and only for
+the roles that may call them:
 
 ```bash
-./bin/deceptiond -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822 -state-dir ./.state -head-file ./.state/head.json -findings-path ./.state/findings.jsonl -accept-creds 'admin:Autumn2026'
+./bin/deceptiond -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822 -state-dir ./.state -head-file ./.state/head.json -findings-path ./.state/findings.jsonl -agents-file ./.state/agents.json -accept-creds 'admin:Autumn2026'
 ```
 
-Team 2 files a finding. It does not supply an evidence pin — the server reads
-the evidence head itself, so a finding cannot cite a head that never existed:
+Team 2 files a finding with its own credential. There is no `role` argument,
+and no evidence pin either — the server reads the evidence head itself, so a
+finding cannot cite a head that never existed:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $MIRAGE_MCP_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_finding","arguments":{"role":"research","title":"Shell reveals /etc/shadow exists","severity":"low","component":"internal/emulator/sshpot","techniques":["T1003.008"],"session_ids":["s-1"]}}}'
+curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $RESEARCH_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_finding","arguments":{"title":"Shell reveals /etc/shadow exists","severity":"low","component":"internal/emulator/sshpot","techniques":["T1003.008"],"session_ids":["s-1"]}}}'
 ```
 
-Then walk it: `TEST_REQUEST` and `FINDING_VALIDATED` by `qa`,
-`REMEDIATION_SUBMITTED` by `remediation`, `VERIFICATION_PASSED` and
-`TEST_RESULT` by `qa`, `ISSUE_CLOSED` by `operator`. Try it with the wrong role
-and watch it refuse:
+Then walk it with the credential that owns each step: `TEST_REQUEST` and
+`FINDING_VALIDATED` by qa, `REMEDIATION_SUBMITTED` by remediation,
+`VERIFICATION_PASSED` and `TEST_RESULT` by qa, `ISSUE_CLOSED` by the operator.
+Now try the thing the whole design exists to stop — the remediation agent, with
+its own credential, passing its own fix:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $MIRAGE_MCP_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"advance_finding","arguments":{"finding_id":"F-...","role":"remediation","message":"VERIFICATION_PASSED"}}}'
+curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $REMEDIATION_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"advance_finding","arguments":{"finding_id":"F-...","message":"VERIFICATION_PASSED"}}}'
 ```
 
 > `remediation may not emit VERIFICATION_PASSED (permitted: qa)`
 
-That is the separation of duties the brief asks for, enforced by the store
-rather than requested in a prompt. **But** the `role` on the call is a claim:
-one bearer token authenticates the ARTEX deployment, not each agent. Per-agent
-credentials are P2, and until then a compromised ARTEX can claim any role.
+And trying to borrow another role is refused one layer earlier:
+
+> `role mismatch: this credential is remediation, but the call claims "qa"`
+
+That is the separation of duties the brief asks for, enforced by the store and
+the credential rather than requested in a prompt. What it does not buy: a
+leaked token is indistinguishable from the agent it was issued to, which is why
+rotation is a first-class operation. See
+[docs/P2-IDENTITY.md](docs/P2-IDENTITY.md).
 
 Verify both chains offline, with no server running:
 
@@ -147,7 +189,8 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **Limits** | Per connection: session duration, total input bytes, bytes per line, concurrent connections. Hitting one is recorded |
 | **Evidence** | Append-only JSONL, SHA-256 chained, `fsync` per record, `0600` |
 | **MCP (P1)** | Streamable HTTP, bearer token required, session ids enforced and revocable |
-| **Tools (P1b)** | Eight: four read, one verify, one pure mapping, and two writers that append to the finding log and nothing else |
+| **Tools (P1b)** | Eight: four read, one verify, one pure mapping, and two writers that append to the finding log and nothing else. Which of them a caller is offered depends on its role |
+| **Identity (P2)** | One credential per agent, stored as a SHA-256 digest. The role comes from the credential, never from the request body; a call claiming another role is refused and logged. Revocation and rotation take effect on a running daemon |
 | **Findings (P1b)** | Six-stage lifecycle in one table, append-only chained log, every verdict reserved to QA. Status is folded from the history, never stored beside it |
 | **ATT&CK (P1b)** | Observations map to technique IDs resolved against ARTEX's own corpus, which diverges from upstream |
 | **Integrity (P1)** | Chain head exportable to a separate file; `-check-head` detects a full rewrite or truncation |
@@ -175,7 +218,7 @@ make fuzz               # 30s per target
 FUZZTIME=5m make fuzz
 ```
 
-Nine targets. The shell and the SSH request payload parsers are the first code
+Eleven targets. The shell and the SSH request payload parsers are the first code
 attacker bytes reach, so a panic there is a remote crash. `FuzzFence` and
 `FuzzFenceJSON` assert that no payload can close the untrusted-data block
 early. `FuzzPreserveRawBytes` and `FuzzAppendPreservesBytes` assert that
@@ -185,6 +228,9 @@ deliberately does *not* provide: stability across a round trip through
 `encoding/json` for invalid UTF-8. That is what made the bug below findable.
 `FuzzFencedNeverLeaksAnObservation` asserts attacker text always leaves a
 message fenced, and `FuzzMapNeverPanics` covers the ATT&CK mapping.
+`FuzzLookupNeverPanics` asserts that no input authenticates as anything other
+than the one credential issued, and `FuzzMayWriteNeverPanics` that no path
+string talks a role past its write grant.
 
 **Reading the output.** The exec count is not comparable between runs. Go caches
 each target's corpus and reuses it, so a run starts from whatever the last one
@@ -210,7 +256,7 @@ the interesting ones found so far.
 where the others manage millions. That is why `FuzzPreserveRawBytes` exists: it
 covers the same logic as a pure function and carries the throughput.
 
-## A bug this project introduced, and what it cost
+## Two bugs this project introduced, and what they cost
 
 Recorded because the design turns on it. The finding store originally did not
 sanitise invalid UTF-8. `encoding/json` silently replaces invalid UTF-8 with
@@ -230,6 +276,39 @@ cannot trigger it today. It is reachable through the in-process API — which is
 how the emulator itself writes — and through any future producer that is not
 JSON-decoded. The fix belongs in the store either way, because the store is
 what must not break.
+
+### The one the test suite could not catch
+
+The second is more instructive. Credential administration runs in a **separate
+process** from the daemon: an operator runs `deceptiond -revoke-agent qa-1`
+while the honeypot is serving. The first version of the credential registry
+cached its entries in memory. So the revocation wrote the file, the daemon
+never re-read it, and **the revoked token kept authenticating** — while the CLI
+printed *"it will be refused from the next request"*.
+
+The unit test for revocation passed throughout, because it revoked through the
+same in-memory registry the server held. It was testing a path no operator
+uses. The defect appeared the first time the real binary was driven: revoke,
+present the token, get `HTTP 200`.
+
+`Lookup` now notices when the file changes and reloads, so a revocation lands
+within one request; a failed reload keeps the credentials already in memory,
+because refusing every agent over a transient read error would turn a small
+problem into an outage. Four cross-process tests cover it now, each using two
+registry values over one path to stand in for the two processes.
+
+The lesson is the one worth keeping: the suite tested the mechanism and the
+binary tested the workflow, and only the second one found the bug that mattered
+during an incident.
+
+Reloading then introduced a defect of its own, caught by a concurrency test
+written on suspicion after a fuzz target failed once unreproducibly. With the
+file read outside the lock and the stamp left stale after a write, a snapshot
+read before a change could be installed after it: of 400 credentials issued
+concurrently 89 to 113 survived, and **a credential authenticated 4 to 11 times
+after `Revoke` returned** — a revocation undone by concurrent traffic, which is
+not a revocation. Both consequences are regression tests now. See
+[docs/P2-IDENTITY.md](docs/P2-IDENTITY.md).
 
 ## Container isolation is designed, not yet verified
 
@@ -256,10 +335,13 @@ internal/teams/            roles, the 12 message types, who may emit what
 internal/finding/          lifecycle table and the findings log
 internal/message/          envelopes and per-payload validation
 internal/attack/           observation -> ATT&CK technique IDs
+internal/agentauth/        per-agent credentials, revocation and rotation
+internal/capability/       the grant table, and what it really enforces
 deploy/                    Dockerfile + compose isolation posture (unverified)
 docs/ARCHITECTURE.md       design, safety argument, proven/unproven table
 docs/ARTEX-INTEGRATION.md  the MCP contract, and why there is no REST API
 docs/P1B-ASSUMPTIONS.md    what the brief did not settle, and where I deviated
+docs/P2-IDENTITY.md        credentials, grants, and what they do not cover
 ```
 
 ## Licence

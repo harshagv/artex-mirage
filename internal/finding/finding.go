@@ -131,14 +131,19 @@ type Opened struct {
 
 // Finding is the current state of a finding, folded from the log.
 type Finding struct {
-	ID          string       `json:"id"`
-	Status      Status       `json:"status"`
-	SubmittedBy teams.Role   `json:"submitted_by"`
-	CreatedAt   time.Time    `json:"created_at"`
-	UpdatedAt   time.Time    `json:"updated_at"`
-	Opened      Opened       `json:"opened"`
-	History     []Transition `json:"history"`
-	Notes       []Note       `json:"notes,omitempty"`
+	ID          string     `json:"id"`
+	Status      Status     `json:"status"`
+	SubmittedBy teams.Role `json:"submitted_by"`
+
+	// SubmittedByAgent names the credential that raised the finding, where
+	// SubmittedBy names only its team.
+	SubmittedByAgent string `json:"submitted_by_agent,omitempty"`
+
+	CreatedAt time.Time    `json:"created_at"`
+	UpdatedAt time.Time    `json:"updated_at"`
+	Opened    Opened       `json:"opened"`
+	History   []Transition `json:"history"`
+	Notes     []Note       `json:"notes,omitempty"`
 }
 
 // Transition is one movement through the lifecycle, with who drove it and
@@ -150,15 +155,22 @@ type Transition struct {
 	Actor  teams.Role        `json:"actor"`
 	Driver teams.MessageType `json:"driver"`
 	Reason string            `json:"reason,omitempty"`
+
+	// AgentID names the credential that drove this transition, when one did.
+	// It is on the folded view as well as on the log entry because an
+	// auditor reading a finding through get_finding should not have to go
+	// back to the raw log to learn which agent acted.
+	AgentID string `json:"agent_id,omitempty"`
 }
 
 // Note is an informational message recorded against a finding without moving
 // it: a DISCOVERY_REPORT, a REMEDIATION_REQUEST, a VERIFICATION_REQUEST.
 type Note struct {
-	At     time.Time         `json:"at"`
-	Actor  teams.Role        `json:"actor"`
-	Driver teams.MessageType `json:"driver"`
-	Text   string            `json:"text,omitempty"`
+	At      time.Time         `json:"at"`
+	Actor   teams.Role        `json:"actor"`
+	AgentID string            `json:"agent_id,omitempty"`
+	Driver  teams.MessageType `json:"driver"`
+	Text    string            `json:"text,omitempty"`
 }
 
 // edge is one permitted transition.

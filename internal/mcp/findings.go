@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/harshagv/artex-mirage/internal/agentauth"
 	"github.com/harshagv/artex-mirage/internal/attack"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/finding"
@@ -23,22 +24,23 @@ import (
 // absence of a mechanism, which is the only form of that guarantee worth
 // stating.
 //
-// Role comes from the caller. That is a real limitation, stated here rather
-// than hidden: this server authenticates the ARTEX deployment with one bearer
-// token, not each agent individually, so a compromised ARTEX could claim any
-// role. What the role check buys is that an agent which merely *is* the
-// remediation team cannot pass its own verification by accident or by being
-// argued into it, and that every attempt is recorded. Per-agent credentials
-// are P2's job; see docs/ARCHITECTURE.md.
+// Role comes from the credential, not from the call. P1b took it from the
+// request body, which made every guarantee here conditional on the caller
+// telling the truth about itself; a compromised ARTEX could claim role "qa"
+// and pass its own verification. Now each agent authenticates with its own
+// credential (internal/agentauth), the server reads the role off it, and a
+// `role` argument that disagrees is refused rather than ignored.
+//
+// What remains: an agent that leaks its own token is indistinguishable from
+// whoever stole it. Per-agent credentials bound the blast radius to one role
+// and make the audit trail name an agent; they do not make a stolen
+// credential detectable. Rotation is therefore part of the model -- see
+// Registry.Rotate and `deceptiond -rotate-agent`.
 
 // errNoFindingStore is returned when the server was built without one.
 var errNoFindingStore = errors.New("this server has no finding store: start deceptiond with -findings-path to enable the finding tools")
 
 func (s *Server) findingDescriptors() []toolDescriptor {
-	roleEnum := make([]any, 0, len(teams.AllRoles))
-	for _, r := range teams.AllRoles {
-		roleEnum = append(roleEnum, string(r))
-	}
 	msgEnum := make([]any, 0, len(teams.AllMessageTypes))
 	for _, m := range teams.AllMessageTypes {
 		msgEnum = append(msgEnum, string(m))
@@ -83,14 +85,14 @@ func (s *Server) findingDescriptors() []toolDescriptor {
 		{
 			Name: "submit_finding",
 			Description: "Raise a finding against the emulator. Only the " +
-				"research role may do this. Requires an evidence pin: the " +
-				"chain head at the time of discovery, so the finding cannot " +
-				"later be re-based onto a rewritten evidence log. Writes a " +
-				"finding record and nothing else.",
+				"research role may do this, and the role is taken from your " +
+				"credential -- there is no role argument to set. The evidence " +
+				"pin is read from the chain head by the server, so a finding " +
+				"cannot later be re-based onto a rewritten evidence log. " +
+				"Writes a finding record and nothing else.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"role":      map[string]any{"type": "string", "enum": roleEnum, "description": "The submitting team's role."},
 					"title":     map[string]any{"type": "string"},
 					"summary":   map[string]any{"type": "string"},
 					"severity":  map[string]any{"type": "string", "enum": sevEnum},
@@ -107,24 +109,25 @@ func (s *Server) findingDescriptors() []toolDescriptor {
 					"first_seq":   map[string]any{"type": "integer", "minimum": 0},
 					"last_seq":    map[string]any{"type": "integer", "minimum": 0},
 				},
-				"required": []any{"role", "title", "severity"},
+				"required": []any{"title", "severity"},
 			},
 		},
 		{
 			Name: "advance_finding",
 			Description: "Apply one of the twelve message types to a finding. " +
-				"The transition is refused unless the role is permitted to " +
-				"send that type and the type applies to the finding's current " +
-				"status. Informational types record a note without moving it.",
+				"Your role is taken from your credential -- there is no role " +
+				"argument to set. The transition is refused unless that role " +
+				"is permitted to send the type and the type applies to the " +
+				"finding's current status. Informational types record a note " +
+				"without moving it.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"finding_id": map[string]any{"type": "string"},
-					"role":       map[string]any{"type": "string", "enum": roleEnum},
 					"message":    map[string]any{"type": "string", "enum": msgEnum},
 					"text":       map[string]any{"type": "string", "description": "Reason or note."},
 				},
-				"required": []any{"finding_id", "role", "message"},
+				"required": []any{"finding_id", "message"},
 			},
 		},
 		{
@@ -239,11 +242,14 @@ func (s *Server) toolGetFinding(raw json.RawMessage) (toolResult, error) {
 	})
 }
 
-func (s *Server) toolSubmitFinding(raw json.RawMessage) (toolResult, error) {
+func (s *Server) toolSubmitFinding(raw json.RawMessage, who agentauth.Principal) (toolResult, error) {
 	if s.findings == nil {
 		return toolResult{}, errNoFindingStore
 	}
 	var args struct {
+		// Role is accepted only so that a caller still passing it gets told
+		// why it is being ignored. It is never used to decide anything: the
+		// role comes from who.Role, which came from the credential.
 		Role         string   `json:"role"`
 		Title        string   `json:"title"`
 		Summary      string   `json:"summary"`
@@ -257,6 +263,9 @@ func (s *Server) toolSubmitFinding(raw json.RawMessage) (toolResult, error) {
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolResult{}, fmt.Errorf("arguments: %w", err)
+	}
+	if err := roleArgumentAgrees(s, args.Role, who, "submit_finding"); err != nil {
+		return toolResult{}, err
 	}
 
 	// The pin is taken from the evidence log here, not from the caller. A
@@ -293,19 +302,22 @@ func (s *Server) toolSubmitFinding(raw json.RawMessage) (toolResult, error) {
 
 	// Built as a message first, so the wire-level rules apply identically
 	// whether a finding arrives through MCP or between agents.
-	env, err := message.New(teams.Role(args.Role), teams.RoleQA, "", "", p)
+	env, err := message.New(who.Role, teams.RoleQA, "", "", p)
 	if err != nil {
 		return toolResult{}, err
 	}
-	id, err := s.findings.Submit(teams.Role(args.Role), p.Opened())
+	id, err := s.findings.SubmitBy(finding.Actor{Role: who.Role, AgentID: who.AgentID}, p.Opened())
 	if err != nil {
 		return toolResult{}, err
 	}
+	s.cfg.Logger.Info("finding submitted", "finding", id, "principal", who.String())
 
 	return textResult(mustJSON(map[string]any{
 		"finding_id": id,
 		"status":     string(finding.StatusDiscovery),
 		"message_id": env.ID,
+		"by":         string(who.Role),
+		"agent":      who.AgentID,
 		"evidence_pin": map[string]any{
 			"head_seq": headSeq, "head": head,
 			"first_seq": firstSeq, "last_seq": lastSeq,
@@ -313,39 +325,69 @@ func (s *Server) toolSubmitFinding(raw json.RawMessage) (toolResult, error) {
 	})), nil
 }
 
-func (s *Server) toolAdvanceFinding(raw json.RawMessage) (toolResult, error) {
+func (s *Server) toolAdvanceFinding(raw json.RawMessage, who agentauth.Principal) (toolResult, error) {
 	if s.findings == nil {
 		return toolResult{}, errNoFindingStore
 	}
 	var args struct {
 		FindingID string `json:"finding_id"`
-		Role      string `json:"role"`
+		Role      string `json:"role"` // ignored; see roleArgumentAgrees
 		Message   string `json:"message"`
 		Text      string `json:"text"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolResult{}, fmt.Errorf("arguments: %w", err)
 	}
+	if err := roleArgumentAgrees(s, args.Role, who, "advance_finding"); err != nil {
+		return toolResult{}, err
+	}
 
-	role := teams.Role(args.Role)
 	mt := teams.MessageType(args.Message)
-	status, err := s.findings.Advance(args.FindingID, role, mt, args.Text)
+	status, err := s.findings.AdvanceBy(args.FindingID, finding.Actor{Role: who.Role, AgentID: who.AgentID}, mt, args.Text)
 	if err != nil {
 		// A role acting outside its remit is a security event, not a typo.
 		// Log it so an operator sees it even if the agent swallows the error.
+		// The principal is named: with per-agent credentials the log can say
+		// which agent overstepped, not merely that some caller did.
 		if errors.Is(err, finding.ErrNotPermitted) {
 			s.cfg.Logger.Warn("finding transition refused: role acted outside its remit",
-				"finding", args.FindingID, "role", args.Role, "message", args.Message)
+				"finding", args.FindingID, "principal", who.String(), "message", args.Message)
 		}
 		return toolResult{}, err
 	}
+	s.cfg.Logger.Info("finding advanced", "finding", args.FindingID,
+		"principal", who.String(), "message", args.Message, "status", string(status))
+
 	return textResult(mustJSON(map[string]any{
 		"finding_id": args.FindingID,
 		"status":     string(status),
 		"applied":    args.Message,
-		"by":         args.Role,
+		"by":         string(who.Role),
+		"agent":      who.AgentID,
 		"moved":      !finding.IsInformational(mt),
 	})), nil
+}
+
+// roleArgumentAgrees rejects a call whose `role` argument contradicts the
+// caller's credential.
+//
+// Ignoring the argument silently would be worse than refusing: an agent
+// configured with the wrong credential would see its calls succeed under a
+// role it did not ask for, and the mismatch would surface later as a
+// lifecycle refusal that points at the wrong cause. Refusing names the real
+// problem at the point it happens.
+//
+// An empty argument is fine — that is a caller that has been updated to let
+// the credential speak for it.
+func roleArgumentAgrees(s *Server, arg string, who agentauth.Principal, tool string) error {
+	if arg == "" || teams.Role(arg) == who.Role {
+		return nil
+	}
+	s.cfg.Logger.Warn("tool call refused: role argument contradicts the credential",
+		"tool", tool, "claimed", arg, "principal", who.String())
+	return fmt.Errorf("%w: this credential is %s, but the call claims %q; "+
+		"the role is taken from the credential, so omit the argument",
+		errRoleMismatch, who.Role, arg)
 }
 
 func (s *Server) toolMapAttack(raw json.RawMessage) (toolResult, error) {

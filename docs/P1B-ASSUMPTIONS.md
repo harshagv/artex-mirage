@@ -126,11 +126,18 @@ makes the pin falsifiable later — if the evidence log is rewritten below
 shaped it:
 
 - MITRE's Terms of Use mean the corpus is not vendored. Only ID strings ship.
-- **ARTEX's bundled corpus is not upstream ATT&CK.** It has 706 entries,
-  technique numbers running to T1700, tactics named `stealth` and
-  `defense-impairment` rather than `defense-evasion`, and no T1562 at all —
-  T1562.001 "Disable or Modify Tools" is **T1685** there. The corpus `sha256`
-  field is upstream provenance, not a self-hash.
+- **ARTEX's bundled corpus is not upstream ATT&CK.** It has 706 entries and
+  technique numbers running to T1700. There is no tactics field at all: an
+  entry carries `category`, `description`, `id`, `name`, `truncated` and `url`,
+  and the category vocabulary runs `stealth` (151 entries),
+  `defense-impairment` (57), `resource-development` (51) and so on, where
+  upstream ATT&CK has `defense-evasion`. T1562 is absent entirely — T1562.001
+  "Disable or Modify Tools" is **T1685** there. The corpus `sha256` field is
+  upstream provenance, not a self-hash; its header says
+  `MITRE ATT&CK Enterprise`, retrieved 2026-11-24.
+
+  Re-confirmed against a fresh pull of upstream `BaaRai/ARTEX` on 2026-12-09,
+  so this is the shipped corpus and not a stale local copy.
 
 So the mapping is validated against ARTEX's corpus when `ARTEX_ATTACK_JSON`
 points at it, and the test checks the technique *name* as well as the ID,

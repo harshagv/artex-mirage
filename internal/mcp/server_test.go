@@ -70,6 +70,14 @@ func newTestServerPair(t *testing.T, evidencePath string) (*httptest.Server, *Se
 // rpc performs one JSON-RPC call the way ARTEX's client does.
 func rpc(t *testing.T, ts *httptest.Server, sessionID, method string, params any) (*http.Response, response) {
 	t.Helper()
+	return rpcAs(t, ts, testToken, sessionID, method, params)
+}
+
+// rpcAs is rpc with a chosen credential. Since P2 the role a call gets comes
+// from its credential, so a test that exercises a role has to authenticate as
+// one -- which is the property under test as much as it is plumbing.
+func rpcAs(t *testing.T, ts *httptest.Server, token, sessionID, method string, params any) (*http.Response, response) {
+	t.Helper()
 	body := map[string]any{"jsonrpc": "2.0", "id": 1, "method": method}
 	if params != nil {
 		body["params"] = params
@@ -85,7 +93,7 @@ func rpc(t *testing.T, ts *httptest.Server, sessionID, method string, params any
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Authorization", "Bearer "+token)
 	if sessionID != "" {
 		req.Header.Set("Mcp-Session-Id", sessionID)
 	}
@@ -108,7 +116,12 @@ func rpc(t *testing.T, ts *httptest.Server, sessionID, method string, params any
 // handshake runs initialize and returns the negotiated session id.
 func handshake(t *testing.T, ts *httptest.Server) (string, initializeResult) {
 	t.Helper()
-	resp, out := rpc(t, ts, "", "initialize", map[string]any{
+	return handshakeAs(t, ts, testToken)
+}
+
+func handshakeAs(t *testing.T, ts *httptest.Server, token string) (string, initializeResult) {
+	t.Helper()
+	resp, out := rpcAs(t, ts, token, "", "initialize", map[string]any{
 		"protocolVersion": "2025-11-25",
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "artex", "version": "test"},
@@ -135,7 +148,13 @@ func remarshal(t *testing.T, from any, into any) {
 // callTool invokes a tool and returns the concatenated text, as ARTEX does.
 func callTool(t *testing.T, ts *httptest.Server, sid, name string, args any) (string, bool) {
 	t.Helper()
-	_, out := rpc(t, ts, sid, "tools/call", map[string]any{"name": name, "arguments": args})
+	return callToolAs(t, ts, testToken, sid, name, args)
+}
+
+// callToolAs invokes a tool with a chosen credential.
+func callToolAs(t *testing.T, ts *httptest.Server, token, sid, name string, args any) (string, bool) {
+	t.Helper()
+	_, out := rpcAs(t, ts, token, sid, "tools/call", map[string]any{"name": name, "arguments": args})
 	if out.Error != nil {
 		t.Fatalf("tools/call %s: JSON-RPC error %+v (ARTEX reads this as a transport failure)", name, out.Error)
 	}
