@@ -24,7 +24,7 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0 + P1 + P1b + P2 + P3 + P4)
+## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5)
 
 ```
                         ┌──────────────────────────────┐
@@ -214,7 +214,9 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | No panic on malformed input | **Fuzzed** — in a 20s budget per target on the development host: 7.8M execs on the shell, 7.8M on the SSH payload parser, 8.2M on the byte-preservation logic, 5.7M on the fence, 1.3M on the fence's JSON path, 2.3k on the end-to-end evidence round trip (that one fsyncs per execution). Counts are not comparable between runs; see the Makefile |
 | Race-free under concurrent use | **Verified** — `-race` in the default gate; it caught a real `Addr`/`Serve` race during P0 |
 | Container isolation, no egress, nonroot, read-only rootfs | **UNVERIFIED** — Docker is not installed on the development host. `deploy/` is designed but never run. Gate: `make verify-docker` |
-| Realism against a fingerprinting scanner | **Measured, and it fails** — P4's probe battery against a real OpenSSH 10.5 finds 13 reliable differences across 5 probes, 1 intermittent one, and 2 contradictions between the claimed version and the key exchange (it offers an algorithm first released 2½ years after the version it claims). An HTTP request on port 22 alone gives it away. Filed as findings; not yet fixed. The reference is not the claimed 8.9p1, and `nmap -sV` / `ssh-audit` have still not been run. See `docs/P4-RESEARCH.md` |
+| Realism against a fingerprinting scanner | **Measured, and it fails** — P4's probe battery against a real OpenSSH 10.5 finds 13 reliable differences across 5 probes, 1 intermittent one, and 2 contradictions between the claimed version and the key exchange (it offers an algorithm first released 2½ years after the version it claims). An HTTP request on port 22 alone gives it away. Filed as findings. **P5 fixed 10 of the 12 filed** at two root causes; on the fixed binary, 1 of 19 probes still differs (a 310-byte identification), and the sntrup761 exchange is still missing — both limits of x/crypto, left open with the reason. The reference is not the claimed 8.9p1, and `nmap -sV` / `ssh-audit` have still not been run. See `docs/P4-RESEARCH.md`, `docs/P5-REMEDIATION.md` |
+| A finding can be traced to the commit that fixed it, and back | **Verified** — REMEDIATION_SUBMITTED requires the commit, its files and the root cause; the store refuses test, fixture and `qa/` files and files outside the component; the commit names each finding in a trailer; QA checks the record against the commit both ways before passing it. `audit/p5/` holds the trail, chain-verified |
+| QA's verdicts come from evidence | **Verified against the binaries** — reproduction from QA's own probe run, verification from a fresh run of ≥20 repeats plus the commit check, regression from the release gate on committed code; a wrong commit failed verification with the reasons recorded |
 | The research harness reaches only authorised targets | **Verified** — targets are named IP literals in a scope file with who authorised them; public, link-local (cloud metadata), CGNAT and multicast addresses are refused at load; the dialer's `Control` hook re-checks the address before `connect(2)`, and its test fails with the hook disabled. No flag supplies probe bytes |
 | Research findings arrive as the research agent, pinned to real evidence | **Verified against the binaries** — 7 findings filed by `research-1`, each pinned by the server to the evidence the probes produced; a re-run with the known list files none |
 | MCP wire contract matches ARTEX's client | **Verified** — tests assert the exact shapes read out of ARTEX's `mcphttp/client.go`, and the handshake was driven end-to-end with `curl` against the real binary |
@@ -255,7 +257,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P2** | Per-agent credentials, capability grants enforced at the MCP boundary, agent-level audit — **done** |
 | **P3** | QA team: regression gate, coverage targets, release-readiness report — **done** (the deterministic gate; an AI QA agent to drive it is not built) |
 | **P4** | Research team: protocol probing, differential testing against a real OpenSSH and RFC 4253 — **done** (the scoped harness and its findings; an AI research agent to drive it is not built) |
-| **P5** | Remediation team: root-cause analysis, finding-to-commit traceability |
+| **P5** | Remediation team: root-cause analysis, finding-to-commit traceability — **done** (10 of 12 realism findings fixed and closed through the lifecycle; an AI remediation agent is not built) |
 | **P6** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB |
 | **P7** | Web, cloud and container deception |
 

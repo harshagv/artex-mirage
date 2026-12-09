@@ -227,12 +227,17 @@ func (s session) call(ctx context.Context, args map[string]any) (string, error) 
 	}
 	var out struct {
 		Status string `json:"status"`
+		By     string `json:"by"`
 		Agent  string `json:"agent"`
 	}
 	if err := json.Unmarshal([]byte(res), &out); err != nil {
 		return "", fmt.Errorf("advance_finding: %w", err)
 	}
-	fmt.Fprintf(s.out, "  %-22s %-20s -> %-18s (by %s)\n", args["finding_id"], args["message"], out.Status, out.Agent)
+	who := out.Agent
+	if who == "" {
+		who = out.By // the operator acts with the deployment token, which names no agent
+	}
+	fmt.Fprintf(s.out, "  %-22s %-20s -> %-18s (by %s)\n", args["finding_id"], args["message"], out.Status, who)
 	return out.Status, nil
 }
 

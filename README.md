@@ -4,14 +4,16 @@ A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes
 nothing.
 
-**Status: P4.** One emulator (SSH), the observation model, a hash-chained
+**Status: P5.** One emulator (SSH), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
 credentials, so a role is something an agent *is* rather than something it
 claims, Team 1's release gate, which refuses a green test run produced by
 a weakened suite, and Team 2's research harness, which measured how a scanner
-can tell the emulator from a real OpenSSH and filed what it found as findings.
+can tell the emulator from a real OpenSSH and filed what it found as findings,
+and Team 3's remediation of ten of them, each traceable from finding to commit
+and back, and each closed only after QA verified it from evidence.
 The teams' AI agents are not built yet.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
@@ -20,7 +22,9 @@ honest table of what is and is not yet proven,
 model and what it deliberately does not do,
 [docs/P3-QA-GATE.md](docs/P3-QA-GATE.md) for the release gate and what it
 cannot see, [docs/P4-RESEARCH.md](docs/P4-RESEARCH.md) for the research
-harness, what it found, and the measurement mistakes it took to get there, and
+harness, what it found, and the measurement mistakes it took to get there,
+[docs/P5-REMEDIATION.md](docs/P5-REMEDIATION.md) for the fixes, the
+finding-to-commit trail, and what was left open and why, and
 [docs/P1B-ASSUMPTIONS.md](docs/P1B-ASSUMPTIONS.md) for what the brief did not
 settle and where this deviates from it.
 
@@ -362,6 +366,7 @@ test — but a honeypot should not run on one layer.
 cmd/deceptiond/            daemon, -verify and -check-head modes
 cmd/qagate/                Team 1's release gate (make qa)
 cmd/mirage-probe/          Team 2's research harness
+cmd/mirage-lifecycle/      moves findings through the lifecycle; QA decides from evidence
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
@@ -380,6 +385,8 @@ internal/readiness/        the verdict: run + integrity + coverage -> READY or n
 internal/scope/            what the research harness may reach, enforced at connect(2)
 internal/probe/            the SSH probe battery, the differential, finding candidates
 internal/mcpclient/        a narrow MCP client for submitting findings
+internal/trace/            finding <-> commit traceability, and QA's decisions
+audit/p5/                  the P5 lifecycle's evidence and finding logs, verifiable offline
 qa/                        coverage floors and waivers, reviewed like code
 deploy/                    Dockerfile + compose isolation posture (unverified)
 docs/ARCHITECTURE.md       design, safety argument, proven/unproven table
@@ -388,6 +395,7 @@ docs/P1B-ASSUMPTIONS.md    what the brief did not settle, and where I deviated
 docs/P2-IDENTITY.md        credentials, grants, and what they do not cover
 docs/P3-QA-GATE.md         the release gate, its waivers, and its blind spots
 docs/P4-RESEARCH.md        the research harness, its findings, and its mistakes
+docs/P5-REMEDIATION.md     the fixes, the traceability, and what was left open
 ```
 
 ## Licence

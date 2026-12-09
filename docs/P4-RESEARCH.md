@@ -220,7 +220,8 @@ rate limiter as a finding against the emulator.
 - **No AI research agent.** The harness is deterministic, for the same reason
   as P3's gate: an agent should decide what to probe and read the results,
   not be the thing measuring.
-- **The unstable list is a judgement.** `known-differences.json` marks
+- **The unstable list is a judgement.** *(Update, P5: the race it excused is
+  fixed and the list is empty; see `docs/P5-REMEDIATION.md`.)* `known-differences.json` marks
   `bad-packet-length/messages` as unstable so a single-run test does not flake.
   Each entry must carry its measurement, and an entry hides only its own
   property, which a test checks. Nothing beyond that stops it being misused.
