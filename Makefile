@@ -100,6 +100,7 @@ fuzz:
 	$(GO) test ./internal/emulator/redispot/ -run XXX -fuzz '^FuzzReadCommand$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/mysqlpot/ -run XXX -fuzz '^FuzzParseResponse$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/smbpot/ -run XXX -fuzz '^FuzzMessages$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/trace/ -run XXX -fuzz '^FuzzPatchPaths$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run

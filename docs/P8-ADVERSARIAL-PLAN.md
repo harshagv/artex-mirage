@@ -163,10 +163,36 @@ P0 to P7:
 
 All four are Ubuntu 22.04's versions, which match the persona.
 
-**P8a. Findings gain a target.**
+**P8a. Findings gain a target.** Done.
 - `target` on findings, backward compatible; `pgstore` schema v2.
 - Traceability for lab patches: finding to patch file to pinned ARTEX
   commit.
+
+What was built:
+- **The target** is `emulator` or `artex-lab`. A record written before
+  P8a has none and reads as `emulator`. It is not filled in when read,
+  because each record's hash is recomputed from it; the P5 audit trail
+  still verifies, and a test holds it to that. New findings submitted over
+  MCP always record their target. `list_findings` filters by it.
+- **A lab fix is a patch.** The remediation record for a lab finding names
+  the patch under `lab/patches/`, its SHA-256 and the pinned ARTEX commit,
+  and the commit it points to may change nothing outside `lab/patches/`.
+  An emulator finding refuses those fields; a lab finding requires them.
+- **QA's check** (`trace.CheckLabPatch`) runs the commit checks, then
+  hashes the patch, then reads the files it changes in ARTEX: no tests or
+  fixtures, and nothing outside the finding's component. The diff parser
+  refuses absolute and escaping paths, and is fuzzed.
+- **`mirage-lifecycle`** gains `-patch` and `-artex-commit`. `verify` fails
+  a lab finding whose trace disagrees, and **never passes one whose trace
+  agrees**: that the patch fixes the lab needs a run against the lab, which
+  arrives in P9. Until then a lab finding stops in VERIFICATION.
+- **Schema v2** adds `target` to `finding_status` and the three patch
+  fields to `finding_remediations`. No table changes; a version-1 database
+  upgrades by migrating again, and a test does exactly that.
+
+Not proven: no patch has been applied to ARTEX, because there is no lab
+checkout yet. The pinned commit is given on the command line until P9b
+adds the lab manifest.
 
 **P8b. The scenario engine.**
 - A scenario file format with the request's 11 fields: ID, target

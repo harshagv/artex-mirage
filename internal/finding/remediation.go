@@ -26,7 +26,22 @@ type Remediation struct {
 	FilesChanged []string `json:"files_changed"`
 	RootCause    string   `json:"root_cause"`
 	Approach     string   `json:"approach,omitempty"`
+
+	// For a finding against the ARTEX lab, the fix is not a change to this
+	// repository's code: it is a patch against a pinned ARTEX commit, kept
+	// in this repository under lab/patches/ and applied only to the lab.
+	// Commit is then the commit that adds the patch file, and these say
+	// which ARTEX commit it applies to, which file it is, and its exact
+	// content. The chain runs finding -> patch file -> ARTEX commit.
+	ARTEXCommit string `json:"artex_commit,omitempty"`
+	Patch       string `json:"patch,omitempty"`
+	PatchSHA256 string `json:"patch_sha256,omitempty"`
 }
+
+// LabPatchDir is where lab patches live in this repository.
+const LabPatchDir = "lab/patches/"
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 var (
 	// ErrRemediationRequired is REMEDIATION_SUBMITTED without a record.
@@ -45,7 +60,53 @@ const (
 	maxRemediationText  = 4000
 )
 
-// Validate checks a remediation for a finding against component.
+// ValidateFor checks a remediation for a finding against target and
+// component.
+//
+// An emulator finding is fixed in this repository's code, and takes no lab
+// fields. An ARTEX lab finding is fixed by a patch file: the record must name
+// the pinned ARTEX commit, the patch under lab/patches/, and its SHA-256, and
+// the commit may change nothing but files under lab/patches/. This
+// repository's own code is not how a lab defect is fixed, and Team 2's rule
+// that no team modifies a target directly holds for Team 3's fixes too: the
+// patch is applied to the lab, never to anyone else's ARTEX.
+func (r Remediation) ValidateFor(target Target, component string) error {
+	bad := func(format string, a ...any) error {
+		return fmt.Errorf("%w: %s", ErrInvalidRemediation, fmt.Sprintf(format, a...))
+	}
+	switch target {
+	case TargetEmulator:
+		if r.ARTEXCommit != "" || r.Patch != "" || r.PatchSHA256 != "" {
+			return bad("artex_commit, patch and patch_sha256 are for ARTEX lab findings; an emulator finding is fixed in this repository's code")
+		}
+		return r.Validate(component)
+	case TargetARTEXLab:
+		if !commitPattern.MatchString(r.ARTEXCommit) {
+			return bad("artex_commit %q is not a full lowercase object name: a lab patch applies to one pinned ARTEX commit", r.ARTEXCommit)
+		}
+		if !sha256Hex.MatchString(r.PatchSHA256) {
+			return bad("patch_sha256 %q is not a lowercase SHA-256 hex digest", r.PatchSHA256)
+		}
+		p := r.Patch
+		if p == "" || path.Clean(p) != p || !strings.HasPrefix(p, LabPatchDir) || !strings.HasSuffix(p, ".patch") || strings.Contains(p, `\`) {
+			return bad("patch %q is not a .patch file under %s", p, LabPatchDir)
+		}
+		if err := r.validateFiles(LabPatchDir, "the lab patch directory"); err != nil {
+			return err
+		}
+		found := false
+		for _, f := range r.FilesChanged {
+			found = found || f == p
+		}
+		if !found {
+			return bad("files_changed does not include the patch %s: the commit must be the one that adds it", p)
+		}
+		return r.validateText()
+	}
+	return bad("unknown target %q", target)
+}
+
+// Validate checks a remediation for an emulator finding against component.
 //
 // Files must be clean repository-relative paths. Three kinds are refused
 // outright, because they belong to QA, and a fix that changes the thing
@@ -60,6 +121,20 @@ const (
 // When component is a repository path, every file must be inside it, so a
 // fix for the SSH emulator cannot also change the MCP server.
 func (r Remediation) Validate(component string) error {
+	scope := ""
+	if strings.Contains(component, "/") && path.Clean(component) == component && !strings.HasPrefix(component, "/") {
+		scope = component + "/"
+	}
+	if err := r.validateFiles(scope, "the finding's component"); err != nil {
+		return err
+	}
+	return r.validateText()
+}
+
+// validateFiles checks the commit and the files it changed. scope, when not
+// empty, is a directory prefix every file must be under; scopeName says what
+// it is in the refusal.
+func (r Remediation) validateFiles(scope, scopeName string) error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w: %s", ErrInvalidRemediation, fmt.Sprintf(format, a...))
 	}
@@ -71,10 +146,6 @@ func (r Remediation) Validate(component string) error {
 	}
 	if len(r.FilesChanged) > maxRemediationFiles {
 		return bad("%d files changed; at most %d in one remediation", len(r.FilesChanged), maxRemediationFiles)
-	}
-	scope := ""
-	if strings.Contains(component, "/") && path.Clean(component) == component && !strings.HasPrefix(component, "/") {
-		scope = component + "/"
 	}
 	seen := map[string]bool{}
 	for _, f := range r.FilesChanged {
@@ -92,9 +163,16 @@ func (r Remediation) Validate(component string) error {
 		case strings.HasPrefix(f, "qa/"):
 			return bad("%s is release-gate configuration, which is QA's", f)
 		case scope != "" && !strings.HasPrefix(f, scope):
-			return bad("%s is outside the finding's component %s", f, component)
+			return bad("%s is outside %s %s", f, scopeName, strings.TrimSuffix(scope, "/"))
 		}
 		seen[f] = true
+	}
+	return nil
+}
+
+func (r Remediation) validateText() error {
+	bad := func(format string, a ...any) error {
+		return fmt.Errorf("%w: %s", ErrInvalidRemediation, fmt.Sprintf(format, a...))
 	}
 	if strings.TrimSpace(r.RootCause) == "" {
 		return bad("root_cause is empty: say why the defect existed, not only that it is fixed")

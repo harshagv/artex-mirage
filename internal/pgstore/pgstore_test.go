@@ -401,3 +401,107 @@ func TestTheP5AuditTrailReplicates(t *testing.T) {
 		t.Errorf("the ML-KEM finding was fixed by %s; the history says 361e043", fixedBy)
 	}
 }
+
+// A version-1 database, holding records from before targets, is brought to
+// version 2 by Migrate: the views gain their new columns, nothing in the
+// tables changes, and an old finding reads as against the emulator.
+func TestMigrateUpgradesAVersion1Database(t *testing.T) {
+	db, _ := freshDB(t)
+	v1, err := os.ReadFile("testdata/schema-v1.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(v1)); err != nil {
+		t.Fatalf("schema v1: %v", err)
+	}
+	evPath, fPath := logs(t, t.TempDir(), 0)
+	syncBoth(t, db, evPath, fPath)
+	if _, err := db.Exec(ctx, `SELECT target FROM finding_status`); err == nil {
+		t.Fatal("the version-1 view already has a target column; the fixture is not version 1")
+	}
+
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatalf("a second migrate: %v", err)
+	}
+	var versions []int
+	rows, _ := db.Query(ctx, `SELECT version FROM mirage_schema ORDER BY version`)
+	for rows.Next() {
+		var v int
+		_ = rows.Scan(&v)
+		versions = append(versions, v)
+	}
+	if fmt.Sprint(versions) != "[1 2]" {
+		t.Errorf("mirage_schema = %v", versions)
+	}
+	var target string
+	if err := db.QueryRow(ctx, `SELECT target FROM finding_status`).Scan(&target); err != nil || target != "emulator" {
+		t.Errorf("an old finding's target = %q (%v)", target, err)
+	}
+	if _, err := Verify(ctx, db, Findings, fPath); err != nil {
+		t.Errorf("verify after the upgrade: %v", err)
+	}
+}
+
+func TestViewsShowTargetsAndLabPatches(t *testing.T) {
+	db, _ := freshDB(t)
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	evPath, fPath := logs(t, dir, 0)
+
+	fs, err := finding.Open(fPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := fs.SubmitBy(finding.Actor{Role: teams.RoleResearch, AgentID: "research-1"}, finding.Opened{
+		Title: "lab argv bypass", Summary: "s", Severity: finding.SeverityHigh, Target: finding.TargetARTEXLab,
+		Component: "internal/intercept", Evidence: finding.EvidencePin{HeadSeq: 1, Head: strings.Repeat("c", 64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mt := range []teams.MessageType{teams.MsgTestRequest, teams.MsgFindingValidated} {
+		if _, err := fs.AdvanceBy(id, finding.Actor{Role: teams.RoleQA, AgentID: "qa-1"}, mt, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fs.Remediate(id, finding.Actor{Role: teams.RoleRemediation, AgentID: "remediation-1"}, finding.Remediation{
+		Commit: strings.Repeat("b", 40), FilesChanged: []string{"lab/patches/argv.patch"}, RootCause: "seeded",
+		ARTEXCommit: strings.Repeat("e", 40), Patch: "lab/patches/argv.patch", PatchSHA256: strings.Repeat("f", 64),
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+	fs.Close()
+	syncBoth(t, db, evPath, fPath)
+
+	counts := map[string]int{}
+	rows, err := db.Query(ctx, `SELECT target, count(*) FROM finding_status GROUP BY target`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var s string
+		var n int
+		_ = rows.Scan(&s, &n)
+		counts[s] = n
+	}
+	if counts["emulator"] != 1 || counts["artex-lab"] != 1 || len(counts) != 2 {
+		t.Errorf("targets = %v", counts)
+	}
+
+	var artex, patch, sum string
+	if err := db.QueryRow(ctx, `SELECT artex_commit, patch, patch_sha256 FROM finding_remediations WHERE finding_id = $1`, id).Scan(&artex, &patch, &sum); err != nil {
+		t.Fatal(err)
+	}
+	if artex != strings.Repeat("e", 40) || patch != "lab/patches/argv.patch" || sum != strings.Repeat("f", 64) {
+		t.Errorf("lab remediation = %s %s %s", artex, patch, sum)
+	}
+	var emuPatch *string
+	if err := db.QueryRow(ctx, `SELECT patch FROM finding_remediations WHERE finding_id <> $1`, id).Scan(&emuPatch); err != nil || emuPatch != nil {
+		t.Errorf("an emulator remediation has patch %v (%v)", emuPatch, err)
+	}
+}

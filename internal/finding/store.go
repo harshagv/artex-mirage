@@ -152,6 +152,7 @@ func (s *Store) apply(e Entry) error {
 			CreatedAt:        e.At,
 			UpdatedAt:        e.At,
 			Opened:           *e.Opened,
+			Target:           e.Opened.TargetOf(),
 		}
 	case KindTransition:
 		f, ok := s.state[e.FindingID]
@@ -210,6 +211,9 @@ func (s *Store) SubmitBy(by Actor, o Opened) (string, error) {
 	}
 	if !ValidSeverity(o.Severity) {
 		return "", fmt.Errorf("severity %q is not one of info, low, medium, high, critical", o.Severity)
+	}
+	if o.Target != "" && !ValidTarget(o.Target) {
+		return "", fmt.Errorf("target %q is not one of emulator, artex-lab", o.Target)
 	}
 	if err := o.Evidence.Valid(); err != nil {
 		return "", err
@@ -285,7 +289,7 @@ func (s *Store) Remediate(id string, by Actor, r Remediation, text string) (Stat
 	if err != nil {
 		return "", fmt.Errorf("finding %s: %w", id, err)
 	}
-	if err := r.Validate(f.Opened.Component); err != nil {
+	if err := r.ValidateFor(f.Opened.TargetOf(), f.Opened.Component); err != nil {
 		return "", fmt.Errorf("finding %s: %w", id, err)
 	}
 	return to, s.appendLocked(Entry{
