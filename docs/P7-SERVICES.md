@@ -8,7 +8,7 @@ sub-phase, with its own gate and commit. This document grows with them.
 |---|---|---|
 | **P7a** | Shared framework, shared persona, **Telnet** | **done** |
 | **P7b** | **FTP** | **done** |
-| P7c | HTTP | planned |
+| **P7c** | **HTTP** | **done** |
 | P7d | SMTP | planned |
 | P7e | Redis | planned |
 | P7f | SQL | planned |
@@ -319,3 +319,145 @@ session's later listings, as on a real server.
   content was never kept. A client that uploads and then fetches its own
   file back can tell.
   SSH, and it has still never been run.
+
+## P7c: HTTP
+
+```bash
+./bin/deceptiond -http-addr 0.0.0.0:8080 ...
+```
+
+It presents Apache 2.4.52, the version Ubuntu 22.04 ships, which matches the
+persona. Its configuration is Ubuntu's defaults: `ServerTokens OS`,
+`TraceEnable Off`, strict request parsing (`HttpProtocolOptions`),
+`AllowEncodedSlashes Off`, `KeepAlive` at 5 s and 100 requests, and no
+`mod_proxy`.
+
+**Why it has its own parser and not Go's `net/http`.** Go's server answers
+malformed requests the Go way (its own error bodies and its own leniencies),
+which is a fingerprint. It also reads further than an emulator should allow.
+Here the request parser is on `potnet`: every byte counts against the
+session's budget, and what each malformed request gets back is a decision.
+
+- **The default site.** `/` and `/index.html` serve a default page in the
+  shape of Ubuntu's, with Apache's `Last-Modified`, `ETag` (size-mtime) and
+  `Accept-Ranges`. Everything else is `404`. `/server-status` and
+  `/server-info` are `403`. A method the default site doesn't allow is
+  `405` with Apache's `Allow`, and `TRACE` is among them. An unknown method
+  is `501`.
+- **Apache's error pages.** Same layout, `charset=iso-8859-1`, and the
+  `<address>` signature naming the Host and port, as
+  `UseCanonicalName Off` does. **Everything taken from the request is
+  HTML-escaped,** because the method and the Host header are the
+  attacker's.
+- **Strict parsing, refused and recorded.** Each of these gets the status
+  Apache gives, a close, and a `protocol.error` record naming the rule:
+  - a bare LF;
+  - a missing or doubled Host;
+  - obsolete line folding;
+  - a malformed header;
+  - an over-long request line (`414`) or header (`400`);
+  - more than 100 headers;
+  - a version other than 1.x (`505`).
+- **Paths.** Paths are percent-decoded and cleaned as Apache does: a bad
+  escape is `400`, an encoded `/` or NUL is `404`, and climbing above the
+  root is `400`. Nothing a request names reaches a file. The only
+  "files" are the default page and the error pages.
+- **Keep-alive.** HTTP/1.1 stays open, with `Keep-Alive: timeout=5,
+  max=N`. HTTP/1.0 closes unless asked not to. HTTP/0.9 (`GET /`) gets the
+  bare body, as Apache still allows.
+- **Limits.**
+  - 20 s for the first request, as `mod_reqtimeout` gives, so a slowloris
+    holds nothing.
+  - The idle limit between requests uses `potnet`'s new `ReadWithin`, which
+    can only shorten a session, never extend it. A test holds that.
+  - 256 KiB of input per connection.
+
+### What it records
+
+- **Every request.** One `session.input` per request: the line, the
+  method, the target, the version, the status sent, and up to 32 headers
+  (`header.<name>`, each value capped at 1 KiB).
+- **Bodies.** Both `Content-Length` and chunked bodies are read, up to
+  64 KiB. They are hashed (`body_sha256`, `body_bytes`), and the first
+  1 KiB is kept as `body`. A larger body gets `413`, a close, and a record
+  that says `body_truncated`.
+  - **This differs from FTP on purpose.** An FTP upload is a file, the
+    attacker's tool, so it is hashed and discarded. An HTTP body is usually
+    the exploit string itself, such as `id=1;cat /etc/shadow`. That is the
+    same intelligence as a typed shell command, which the evidence already
+    keeps verbatim. It is stored, never executed, and capped.
+- **Basic auth.** `Authorization: Basic` is recorded as an `auth.attempt`,
+  with the user and password decoded. A credential that is not valid
+  base64 is kept raw and marked malformed. It is never accepted: the site
+  has nothing behind a login.
+- **Proxy attempts.** A request for another host is recorded as
+  `request.denied` with reason `http_proxy_request`, which maps to
+  `T1090 Proxy`. That means an absolute URI (`GET http://…`), as an open
+  proxy would forward it, or a `CONNECT`.
+  - An absolute URI is answered from the local site, as Apache without
+    `mod_proxy` does.
+  - `CONNECT` is `405`.
+  - **Nothing is forwarded, and nothing is dialled.**
+- **Requests that look like smuggling are refused.** A request with both
+  `Transfer-Encoding` and `Content-Length`, with conflicting
+  `Content-Length` values, or with a transfer coding other than plain
+  `chunked` gets `400`/`501` and a close. The emulator never guesses which
+  framing an attacker meant.
+- **HTTP input is not mapped as shell input.** A request for
+  `/etc/passwd` maps to no ATT&CK technique. Judging which requests are
+  exploitation attempts (`T1190`) is left to the research team, not done
+  by heuristic here.
+
+### Verified
+
+- **Protocol tests over real TCP** (90.2% coverage, as the gate measures it) under `-race`. Each
+  response is read with `net/http`'s client parser, which is independent
+  of the emulator's, so the framing is checked by code the emulator did
+  not write. Covered: the default site and keep-alive, statuses against
+  Apache's, 15 kinds of malformed request, escaping, body hashing and
+  caps (both framings), Basic auth, proxy attempts, the keep-alive and
+  first-request timeouts, and the limits.
+- **`TestNothingIsEverForwarded`** puts a real listener at the exact host
+  a request names, as an absolute URI and as `CONNECT`, and fails if
+  anything connects.
+- **`FuzzReadRequest`.** About 5.2M executions in 20 s.
+  - It **found a bug on its first run**. A request line with a trailing
+    space (`POST / `) split into an empty version. The parser took that as
+    HTTP/0.9 and skipped the GET-only rule.
+  - Strict Apache refuses that line, and the emulator now does too. The
+    input is a permanent case in the malformed-request test.
+  - Added to `make fuzz`.
+- **Mutation-checked.** Each of these was broken in turn and made a test
+  fail:
+  - forwarding an absolute-URI request;
+  - Host reflected unescaped;
+  - `Transfer-Encoding` with `Content-Length` accepted;
+  - the body not bounded;
+  - a Basic-auth password not recorded;
+  - a proxy attempt not recorded;
+  - traversal above the root allowed;
+  - `ReadWithin` outliving the session;
+  - the trailing-space line taken as 0.9.
+- **Driven against the real binary with macOS's `curl` and `nc`.**
+  - The default page with Apache's headers.
+  - A `404` carrying Basic auth: the user and password were recorded.
+  - A `POST`, whose recorded SHA-256 equals `shasum -a 256` of the body.
+  - `curl -x`, answered locally (200) and recorded as a proxy attempt.
+  - `curl -p` (CONNECT): `405`, so curl's tunnel failed, recorded.
+  - The smuggling shape: `400`.
+  - `--path-as-is /../../etc/passwd`: `400`.
+  - The chain verifies.
+
+### Not verified
+
+- **Realism against a real Apache: not measured.** The replies are written
+  from Apache 2.4.52's documented behaviour and Ubuntu's defaults, not
+  diffed against a running server.
+- **The default page is not Ubuntu's file.** It is written for this
+  emulator in the same shape, and its size differs from the real one.
+  Anyone comparing `Content-Length` or the `ETag` with a stock install can
+  tell.
+- **Responses are never compressed.** The `Vary: Accept-Encoding` header
+  says they could be, and a real Apache with `mod_deflate` gzips the
+  default page for clients that ask.
+- **No TLS (443).** HTTPS is not emulated.

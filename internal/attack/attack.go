@@ -189,8 +189,9 @@ func Map(o Observation) []Technique {
 		switch {
 		case strings.Contains(o.Reason, "direct-tcpip") || strings.Contains(o.Reason, "forward"):
 			out = append(out, ProtocolTunneling, Proxy)
-		case o.Reason == "ftp_bounce":
-			// PORT naming someone else's address: an attempt to use this
+		case o.Reason == "ftp_bounce", o.Reason == "http_proxy_request":
+			// PORT naming someone else's address, or an HTTP request for
+			// another host (absolute URI, CONNECT): an attempt to use this
 			// server to reach a third party.
 			out = append(out, Proxy)
 		}

@@ -286,3 +286,26 @@ func TestTwoServersNeverShareASessionID(t *testing.T) {
 		}
 	}
 }
+
+func TestReadWithinCannotOutliveTheSession(t *testing.T) {
+	srv, sink, _, _ := start(t, Config{MaxSessionDuration: 200 * time.Millisecond}, func(_ context.Context, s *Session) {
+		s.ReadWithin(time.Hour) // asks for more than the session has
+		s.CloseReason(ReasonFor(drain(s)))
+	})
+	began := time.Now()
+	_ = dial(t, srv)
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	if r := closes(evs)[0].Detail["reason"]; r != "deadline" || time.Since(began) > 3*time.Second {
+		t.Errorf("reason %q after %v; want the session deadline to hold", r, time.Since(began))
+	}
+
+	srv2, sink2, _, _ := start(t, Config{MaxSessionDuration: time.Hour}, func(_ context.Context, s *Session) {
+		s.ReadWithin(100 * time.Millisecond)
+		s.CloseReason(ReasonFor(drain(s)))
+	})
+	_ = dial(t, srv2)
+	evs = sink2.waitFor(t, "idle close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	if r := closes(evs)[0].Detail["reason"]; r != "deadline" {
+		t.Errorf("idle limit: %q", r)
+	}
+}
