@@ -1,5 +1,6 @@
-// Package finding models a problem found against the emulator and the
-// lifecycle it moves through.
+// Package finding models a problem found against one of the two targets --
+// the honeypot emulators, or the isolated ARTEX lab -- and the lifecycle it
+// moves through.
 //
 // The lifecycle is the spec's: DISCOVERY -> REPRODUCTION -> REMEDIATION ->
 // VERIFICATION -> REGRESSION TESTING -> ACCEPTANCE. It is expressed as an
@@ -78,6 +79,29 @@ func ValidSeverity(s Severity) bool {
 	return false
 }
 
+// Target is what a finding is against.
+//
+// The field arrived in P8a, after findings had been recorded without it. A
+// record with no target is against the emulator, which is all there was;
+// TargetOf says so. The empty value is kept as it is on old records rather
+// than filled in, because each record's hash is recomputed from it: filling
+// it in would break every chain written before P8a.
+type Target string
+
+const (
+	// TargetEmulator is the honeypot emulators: Target A.
+	TargetEmulator Target = "emulator"
+	// TargetARTEXLab is the isolated ARTEX lab deployment: Target B. Never
+	// the upstream project, and never anyone's production instance.
+	TargetARTEXLab Target = "artex-lab"
+)
+
+// AllTargets is every target, emulator first.
+var AllTargets = []Target{TargetEmulator, TargetARTEXLab}
+
+// ValidTarget reports whether t is one of the targets.
+func ValidTarget(t Target) bool { return t == TargetEmulator || t == TargetARTEXLab }
+
 // EvidencePin ties a finding to the state of the evidence log when it was
 // raised.
 //
@@ -127,11 +151,26 @@ type Opened struct {
 	Techniques   []string    `json:"techniques,omitempty"`
 	Reproduction []string    `json:"reproduction,omitempty"`
 	Evidence     EvidencePin `json:"evidence"`
+
+	// Target is empty on findings recorded before P8a; read it through
+	// TargetOf. It is last, and omitted when empty, so an old record
+	// encodes exactly as it was written.
+	Target Target `json:"target,omitempty"`
+}
+
+// TargetOf is the finding's target: the recorded one, or the emulator for a
+// record that predates targets.
+func (o Opened) TargetOf() Target {
+	if o.Target == "" {
+		return TargetEmulator
+	}
+	return o.Target
 }
 
 // Finding is the current state of a finding, folded from the log.
 type Finding struct {
 	ID          string     `json:"id"`
+	Target      Target     `json:"target"` // always set: Opened.TargetOf()
 	Status      Status     `json:"status"`
 	SubmittedBy teams.Role `json:"submitted_by"`
 

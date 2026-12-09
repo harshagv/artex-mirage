@@ -1,7 +1,7 @@
 {
   "version": 1,
   "floors": {
-    "github.com/harshagv/artex-mirage/cmd/mirage-lifecycle": 75.5,
+    "github.com/harshagv/artex-mirage/cmd/mirage-lifecycle": 78.3,
     "github.com/harshagv/artex-mirage/cmd/mirage-pg": 83.6,
     "github.com/harshagv/artex-mirage/cmd/mirage-probe": 78.4,
     "github.com/harshagv/artex-mirage/cmd/qagate": 78.1,
@@ -21,8 +21,8 @@
     "github.com/harshagv/artex-mirage/internal/emulator/sshpot": 85.5,
     "github.com/harshagv/artex-mirage/internal/emulator/telnetpot": 88.6,
     "github.com/harshagv/artex-mirage/internal/evidence": 79.5,
-    "github.com/harshagv/artex-mirage/internal/finding": 85.5,
-    "github.com/harshagv/artex-mirage/internal/mcp": 85,
+    "github.com/harshagv/artex-mirage/internal/finding": 86.7,
+    "github.com/harshagv/artex-mirage/internal/mcp": 85.5,
     "github.com/harshagv/artex-mirage/internal/mcpclient": 83.3,
     "github.com/harshagv/artex-mirage/internal/message": 85.4,
     "github.com/harshagv/artex-mirage/internal/pgstore": 82.5,
@@ -31,7 +31,7 @@
     "github.com/harshagv/artex-mirage/internal/scope": 86.1,
     "github.com/harshagv/artex-mirage/internal/teams": 75,
     "github.com/harshagv/artex-mirage/internal/testintegrity": 89.5,
-    "github.com/harshagv/artex-mirage/internal/trace": 86.9,
+    "github.com/harshagv/artex-mirage/internal/trace": 90.5,
     "github.com/harshagv/artex-mirage/internal/untrusted": 89.4
   }
 }

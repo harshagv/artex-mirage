@@ -1,4 +1,11 @@
--- artex-mirage PostgreSQL replica, schema version 1.
+-- artex-mirage PostgreSQL replica, schema version 2.
+--
+-- Version 2 (P8a): findings have a target, emulator or artex-lab, and a lab
+-- finding's fix is a patch against a pinned ARTEX commit. Neither needs a
+-- table change: both are read from the verbatim records, so the views gain
+-- columns at their ends and a version-1 database is upgraded by running
+-- this file again. A record from before P8a has no target and reads as
+-- emulator, as the store reads it.
 --
 -- The hash-chained JSONL files are the record. These tables are a queryable
 -- replica of them, and the database is made to defend the same property the
@@ -109,7 +116,8 @@ SELECT o.finding_id,
        o.agent_id                                      AS submitted_by,
        o.at                                            AS opened_at,
        COALESCE(t.to_status, 'DISCOVERY')              AS status,
-       COALESCE(t.at, o.at)                            AS updated_at
+       COALESCE(t.at, o.at)                            AS updated_at,
+       COALESCE(o.record -> 'entry' -> 'opened' ->> 'target', 'emulator') AS target
 FROM finding_records o
 LEFT JOIN LATERAL (
     SELECT to_status, at FROM finding_records t
@@ -127,8 +135,11 @@ SELECT finding_id,
        record -> 'entry' -> 'remediation' ->> 'commit'     AS commit,
        record -> 'entry' -> 'remediation' -> 'files_changed' AS files_changed,
        record -> 'entry' -> 'remediation' ->> 'root_cause' AS root_cause,
-       record -> 'entry' -> 'remediation' ->> 'approach'   AS approach
+       record -> 'entry' -> 'remediation' ->> 'approach'   AS approach,
+       record -> 'entry' -> 'remediation' ->> 'artex_commit' AS artex_commit,
+       record -> 'entry' -> 'remediation' ->> 'patch'        AS patch,
+       record -> 'entry' -> 'remediation' ->> 'patch_sha256' AS patch_sha256
 FROM finding_records
 WHERE driver = 'REMEDIATION_SUBMITTED' AND kind = 'finding.transition';
 
-INSERT INTO mirage_schema (version) VALUES (1) ON CONFLICT DO NOTHING;
+INSERT INTO mirage_schema (version) VALUES (1), (2) ON CONFLICT DO NOTHING;

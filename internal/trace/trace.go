@@ -15,11 +15,14 @@ package trace
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	pathpkg "path"
 	"regexp"
 	"slices"
 	"strings"
@@ -107,6 +110,33 @@ func (c Commit) Remediation() finding.Remediation {
 	}
 }
 
+// LabRemediation is the record for an ARTEX lab finding fixed by the patch
+// at patchPath in this commit, against the pinned ARTEX commit artex. The
+// hash is of the patch as it is, so a later edit to the file shows.
+func (c Commit) LabRemediation(artex, patchPath string, patch []byte) finding.Remediation {
+	r := c.Remediation()
+	sum := sha256.Sum256(patch)
+	r.ARTEXCommit, r.Patch, r.PatchSHA256 = artex, patchPath, hex.EncodeToString(sum[:])
+	return r
+}
+
+// LoadPatch reads a lab patch named by its repository-relative path, which
+// must be a .patch file under lab/patches/, and refuses one that is not a
+// unified diff a clean path at a time.
+func LoadPatch(repoPath string) ([]byte, error) {
+	if pathpkg.Clean(repoPath) != repoPath || !strings.HasPrefix(repoPath, finding.LabPatchDir) || !strings.HasSuffix(repoPath, ".patch") {
+		return nil, fmt.Errorf("%q is not a .patch file under %s (give the path relative to the repository root)", repoPath, finding.LabPatchDir)
+	}
+	b, err := readBounded(repoPath)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := PatchPaths(b); err != nil {
+		return nil, fmt.Errorf("%s: %w", repoPath, err)
+	}
+	return b, nil
+}
+
 // Names reports whether the commit carries a trailer for the finding.
 func (c Commit) Names(id string) bool { return slices.Contains(c.Findings, id) }
 
@@ -140,10 +170,105 @@ func Check(f finding.Finding, c Commit) []string {
 	// of the claim.
 	actual := *r
 	actual.FilesChanged = c.Files
-	if err := actual.Validate(f.Opened.Component); err != nil {
+	if err := actual.ValidateFor(f.Opened.TargetOf(), f.Opened.Component); err != nil {
 		problems = append(problems, "the commit itself: "+strings.TrimPrefix(err.Error(), finding.ErrInvalidRemediation.Error()+": "))
 	}
 	return problems
+}
+
+// CheckLabPatch holds an ARTEX lab finding's latest remediation against the
+// commit that added its patch and the patch file itself: the commit checks
+// of Check, then the patch's SHA-256, then the files the patch changes in
+// ARTEX. A lab fix may not change ARTEX's tests or fixtures, for the same
+// reason an emulator fix may not change ours, and when the finding's
+// component is an ARTEX path, the patch stays inside it.
+//
+// Whether the patch applies cleanly to the pinned ARTEX commit needs that
+// commit checked out; that is the lab's job (P9), not this function's.
+func CheckLabPatch(f finding.Finding, c Commit, patch []byte) []string {
+	if f.Opened.TargetOf() != finding.TargetARTEXLab {
+		return []string{fmt.Sprintf("finding %s is against %s, not the ARTEX lab: it has no patch", f.ID, f.Opened.TargetOf())}
+	}
+	problems := Check(f, c)
+	r := f.LatestRemediation()
+	if r == nil {
+		return problems
+	}
+	if sum := sha256.Sum256(patch); hex.EncodeToString(sum[:]) != r.PatchSHA256 {
+		problems = append(problems, fmt.Sprintf("the patch hashes to %s; the record says %s", hex.EncodeToString(sum[:]), r.PatchSHA256))
+	}
+	paths, err := PatchPaths(patch)
+	if err != nil {
+		return append(problems, "the patch: "+err.Error())
+	}
+	comp := f.Opened.Component
+	scoped := strings.Contains(comp, "/") && pathpkg.Clean(comp) == comp && !strings.HasPrefix(comp, "/")
+	for _, p := range paths {
+		switch {
+		case strings.HasSuffix(p, "_test.go") || strings.HasSuffix(p, ".test.ts") || strings.HasSuffix(p, ".test.tsx") || strings.HasSuffix(p, ".spec.ts"):
+			problems = append(problems, fmt.Sprintf("the patch changes %s, a test: a fix may not change the tests that judge it", p))
+		case p == "testdata" || strings.HasPrefix(p, "testdata/") || strings.Contains(p, "/testdata/"):
+			problems = append(problems, fmt.Sprintf("the patch changes %s, a test fixture", p))
+		case scoped && !strings.HasPrefix(p, comp+"/"):
+			problems = append(problems, fmt.Sprintf("the patch changes %s, outside the finding's component %s", p, comp))
+		}
+	}
+	return problems
+}
+
+// PatchPaths returns the files a unified diff changes, from its file
+// headers: the "+++ b/" path, or the "--- a/" one for a deletion. It
+// refuses a diff with no file or no hunk, and any path that is not clean
+// and relative.
+func PatchPaths(patch []byte) ([]string, error) {
+	if len(patch) > maxInput {
+		return nil, errors.New("patch too large")
+	}
+	var (
+		paths []string
+		minus string
+		hunks int
+	)
+	strip := func(h string) string {
+		if i := strings.IndexByte(h, '\t'); i >= 0 {
+			h = h[:i]
+		}
+		return strings.TrimSpace(h)
+	}
+	for _, l := range strings.Split(strings.ReplaceAll(string(patch), "\r\n", "\n"), "\n") {
+		switch {
+		case strings.HasPrefix(l, "--- "):
+			minus = strip(l[4:])
+		case strings.HasPrefix(l, "+++ "):
+			plus := strip(l[4:])
+			if minus == "" {
+				return nil, errors.New("a +++ header with no --- before it")
+			}
+			p := plus
+			if p == "/dev/null" {
+				p = minus
+			}
+			if p == "/dev/null" {
+				return nil, errors.New("a file header naming /dev/null on both sides")
+			}
+			if strings.HasPrefix(p, "a/") || strings.HasPrefix(p, "b/") {
+				p = p[2:]
+			}
+			if p == "" || strings.HasPrefix(p, "/") || pathpkg.Clean(p) != p || p == ".." || strings.HasPrefix(p, "../") || strings.Contains(p, `\`) {
+				return nil, fmt.Errorf("path %q is not clean and relative", p)
+			}
+			if !slices.Contains(paths, p) {
+				paths = append(paths, p)
+			}
+			minus = ""
+		case strings.HasPrefix(l, "@@ "):
+			hunks++
+		}
+	}
+	if len(paths) == 0 || hunks == 0 {
+		return nil, errors.New("not a unified diff: no file header or no hunk")
+	}
+	return paths, nil
 }
 
 // MinVerificationRuns is how many times each probe must have run before an

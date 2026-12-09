@@ -261,3 +261,79 @@ func TestRefusalsHappenBeforeConnecting(t *testing.T) {
 		t.Errorf("research reproducing: exit %d %s", code, out)
 	}
 }
+
+// A lab finding is fixed by a patch: remediate records the patch and its
+// hash, verify catches a patch edited after it was recorded, and a
+// consistent trace does not pass verification on its own.
+func TestALabFindingIsTracedToItsPatch(t *testing.T) {
+	w := newWorld(t)
+	t.Chdir(w.dir) // patches are named from the repository root
+	id, err := w.store.Submit(teams.RoleResearch, finding.Opened{
+		Title: "lab argv bypass", Summary: "s", Severity: finding.SeverityHigh, Target: finding.TargetARTEXLab,
+		Component: "internal/intercept", Evidence: finding.EvidencePin{HeadSeq: 1, Head: strings.Repeat("c", 64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mt := range []teams.MessageType{teams.MsgTestRequest, teams.MsgFindingValidated} {
+		if _, err := w.store.Advance(id, teams.RoleQA, mt, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const patchPath = "lab/patches/argv.patch"
+	const patch = "--- a/internal/intercept/argv.go\n+++ b/internal/intercept/argv.go\n@@ -1 +1 @@\n-\tif arg == \"--\" {\n+\tif arg == \"--\" && seen {\n"
+	if err := os.MkdirAll("lab/patches", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(patchPath, []byte(patch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	msg := w.file(t, "lab-msg", commitID+"\nlab: patch the seeded argv defect\n\nThe grammar stopped checking at --.\n\nFinding: "+id+"\n")
+	files := w.file(t, "lab-files", patchPath+"\n")
+	artex := strings.Repeat("e", 40)
+
+	// Half the lab flags is refused before connecting.
+	if code, _, stderr := w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-patch", patchPath); code != exitError || !strings.Contains(stderr, "together") {
+		t.Errorf("-patch without -artex-commit: %d %s", code, stderr)
+	}
+	if code, _, stderr := w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-patch", "../argv.patch", "-artex-commit", artex); code != exitError || !strings.Contains(stderr, "not a .patch file under lab/patches/") {
+		t.Errorf("a patch outside lab/patches: %d %s", code, stderr)
+	}
+	// Without the lab flags the server refuses: a lab fix is a patch.
+	if code, _, stderr := w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files); code == exitOK || !strings.Contains(stderr, "artex_commit") {
+		t.Errorf("a lab finding remediated as an emulator one: %d %s", code, stderr)
+	}
+	if code, out, stderr := w.run(t, teams.RoleRemediation, "remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-patch", patchPath, "-artex-commit", artex); code != exitOK {
+		t.Fatalf("remediate: %d %s %s", code, out, stderr)
+	}
+	f, _ := w.store.Get(id)
+	if r := f.LatestRemediation(); r == nil || r.ARTEXCommit != artex || r.Patch != patchPath || len(r.PatchSHA256) != 64 {
+		t.Fatalf("recorded %+v", r)
+	}
+
+	// The record is true: verify says so and leaves the finding alone.
+	code, out, stderr := w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-patch", patchPath)
+	if code != exitNegative || !strings.Contains(out, "needs a run against the ARTEX lab") {
+		t.Errorf("verify of a true record: %d %s %s", code, out, stderr)
+	}
+	if f, _ := w.store.Get(id); f.Status != finding.StatusVerification {
+		t.Errorf("a consistent trace moved the finding to %s", f.Status)
+	}
+	// An emulator-only flag set cannot verify a lab finding.
+	if code, out, _ := w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-probe-run", w.file(t, "run", probeRun(20, false))); code != exitError || !strings.Contains(out, "give -patch") {
+		t.Errorf("verify a lab finding with a probe run: %d %s", code, out)
+	}
+
+	// The patch is edited after it was recorded: verification fails.
+	if err := os.WriteFile(patchPath, []byte(patch+"+\textra()\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr = w.run(t, teams.RoleQA, "verify", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-patch", patchPath)
+	if code != exitNegative {
+		t.Errorf("verify of an edited patch: %d %s", code, stderr)
+	}
+	f, _ = w.store.Get(id)
+	if f.Status != finding.StatusRemediation || !strings.Contains(f.History[len(f.History)-1].Reason, "the patch hashes to") {
+		t.Errorf("after an edited patch: %s, %q", f.Status, f.History[len(f.History)-1].Reason)
+	}
+}

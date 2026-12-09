@@ -5,9 +5,9 @@
 //	list                                     any role
 //	show       -finding ID                   any role
 //	reproduce  -finding IDs -probe-run R     qa: TEST_REQUEST, then FINDING_VALIDATED or TEST_RESULT
-//	remediate  -finding IDs -commit-msg M -commit-files F
+//	remediate  -finding IDs -commit-msg M -commit-files F [-patch P -artex-commit H]
 //	                                         remediation: REMEDIATION_SUBMITTED from the commit itself
-//	verify     -finding IDs -commit-msg M -commit-files F -probe-run R
+//	verify     -finding IDs -commit-msg M -commit-files F -probe-run R | -patch P
 //	                                         qa: VERIFICATION_PASSED or VERIFICATION_FAILED
 //	regress    -finding IDs -gate-report G   qa: TEST_RESULT or REGRESSION_DETECTED
 //	advance    -finding IDs -message T -text S
@@ -16,6 +16,14 @@
 // The server decides who may do what, from the credential. This tool decides
 // nothing a role could not decide by hand; what it adds is that QA's verdicts
 // come from a probe run, a commit and a gate report, and say which.
+//
+// A finding against the ARTEX lab is fixed by a patch file under
+// lab/patches/, against a pinned ARTEX commit. remediate with -patch and
+// -artex-commit records the patch and its hash; verify with -patch checks
+// that the record, the commit and the file agree. It never passes a lab
+// fix on that alone: whether the patch fixes the lab needs a run against
+// the lab, which does not exist yet (P9), so a consistent trace leaves the
+// finding where it is and says so.
 package main
 
 import (
@@ -74,6 +82,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		commitMsg   = fl.String("commit-msg", "", "git show -s --format=%H%n%B <rev>")
 		commitFiles = fl.String("commit-files", "", "git diff-tree --root --no-commit-id --name-only -r <rev>")
 		gateReport  = fl.String("gate-report", "", "qagate -report-json output")
+		patchPath   = fl.String("patch", "", "lab patch, as its path under lab/patches/ from the repository root (ARTEX lab findings)")
+		artexCommit = fl.String("artex-commit", "", "the pinned ARTEX commit the lab patch applies to, in full")
 		message     = fl.String("message", "", "message type, for advance")
 		text        = fl.String("text", "", "reason or note, for advance")
 	)
@@ -104,8 +114,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	var (
 		err    error
 		run_   trace.ProbeRun
+		hasRun bool
 		commit trace.Commit
 		report readiness.Report
+		patch  []byte
 	)
 	switch cmd {
 	case "list":
@@ -119,6 +131,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if err = needs(len(findingIDs) > 0 && *commitMsg != "" && *commitFiles != "", "-finding, -commit-msg and -commit-files"); err == nil {
 			commit, err = trace.LoadCommit(*commitMsg, *commitFiles)
 		}
+		if err == nil && (*patchPath != "") != (*artexCommit != "") {
+			err = errors.New("remediate needs -patch and -artex-commit together, for an ARTEX lab finding, or neither")
+		}
+		if err == nil && *patchPath != "" {
+			patch, err = trace.LoadPatch(*patchPath)
+		}
 		if err == nil {
 			for _, id := range findingIDs {
 				if !commit.Names(id) {
@@ -128,10 +146,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	case "verify":
-		if err = needs(len(findingIDs) > 0 && *commitMsg != "" && *commitFiles != "" && *probeRun != "", "-finding, -commit-msg, -commit-files and -probe-run"); err == nil {
-			if commit, err = trace.LoadCommit(*commitMsg, *commitFiles); err == nil {
-				run_, err = trace.LoadProbeRun(*probeRun)
-			}
+		if err = needs(len(findingIDs) > 0 && *commitMsg != "" && *commitFiles != "" && (*probeRun != "" || *patchPath != ""),
+			"-finding, -commit-msg, -commit-files, and -probe-run (emulator findings) or -patch (ARTEX lab findings)"); err == nil {
+			commit, err = trace.LoadCommit(*commitMsg, *commitFiles)
+		}
+		if err == nil && *probeRun != "" {
+			run_, err = trace.LoadProbeRun(*probeRun)
+			hasRun = true
+		}
+		if err == nil && *patchPath != "" {
+			patch, err = trace.LoadPatch(*patchPath)
 		}
 	case "regress":
 		if err = needs(len(findingIDs) > 0 && *gateReport != "", "-finding and -gate-report"); err == nil {
@@ -186,9 +210,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		case "reproduce":
 			worst(s.reproduce(ctx, id, run_))
 		case "remediate":
-			err = s.remediate(ctx, id, commit)
+			err = s.remediate(ctx, id, commit, *artexCommit, *patchPath, patch)
 		case "verify":
-			worst(s.verify(ctx, id, commit, run_))
+			worst(s.verify(ctx, id, commit, run_, hasRun, patch))
 		case "regress":
 			worst(s.regress(ctx, id, report))
 		case "advance":
@@ -311,22 +335,36 @@ func (s session) reproduce(ctx context.Context, id string, r trace.ProbeRun) int
 
 // remediate is Team 3 submitting a commit as the fix. The record is built
 // from the commit, so it cannot claim files the commit did not change.
-func (s session) remediate(ctx context.Context, id string, c trace.Commit) error {
+//
+// With a patch, the record is for an ARTEX lab finding: the commit is the one
+// that adds the patch, and the server refuses it for an emulator finding.
+func (s session) remediate(ctx context.Context, id string, c trace.Commit, artex, patchPath string, patch []byte) error {
+	r, text := c.Remediation(), "fixed in "+c.ID
+	if patchPath != "" {
+		r = c.LabRemediation(artex, patchPath, patch)
+		text = fmt.Sprintf("lab patch %s, added in %s, against ARTEX %s", patchPath, c.ID, artex)
+	}
 	_, err := s.call(ctx, map[string]any{
 		"finding_id":  id,
 		"message":     string(teams.MsgRemediationSubmitted),
-		"text":        "fixed in " + c.ID,
-		"remediation": c.Remediation(),
+		"text":        text,
+		"remediation": r,
 	})
 	return err
 }
 
 // verify is QA ruling on a fix: the record must be true to the commit, and a
 // fresh probe run must no longer show the difference.
-func (s session) verify(ctx context.Context, id string, c trace.Commit, r trace.ProbeRun) int {
+func (s session) verify(ctx context.Context, id string, c trace.Commit, r trace.ProbeRun, hasRun bool, patch []byte) int {
 	f, err := s.get(ctx, id)
 	if err != nil {
 		return s.errorf(id, err)
+	}
+	if f.Target == finding.TargetARTEXLab {
+		return s.verifyLab(ctx, f, c, patch)
+	}
+	if !hasRun {
+		return s.errorf(id, errors.New("an emulator finding is verified by a fresh probe run: give -probe-run"))
 	}
 	problems := trace.Check(f, c)
 	fixed, why := r.Fixed(f)
@@ -344,6 +382,25 @@ func (s session) verify(ctx context.Context, id string, c trace.Commit, r trace.
 		return s.errorf(id, err)
 	}
 	return exitOK
+}
+
+// verifyLab holds a lab finding's record against the commit and the patch.
+// Disagreement fails verification. Agreement proves only that the record is
+// true; it does not prove the lab is fixed, so the finding is left where it
+// is until a run against the lab can say so.
+func (s session) verifyLab(ctx context.Context, f finding.Finding, c trace.Commit, patch []byte) int {
+	if patch == nil {
+		return s.errorf(f.ID, errors.New("an ARTEX lab finding is verified against its patch: give -patch"))
+	}
+	if problems := trace.CheckLabPatch(f, c, patch); len(problems) > 0 {
+		if _, err := s.advance(ctx, f.ID, teams.MsgVerificationFailed, strings.Join(problems, "; ")); err != nil {
+			return s.errorf(f.ID, err)
+		}
+		return exitNegative
+	}
+	fmt.Fprintf(s.out, "  %-22s lab patch true to its record and commit %s; passing it needs a run against the ARTEX lab, which does not exist yet, so it stays in %s\n",
+		f.ID, c.ID, f.Status)
+	return exitNegative
 }
 
 // regress is QA's regression run: the whole release gate, not just the fix.

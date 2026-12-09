@@ -252,6 +252,7 @@ type FindingSubmitted struct {
 	Techniques   []string            `json:"techniques,omitempty"`
 	Reproduction []string            `json:"reproduction,omitempty"`
 	Evidence     finding.EvidencePin `json:"evidence"`
+	Target       finding.Target      `json:"target,omitempty"` // empty: the emulator
 }
 
 func (FindingSubmitted) Type() teams.MessageType { return teams.MsgFindingSubmitted }
@@ -263,6 +264,9 @@ func (p FindingSubmitted) Validate() error {
 	if !finding.ValidSeverity(p.Severity) {
 		return fmt.Errorf("severity %q is not one of info, low, medium, high, critical", p.Severity)
 	}
+	if p.Target != "" && !finding.ValidTarget(p.Target) {
+		return fmt.Errorf("target %q is not one of emulator, artex-lab", p.Target)
+	}
 	return p.Evidence.Valid()
 }
 
@@ -271,7 +275,7 @@ func (p FindingSubmitted) Opened() finding.Opened {
 	return finding.Opened{
 		Title: p.Title, Summary: p.Summary, Severity: p.Severity,
 		Component: p.Component, Techniques: p.Techniques,
-		Reproduction: p.Reproduction, Evidence: p.Evidence,
+		Reproduction: p.Reproduction, Evidence: p.Evidence, Target: p.Target,
 	}
 }
 
