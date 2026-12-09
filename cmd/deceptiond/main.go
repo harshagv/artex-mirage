@@ -68,6 +68,7 @@ func run() error {
 		redisAddr   = flag.String("redis-addr", "", "listen address for the Redis emulator (empty disables it), e.g. 0.0.0.0:6379")
 		redisAuth   = flag.Bool("redis-requirepass", false, "behave as a Redis with requirepass set: every command waits for AUTH, which never succeeds (by default it is the exposed, password-less Redis the write-chain attacks expect)")
 		mysqlAddr   = flag.String("mysql-addr", "", "listen address for the MySQL emulator (empty disables it), e.g. 0.0.0.0:3306; its TLS certificates and RSA key are generated once and kept in -state-dir")
+		mysqlAccept = flag.Bool("mysql-accept-logins", false, "let every MySQL login in once its password is recorded, and answer queries from a canned read-only catalogue; nothing is executed (by default every login is denied)")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
@@ -261,15 +262,19 @@ func run() error {
 			return fmt.Errorf("mysql keys: %w", err)
 		}
 		db, err := mysqlpot.New(mysqlpot.Config{
-			Addr:   *mysqlAddr,
-			Keys:   keys,
-			Sink:   sinkAdapter{store},
-			Logger: logger,
+			Addr:         *mysqlAddr,
+			Keys:         keys,
+			AcceptLogins: *mysqlAccept,
+			Hostname:     *hostname,
+			Sink:         sinkAdapter{store},
+			Logger:       logger,
 		})
 		if err != nil {
 			return err
 		}
 		emulators = append(emulators, db)
+	} else if *mysqlAccept {
+		return errors.New("-mysql-accept-logins needs -mysql-addr")
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a

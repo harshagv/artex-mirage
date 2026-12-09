@@ -554,3 +554,193 @@ func FuzzParseResponse(f *testing.F) {
 		}
 	})
 }
+
+// login runs the TLS login and returns the client positioned for commands.
+func login(t *testing.T, e *Emulator, caps uint32) *client {
+	t.Helper()
+	cl := dial(t, e)
+	cl.startTLS(t)
+	cl.write(cl.response(caps|clientSSL, "root", "caching_sha2_password", scrambleSHA2("toor", cl.nonce)))
+	if got := cl.read(); !bytes.Equal(got, []byte{0x01, 0x04}) {
+		t.Fatalf("%x", got)
+	}
+	cl.write([]byte("toor\x00"))
+	if got := cl.read(); got[0] != 0x00 {
+		t.Fatalf("login not accepted: %s", errText(got))
+	}
+	return cl
+}
+
+func lenencRead(b []byte) (string, []byte, bool) {
+	if b[0] == 0xfb {
+		return "", b[1:], false
+	}
+	n := int(b[0])
+	return string(b[1 : 1+n]), b[1+n:], true
+}
+
+// command sends one command and renders the reply: "OK", "ERR <code>
+// <message>", or the rows as "a|b;c|d" after the column names "x,y:".
+func (cl *client) command(cmd byte, arg string, deprecateEOF bool) string {
+	cl.t.Helper()
+	cl.seq = 0
+	cl.write(append([]byte{cmd}, arg...))
+	p := cl.read()
+	switch p[0] {
+	case 0x00:
+		return "OK"
+	case 0xff:
+		return "ERR " + errText(p)
+	}
+	n := int(p[0])
+	var cols []string
+	for i := 0; i < n; i++ {
+		def := cl.read()
+		var s string
+		// catalog, schema, table, org_table, then name.
+		for j := 0; j < 4; j++ {
+			_, def, _ = lenencRead(def)
+		}
+		s, _, _ = lenencRead(def)
+		cols = append(cols, s)
+	}
+	if !deprecateEOF {
+		if e := cl.read(); e[0] != 0xfe {
+			cl.t.Fatalf("no EOF after columns: %x", e)
+		}
+	}
+	var rows []string
+	for {
+		r := cl.read()
+		if r[0] == 0xfe && len(r) < 9 {
+			if deprecateEOF != (len(r) == 7) {
+				cl.t.Fatalf("result-set terminator %x for deprecateEOF=%v", r, deprecateEOF)
+			}
+			break
+		}
+		var vals []string
+		for len(r) > 0 {
+			v, rest, ok := lenencRead(r)
+			if !ok {
+				v = "NULL"
+			}
+			vals, r = append(vals, v), rest
+		}
+		rows = append(rows, strings.Join(vals, "|"))
+	}
+	return strings.Join(cols, ",") + ":" + strings.Join(rows, ";")
+}
+
+func TestAcceptedLoginAnswersFromTheCatalogue(t *testing.T) {
+	e, sink := start(t, Config{Keys: testKeys(t), AcceptLogins: true})
+	cl := login(t, e, clientCaps)
+	checks := []struct{ q, want string }{
+		{"select @@version_comment limit 1", "@@version_comment:(Ubuntu)"},
+		{"SELECT VERSION(), USER(), DATABASE()", "VERSION(),USER(),DATABASE():8.0.40-0ubuntu0.22.04.1|root@127.0.0.1|appdb"},
+		{"SELECT @@session.auto_increment_increment AS auto_increment_increment, @@hostname", "auto_increment_increment,@@hostname:1|srv-prod-01"},
+		{"show databases", "Database:information_schema;appdb;mysql;performance_schema;sys"},
+		{"show tables", "Tables_in_appdb:customers;invoices;orders;sessions;users"},
+		{"show variables like 'secure_file%'", "Variable_name,Value:secure_file_priv|/var/lib/mysql-files/"},
+		{"show grants", "Grants for root@%:GRANT USAGE ON *.* TO `root`@`%`;GRANT SELECT, INSERT, UPDATE, DELETE ON `appdb`.* TO `root`@`%`"},
+		{"select * from users", "ERR 1142 42000 SELECT command denied to user 'root'@'127.0.0.1' for table 'users'"},
+		{"SELECT user, authentication_string FROM mysql.user", "ERR 1142 42000 SELECT command denied to user 'root'@'127.0.0.1' for table 'user'"},
+		{"insert into users values (1)", "ERR 1044 42000 Access denied for user 'root'@'127.0.0.1' to database 'appdb'"},
+		{"select nosuch", "ERR 1054 42S22 Unknown column 'nosuch' in 'field list'"},
+		{"selec 1", "ERR 1064 42000 You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'selec 1' at line 1"},
+		{"use nosuch", "ERR 1049 42000 Unknown database 'nosuch'"},
+		{"use mysql", "OK"},
+		{"select database()", "database():mysql"},
+		{"SET NAMES utf8mb4", "OK"},
+	}
+	for _, c := range checks {
+		if got := cl.command(comQuery, c.q, false); got != c.want {
+			t.Errorf("%q:\n got %q\nwant %q", c.q, got, c.want)
+		}
+	}
+	if got := cl.command(comPing, "", false); got != "OK" {
+		t.Errorf("ping: %q", got)
+	}
+	if got := cl.command(comInitDB, "appdb", false); got != "OK" {
+		t.Errorf("init db: %q", got)
+	}
+	cl.seq = 0
+	cl.write([]byte{comQuit})
+	if c := sink.closed(t); c.Detail["reason"] != "client_quit" {
+		t.Errorf("close: %v", c.Detail)
+	}
+	a := sink.kind(event.KindAuthAttempt)
+	if len(a) != 1 || a[0].Detail["accepted"] != "true" || a[0].Detail["password"] != "toor" || a[0].Detail["stage"] != "accepted" {
+		t.Fatalf("auth: %v", a)
+	}
+	// The login is recorded before any query.
+	var queries int
+	seenAuth := false
+	sink.mu.Lock()
+	for _, ev := range sink.evs {
+		switch {
+		case ev.Kind == event.KindAuthAttempt:
+			seenAuth = true
+		case ev.Kind == event.KindSessionInput && ev.Detail["command"] == "query":
+			queries++
+			if !seenAuth {
+				t.Errorf("query %q recorded before the login", ev.Detail["query"])
+			}
+		}
+	}
+	sink.mu.Unlock()
+	if queries != len(checks) {
+		t.Errorf("%d queries recorded, want %d", queries, len(checks))
+	}
+}
+
+func TestDeprecateEOFClients(t *testing.T) {
+	e, _ := start(t, Config{Keys: testKeys(t), AcceptLogins: true})
+	cl := login(t, e, clientCaps|clientDeprecateEOF)
+	if got := cl.command(comQuery, "select 1, 'a', NULL", true); got != "1,'a',NULL:1|a|NULL" {
+		t.Errorf("%q", got)
+	}
+}
+
+// What attackers do once in: write a web shell or a UDF library, call or
+// create a UDF, read files. Refused as a server with secure_file_priv and
+// no UDF library refuses it, and recorded with what it aimed at.
+func TestAttackerStatementsAreRecordedAndRefused(t *testing.T) {
+	e, sink := start(t, Config{Keys: testKeys(t), AcceptLogins: true})
+	cl := login(t, e, clientCaps)
+	cases := []struct{ q, want, reason, key, value string }{
+		{"select '<?php system($_GET[c]); ?>' into outfile '/var/www/html/c.php'", "ERR 1290 HY000 The MySQL server is running with the --secure-file-priv option so it cannot execute this statement", "mysql_webroot_write", "path", "/var/www/html/c.php"},
+		{"select 0x7f454c46 into dumpfile '/usr/lib/mysql/plugin/udf.so'", "ERR 1290 HY000 The MySQL server is running with the --secure-file-priv option so it cannot execute this statement", "mysql_file_write", "path", "/usr/lib/mysql/plugin/udf.so"},
+		{"create function sys_exec returns integer soname 'udf.so'", "ERR 1126 HY000 Can't open shared library 'udf.so' (errno: 2 cannot open shared object file: No such file or directory)", "mysql_udf", "library", "udf.so"},
+		{"select sys_exec('id')", "ERR 1305 42000 FUNCTION appdb.sys_exec does not exist", "mysql_udf", "function", "sys_exec"},
+		{"select load_file('/etc/shadow')", "load_file('/etc/shadow'):NULL", "mysql_file_read", "path", "/etc/shadow"},
+		{"load data local infile '/etc/passwd' into table t", "ERR 3948 42000 Loading local data is disabled; this must be enabled on both the client and server sides", "mysql_file_read", "path", "/etc/passwd"},
+	}
+	for _, c := range cases {
+		if got := cl.command(comQuery, c.q, false); got != c.want {
+			t.Errorf("%q:\n got %q\nwant %q", c.q, got, c.want)
+		}
+	}
+	denied := sink.kind(event.KindRequestDenied)
+	if len(denied) != len(cases) {
+		t.Fatalf("%d denials, want %d", len(denied), len(cases))
+	}
+	for i, c := range cases {
+		if d := denied[i].Detail; d["reason"] != c.reason || d[c.key] != c.value {
+			t.Errorf("%q recorded as %v", c.q, d)
+		}
+	}
+}
+
+func TestQueryLimit(t *testing.T) {
+	e, sink := start(t, Config{Keys: testKeys(t), AcceptLogins: true, MaxQueries: 3})
+	cl := login(t, e, clientCaps)
+	for i := 0; i < 3; i++ {
+		cl.command(comPing, "", false)
+	}
+	if got := cl.command(comPing, "", false); got != "ERR 1040 08004 Too many connections" {
+		t.Errorf("%q", got)
+	}
+	if c := sink.closed(t); c.Detail["reason"] != "query_limit" {
+		t.Errorf("close: %v", c.Detail)
+	}
+}

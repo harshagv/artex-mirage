@@ -71,6 +71,7 @@ var (
 	WebShell          = Technique{"T1505.003", "Web Shell"}
 	SharedModules     = Technique{"T1129", "Shared Modules"}
 	ExploitPublic     = Technique{"T1190", "Exploit Public-Facing Application"}
+	DataFromLocal     = Technique{"T1005", "Data from Local System"}
 
 	// All is every technique this package can emit, for the corpus check.
 	All = []Technique{
@@ -79,7 +80,7 @@ var (
 		ProcessDiscovery, FileDiscovery, IngressTool, SudoCaching,
 		ProtocolTunneling, Proxy, ActiveScanning, ClearHistory,
 		AccountDiscovery, Cron, SSHAuthorizedKeys, WebShell, SharedModules,
-		ExploitPublic,
+		ExploitPublic, DataFromLocal,
 	}
 )
 
@@ -208,8 +209,15 @@ func Map(o Observation) []Technique {
 			out = append(out, Cron)
 		case o.Reason == "redis_ssh_key_write":
 			out = append(out, SSHAuthorizedKeys)
-		case o.Reason == "redis_webroot_write":
+		case o.Reason == "redis_webroot_write", o.Reason == "mysql_webroot_write":
 			out = append(out, WebShell)
+		case o.Reason == "mysql_udf":
+			// A user-defined function from a shared library: native code
+			// loaded into the server.
+			out = append(out, SharedModules)
+		case o.Reason == "mysql_file_read":
+			// LOAD_FILE, LOAD DATA INFILE: reading the host's files.
+			out = append(out, DataFromLocal)
 		case o.Reason == "redis_module_load":
 			out = append(out, SharedModules)
 		case o.Reason == "redis_replicaof_not_dialed":

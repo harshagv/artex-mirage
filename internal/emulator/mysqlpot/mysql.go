@@ -85,6 +85,16 @@ type Config struct {
 	MaxSessionDuration time.Duration
 	MaxConcurrent      int
 
+	// AcceptLogins lets every login in once its password has been
+	// obtained, and answers queries from a canned, read-only catalogue
+	// (see query.go). Nothing is executed. Off by default: every login is
+	// denied.
+	AcceptLogins bool
+	// Hostname is what @@hostname answers. Default srv-prod-01.
+	Hostname string
+	// MaxQueries bounds the commands of a logged-in session. Default 500.
+	MaxQueries int
+
 	Sink   event.Sink
 	Logger *slog.Logger
 }
@@ -98,6 +108,15 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxInputBytes == 0 {
 		c.MaxInputBytes = 64 << 10
+		if c.AcceptLogins {
+			c.MaxInputBytes = 1 << 20
+		}
+	}
+	if c.Hostname == "" {
+		c.Hostname = "srv-prod-01"
+	}
+	if c.MaxQueries == 0 {
+		c.MaxQueries = 500
 	}
 	return c
 }
@@ -155,6 +174,13 @@ type conn struct {
 	s   *potnet.Session
 	seq byte
 	tls bool
+
+	// After the handshake: who the client is, for the replies that name
+	// them, and what it can read.
+	id   uint32
+	user string
+	db   string
+	caps uint32
 }
 
 func (c *conn) write(payload []byte) error {
@@ -351,12 +377,18 @@ type attempt struct {
 	malformed        string // hex of what could not be read
 	stage            string // how far the client went
 	hadPassword      bool
+	accepted         bool
+	recorded         bool
 }
 
 func (c *conn) recordAttempt(a *attempt) {
+	if a.recorded {
+		return
+	}
+	a.recorded = true
 	d := map[string]string{
 		"method": "password", "scheme": "mysql-" + pluginCachingSHA2, "user": clip(a.user, recordValue),
-		"accepted": "false", "stage": a.stage,
+		"accepted": strconv.FormatBool(a.accepted), "stage": a.stage,
 	}
 	if a.db != "" {
 		d["database"] = clip(a.db, recordValue)
@@ -449,6 +481,7 @@ func (c *conn) login() string {
 			return c.fail(err, "handshake")
 		}
 	}
+	c.id = id
 	r, ok := parseResponse(p)
 	if !ok {
 		c.s.Record(event.KindProtocolError, map[string]string{"phase": "handshake", "error": "bad handshake", "sample": hex.EncodeToString(p[:min(len(p), 64)])})
@@ -473,6 +506,7 @@ func (c *conn) login() string {
 	}
 	c.s.Record(event.KindSessionInput, in)
 
+	c.user, c.db, c.caps = r.user, r.db, r.caps
 	a := &attempt{user: r.user, db: r.db, plugin: r.plugin, nonce: n, stage: "response", hadPassword: len(r.auth) > 0}
 	defer c.recordAttempt(a)
 
@@ -496,7 +530,7 @@ func (c *conn) login() string {
 	}
 	if len(auth) == 0 {
 		// An empty password is answered at once.
-		return c.deny(a, false)
+		return c.finish(a, false)
 	}
 	if len(auth) == 32 {
 		a.sha2 = auth
@@ -520,7 +554,7 @@ func (c *conn) login() string {
 	case len(p) == 1 && p[0] == 0x02:
 		if c.e.cfg.Keys == nil {
 			// No key pair to send: the login cannot go on.
-			return c.deny(a, true)
+			return c.finish(a, true)
 		}
 		if err := c.write(append([]byte{0x01}, c.e.cfg.Keys.PublicPEM...)); err != nil {
 			return potnet.ReasonFor(err)
@@ -534,7 +568,7 @@ func (c *conn) login() string {
 		// A client that already had a key, perhaps ours from before.
 		c.decrypt(a, p)
 	}
-	return c.deny(a, true)
+	return c.finish(a, true)
 }
 
 // decrypt reads a password sent without TLS: RSA-OAEP (SHA-1) over the
@@ -562,6 +596,20 @@ func (c *conn) decrypt(a *attempt, ct []byte) {
 		return
 	}
 	a.password, a.source = pw, "rsa"
+}
+
+// finish ends the login: denied, or, with AcceptLogins, let in to the
+// canned command phase. The attempt is recorded before any query is.
+func (c *conn) finish(a *attempt, withPassword bool) string {
+	if !c.e.cfg.AcceptLogins {
+		return c.deny(a, withPassword)
+	}
+	a.stage, a.accepted = "accepted", true
+	c.recordAttempt(a)
+	if err := c.write(okPacket()); err != nil {
+		return potnet.ReasonFor(err)
+	}
+	return c.commandPhase()
 }
 
 func (c *conn) deny(a *attempt, withPassword bool) string {

@@ -115,10 +115,11 @@
     answered locally and recorded as a proxy attempt. A test listens on the
     host the request names and fails if anything connects.</dd>
 
-    <dt>MySQL never lets anyone in</dt>
+    <dt>MySQL executes nothing</dt>
     <dd>The login runs as MySQL 8.0's does for an uncached account, so the
-    client sends its password, and every login is denied. There is no SQL to
-    reach.</dd>
+    client sends its password. Logins are denied, or optionally let in to a
+    canned, read-only catalogue that executes nothing and refuses file
+    writes and UDFs.</dd>
 
     <dt>Redis says yes and does nothing</dt>
     <dd>CONFIG SET dir, SAVE, REPLICAOF, MODULE LOAD: every step of the known

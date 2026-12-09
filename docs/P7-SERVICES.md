@@ -782,9 +782,10 @@ It presents the login of MySQL 8.0.40, Ubuntu 22.04's package
   - These, and the RSA key pair `caching_sha2_password` uses, are
     generated once and kept in `-state-dir/mysql-keys.pem` (0600).
 
-**There is no SQL.** Nothing logs in, so no query is ever read. Every login
-ends in MySQL's own
+**By default there is no SQL.** Nothing logs in, so no query is ever read.
+Every login ends in MySQL's own
 `1045 (28000) Access denied for user '<user>'@'<ip>' (using password: YES)`.
+`-mysql-accept-logins` changes that; see "Accepting logins" below.
 
 ### How the password is obtained, without inventing anything
 
@@ -883,11 +884,100 @@ step.
     `Autumn2026#` (TLS) and `hunter2 with spaces` (RSA) were recorded
     exactly. The chain verifies.
 
+### Accepting logins (`-mysql-accept-logins`)
+
+Added at the owner's request on 2026-12-10. **Every login is let in**, once
+its password has been obtained by the steps above. The login is recorded
+with `accepted: true`, before any query, and maps to `T1078.003`.
+
+What follows is a **canned, read-only catalogue**, in `query.go`.
+
+**Nothing is executed:**
+
+- No statement reaches a database.
+- No file is read or written.
+- Nothing one client sends changes what another sees.
+
+`TestThereIsNoWayToReachOut` covers this file too.
+
+| The client sends | The answer |
+|---|---|
+| `SELECT @@version_comment`, `VERSION()`, `USER()`, `DATABASE()`, `@@hostname`, about 40 `@@` variables, literals, `AS` aliases | the values a stock Ubuntu 8.0.40 gives, `secure_file_priv` set and `local_infile` off |
+| `SHOW DATABASES`, `SHOW TABLES`, `SHOW GRANTS`, `SHOW VARIABLES [LIKE]`, `USE`, `SET`, `COM_PING`, `COM_INIT_DB` | a stock install plus `appdb` (`customers`, `invoices`, `orders`, `sessions`, `users`); the account holds `USAGE` and DML on `appdb.*` |
+| `SELECT … FROM` any table | `1142 SELECT command denied`: table names are visible, rows never are |
+| `INSERT`, `UPDATE`, `CREATE`, `DROP`, `GRANT`, … | `1044 Access denied … to database` |
+| anything else | `1064` syntax error, or `1054`/`1305` for an unknown column or function |
+
+**What attackers reach for once in** is refused, as a server with
+`secure_file_priv` set and no UDF library refuses it, and recorded as
+`request.denied`:
+
+| Statement | Reply | Recorded as | ATT&CK |
+|---|---|---|---|
+| `SELECT … INTO OUTFILE/DUMPFILE '<path>'` | `1290` (secure-file-priv) | `mysql_webroot_write` (web root) or `mysql_file_write`, with the path | T1505.003 / — |
+| `CREATE FUNCTION … SONAME '<lib>'` | `1126 Can't open shared library` | `mysql_udf`, with the library | T1129 |
+| `sys_exec(…)` and the other `lib_mysqludf_sys` calls | `1305 FUNCTION … does not exist` | `mysql_udf` | T1129 |
+| `LOAD_FILE('<path>')` | `NULL`, as secure_file_priv makes it | `mysql_file_read` | T1005 |
+| `LOAD DATA [LOCAL] INFILE` | `3948` / `1290` | `mysql_file_read` | T1005 |
+
+Every query is also recorded as `session.input`: its first 1 KiB, and the
+SHA-256 of a longer one.
+
+**Bounds:**
+
+- 500 commands per session; then `1040` and close;
+- 1 MiB of input per session in this mode;
+- 16 KiB per packet;
+- 10 s per read.
+
+**The result sets work with both client kinds:** those that want EOF
+packets, and those that set `CLIENT_DEPRECATE_EOF`.
+
+**Verified:**
+
+- **Tests over real TLS** (79.8% package coverage, as the gate measures it), three consecutive `-race`
+  passes:
+  - the catalogue;
+  - both result-set framings;
+  - the attacker statements;
+  - the command limit;
+  - the login recorded before the queries.
+- **Mutation-checked.** Each of these was broken in turn and made the test
+  written for it fail:
+  - `INTO OUTFILE` undetected;
+  - a web-root path unclassified;
+  - logins accepted without the flag;
+  - table rows readable;
+  - the login recorded after the queries;
+  - the command limit removed;
+  - `CLIENT_DEPRECATE_EOF` ignored;
+  - a UDF library undetected;
+  - `accepted` not marked;
+  - `LOAD_FILE` unrecorded.
+- **Driven against the real binary** with the independent Python client,
+  over RSA:
+  - the login was accepted and `P@ssw0rd!` recorded;
+  - `@@version_comment`, `version()`, `user()`, `@@hostname` and
+    `SHOW DATABASES` were answered;
+  - `select * from users` was denied (`1142`);
+  - a web-shell `INTO OUTFILE` was refused and recorded as
+    `mysql_webroot_write`;
+  - `LOAD_FILE('/etc/passwd')` returned `NULL`, recorded as
+    `mysql_file_read`;
+  - the chain verifies.
+
+**What gives it away:** a catalogue is not a database.
+
+- `information_schema` cannot be queried.
+- An unusual `SELECT` gets a plausible error rather than an answer.
+- Every table read is denied, which is a strange grant to give a working
+  application account.
+
 ### Not verified
 
-- **Realism against a real MySQL: not measured.** The capability flags and
-  the handling of malformed packets are written from the documentation.
-  Nothing past the login exists to be compared.
+- **Realism against a real MySQL: not measured.** The capability flags, the
+  handling of malformed packets and the catalogue's answers are written
+  from the documentation.
 - **The persona's `/etc/passwd` has no `mysql` user.** It is planned with
   the other service users at the end of P7.
 
