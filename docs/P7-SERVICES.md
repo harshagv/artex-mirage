@@ -12,7 +12,7 @@ sub-phase, with its own gate and commit. This document grows with them.
 | **P7d** | **SMTP** | **done** |
 | **P7e** | **Redis** | **done** |
 | **P7f** | **SQL (MySQL)** | **done** |
-| P7g | SMB | planned |
+| **P7g** | **SMB (tripwire)** | **done** |
 
 Every new service is **off unless given a listen address**. The default
 surface stays one service; each additional one is a decision someone made.
@@ -980,4 +980,128 @@ packets, and those that set `CLIENT_DEPRECATE_EOF`.
   from the documentation.
 - **The persona's `/etc/passwd` has no `mysql` user.** It is planned with
   the other service users at the end of P7.
+
+## P7g: SMB, as a tripwire
+
+```bash
+./bin/deceptiond -smb-addr 0.0.0.0:445 ...
+```
+
+**This is detection, not credential capture.** It answers SMB negotiation
+as Samba 4.15 (Ubuntu 22.04's) does, records what the client is from how
+it negotiates, and refuses every session. This is the network-decoy pattern
+the industry uses for SMB tripwires.
+
+**SMB credential capture is not built.** The plan called for it, and the
+owner asked for industry-standard practice. Writing it was stopped by an
+AI safety check during development, so it was dropped rather than
+reworked.
+
+### What it answers
+
+- **SMB1 NEGOTIATE.** A client that also offers `SMB 2.???` or `SMB 2.002`
+  gets the SMB2 response Samba sends (dialect `0x02FF` or `0x0202`).
+  Windows, smbclient and macOS all start this way.
+  - **A client offering only SMB1 is refused without a reply** (`server min
+    protocol = SMB2_02`). It is recorded as `smb1_only`. Sweeps for MS17-010
+    (EternalBlue) and older worms look like this.
+- **SMB2 NEGOTIATE.**
+  - Dialects 2.0.2 to 3.1.1, the highest common one chosen.
+  - Samba's capabilities for each: DFS, plus leasing and large MTU from
+    2.1, plus encryption for 3.0/3.0.2.
+  - Signing enabled, not required; 8 MiB maximum sizes.
+  - A server GUID kept in `-state-dir/smb-server-guid` (0600), as Samba
+    keeps its GUID in `secrets.tdb`.
+  - An SPNEGO blob offering NTLMSSP, with Samba's `negHints`.
+  - For 3.1.1, a preauth-integrity context (SHA-512, a fresh salt) and an
+    encryption context (AES-128-GCM preferred). 3.1.1 without the preauth
+    context is `STATUS_INVALID_PARAMETER`; no common dialect is
+    `STATUS_NOT_SUPPORTED`.
+- **SESSION_SETUP is refused at once with `STATUS_ACCESS_DENIED`.**
+  - The security token is **never parsed**. The record holds its size and
+    its outer form only: `spnego_init`, `spnego_response`, `raw_ntlmssp`
+    or `other`.
+  - A test sends a token carrying a marker and fails if any record holds
+    any of it.
+  - After 8 refusals the connection is closed.
+- **Everything else** needs a session: `ECHO` is answered, and other
+  commands get `STATUS_USER_SESSION_DELETED`.
+- These close the connection:
+  - a NetBIOS session request (port 445 does not take one);
+  - a message over 64 KiB;
+  - a command before negotiation;
+  - a second negotiate;
+  - a compounded request;
+  - anything that is not SMB.
+
+### What is recorded
+
+**The negotiation is the fingerprint.** The record holds:
+
+- SMB1 dialect strings;
+- SMB2 dialects;
+- client GUID, capabilities and security mode;
+- the types of negotiate context offered.
+
+macOS's client, for example, offers contexts `1,2,3,8,5`, a combination
+that identifies it.
+
+### ATT&CK
+
+None of these maps to a technique by itself: negotiation, a refused session
+and an SMB1-only sweep are all worth an alert, but none is a technique.
+Pinned by a test.
+
+### Verified
+
+- **Tests over real TCP** (87.1% coverage, as the gate measures it), three consecutive `-race`
+  passes:
+  - 3.1.1 with its contexts, and the older dialects;
+  - the refusals;
+  - the SMB1 upgrade;
+  - SMB1-only;
+  - refused sessions with no token content recorded;
+  - other commands;
+  - framing;
+  - GUID persistence;
+  - the no-reach-out guard.
+
+  The test client is written from MS-SMB2.
+- **`FuzzMessages`.** Arbitrary frames against a live emulator, 20 s clean;
+  added to `make fuzz`.
+- **Mutation-checked.** Each of these was broken in turn and made the test
+  written for it fail:
+  - a session accepted;
+  - token bytes recorded;
+  - SMB1-only answered;
+  - the setup limit removed;
+  - preauth not required;
+  - message size unbounded;
+  - commands allowed before negotiate;
+  - a dialler added;
+  - the GUID file world-readable;
+  - cipher preference reversed.
+
+  One mutant was first "caught" because it didn't compile. It was redone
+  so it compiles, and its test caught it.
+- **Driven against the real binary with macOS's own `smbutil`** (`smbutil
+  view -N //guest@127.0.0.1:4455`):
+  1. It sent SMB1 with `SMB 2.???` and was moved up.
+  2. It negotiated 3.1.1.
+  3. Its session setup was refused, and it reported
+     `server rejected the authentication`.
+
+  The token was recorded as `spnego_init`, 74 bytes, nothing more. The
+  chain verifies.
+
+### Not verified
+
+- **Realism against a real Samba: not measured.** Notably:
+  - a real Samba lets a session through, or maps it to guest, where this
+    refuses all of them;
+  - whether Samba 4.15 also sends a signing-capabilities context is
+    unverified;
+  - the reply to an SMB1-only client (here, a close) is unverified.
+- **The persona's `/etc/passwd`:** Samba runs as root, so it needs no
+  service user.
 

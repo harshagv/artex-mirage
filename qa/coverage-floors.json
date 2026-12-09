@@ -16,6 +16,7 @@
     "github.com/harshagv/artex-mirage/internal/emulator/persona": 88,
     "github.com/harshagv/artex-mirage/internal/emulator/potnet": 88.7,
     "github.com/harshagv/artex-mirage/internal/emulator/redispot": 75.9,
+    "github.com/harshagv/artex-mirage/internal/emulator/smbpot": 87.1,
     "github.com/harshagv/artex-mirage/internal/emulator/smtppot": 81.8,
     "github.com/harshagv/artex-mirage/internal/emulator/sshpot": 85.5,
     "github.com/harshagv/artex-mirage/internal/emulator/telnetpot": 88.6,

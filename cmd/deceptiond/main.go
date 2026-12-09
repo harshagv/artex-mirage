@@ -29,6 +29,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/emulator/httppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/mysqlpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/redispot"
+	"github.com/harshagv/artex-mirage/internal/emulator/smbpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/smtppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/telnetpot"
@@ -69,6 +70,7 @@ func run() error {
 		redisAuth   = flag.Bool("redis-requirepass", false, "behave as a Redis with requirepass set: every command waits for AUTH, which never succeeds (by default it is the exposed, password-less Redis the write-chain attacks expect)")
 		mysqlAddr   = flag.String("mysql-addr", "", "listen address for the MySQL emulator (empty disables it), e.g. 0.0.0.0:3306; its TLS certificates and RSA key are generated once and kept in -state-dir")
 		mysqlAccept = flag.Bool("mysql-accept-logins", false, "let every MySQL login in once its password is recorded, and answer queries from a canned read-only catalogue; nothing is executed (by default every login is denied)")
+		smbAddr     = flag.String("smb-addr", "", "listen address for the SMB tripwire (empty disables it), e.g. 0.0.0.0:445; it negotiates as Samba 4.15 and refuses every session")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
@@ -275,6 +277,22 @@ func run() error {
 		emulators = append(emulators, db)
 	} else if *mysqlAccept {
 		return errors.New("-mysql-accept-logins needs -mysql-addr")
+	}
+	if *smbAddr != "" {
+		guid, err := smbpot.LoadOrCreateGUID(filepath.Join(*stateDir, "smb-server-guid"))
+		if err != nil {
+			return fmt.Errorf("smb server guid: %w", err)
+		}
+		share, err := smbpot.New(smbpot.Config{
+			Addr:       *smbAddr,
+			ServerGUID: guid,
+			Sink:       sinkAdapter{store},
+			Logger:     logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, share)
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a

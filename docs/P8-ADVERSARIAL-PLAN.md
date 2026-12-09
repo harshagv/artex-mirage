@@ -93,7 +93,7 @@ locally.
 | 7. Three isolated environments | Missing | One process, one unverified compose file, no runtime. And one MCP server currently serves both evidence reads and finding writes, so the read path ARTEX needs and the control plane are the same endpoint. **That must be split.** |
 | 8. Dashboard | Missing | No dashboard to extend. A new one is needed (section 5, phase P10). |
 | 9. Demos 1 to 5 | None runnable | Demos 2 to 5 need the lab. Demo 1 needs the lab for "ARTEX receives the event". |
-| 1. P7 services | In progress | SMTP (P7d), Redis (P7e) and MySQL (P7f) done; SMB remains. |
+| 1. P7 services | In progress | SMTP (P7d), Redis (P7e), MySQL (P7f) and the SMB tripwire (P7g) done. |
 
 ## 4. Design decisions
 
@@ -159,7 +159,7 @@ P0 to P7:
 | P7d | **SMTP** as Postfix 3.6.4 | Records `MAIL FROM`, `RCPT TO` and `AUTH`; hashes message bodies; **never relays and never delivers** |
 | P7e | **Redis** 6.0.16 | `CONFIG SET dir/dbfilename` plus `SAVE` (the cron-write attack), `MODULE LOAD` and `EVAL` are recorded, never performed. `REPLICAOF` / `SLAVEOF` is recorded and **never dials**, under the same rule as FTP's `PORT` |
 | P7f | **MySQL 8.0** | Handshake and authentication capture; denies every login by default. **`-mysql-accept-logins`** (the owner's choice, 2026-12-10) lets logins in to a canned, read-only query catalogue; file writes, UDFs and file reads are refused and recorded |
-| P7g | **SMB2** as Samba 4.15 | Negotiate and NTLMSSP session setup. The challenge-response is recorded as credential material; no share is ever served |
+| P7g | **SMB2** as Samba 4.15 | **Done as a tripwire:** negotiation answered and fingerprinted, SMB1-only sweeps flagged, every session refused with its token unread. Credential capture was dropped (stopped by an AI safety check during development) |
 
 All four are Ubuntu 22.04's versions, which match the persona.
 

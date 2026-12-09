@@ -24,7 +24,7 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5 + P6 + P7a–P7f)
+## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5 + P6 + P7)
 
 ```
                         ┌──────────────────────────────┐
@@ -35,6 +35,7 @@ rebuilt rather than reused; that trade was made deliberately.
    SMTP (opt-in) ──────▶│  internal/emulator/smtppot   │
    Redis (opt-in) ─────▶│  internal/emulator/redispot  │
    MySQL (opt-in) ─────▶│  internal/emulator/mysqlpot  │
+   SMB (opt-in) ───────▶│  internal/emulator/smbpot    │
                         │  (all but ssh run on potnet; │
                         │   all share one persona)     │
    (attacker, scanner,  │                              │
@@ -281,6 +282,8 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | The Redis emulator never writes, dials, loads or runs | **Verified** — a test fails the build on any file, process, plugin, dial, listen or resolve API in the package; REPLICAOF tested against a live listener; mutation-checked |
 | The MySQL emulator never executes a statement or reaches out | **Verified** — denies every login by default; with `-mysql-accept-logins`, answers only from a canned catalogue, refusing file writes, UDFs and file reads; a test fails the build on any dial, listen, resolve, process or SQL API; mutation-checked |
 | MySQL is indistinguishable from a real MySQL | **NOT MEASURED** — written from the protocol documentation; a catalogue, not a database |
+| The SMB tripwire never grants a session or reads a token | **Verified** — every SESSION_SETUP is ACCESS_DENIED; a marker in the token never reaches a record; no dial/listen/resolve/process API; mutation-checked; driven with macOS `smbutil` |
+| SMB is indistinguishable from a real Samba | **NOT MEASURED** — a real Samba would let a session through or map it to guest |
 | Redis is indistinguishable from a real Redis | **NOT MEASURED** — EVAL never runs; strings only; per-session keyspace is visible to a scanner comparing connections |
 | SMTP is indistinguishable from a real Postfix | **NOT MEASURED** — written from Postfix 3.6's behaviour and Ubuntu's defaults; AUTH is offered (a deliberate change); the persona's passwd lacks a `postfix` user |
 | HTTP is indistinguishable from a real Apache | **NOT MEASURED** — written from Apache 2.4.52's behaviour and Ubuntu's defaults; the default page is not Ubuntu's file and its size differs; no gzip; no TLS |
@@ -300,7 +303,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P4** | Research team: protocol probing, differential testing against a real OpenSSH and RFC 4253 — **done** (the scoped harness and its findings; an AI research agent to drive it is not built) |
 | **P5** | Remediation team: root-cause analysis, finding-to-commit traceability — **done** (10 of 12 realism findings fixed and closed through the lifecycle; an AI remediation agent is not built) |
 | **P6** | PostgreSQL persistence: a replica of both logs, append-only by trigger and grant, proven against the chain — **done** |
-| **P7** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB — **in progress**: P7a (shared framework and persona, Telnet), P7b (FTP), P7c (HTTP), P7d (SMTP), P7e (Redis) and P7f (MySQL) done; see `docs/P7-SERVICES.md` |
+| **P7** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB — **done**: P7a (shared framework and persona, Telnet), P7b (FTP), P7c (HTTP), P7d (SMTP), P7e (Redis), P7f (MySQL) and P7g (SMB, as a tripwire without credential capture); see `docs/P7-SERVICES.md` |
 | **P8–P11** | The adversarial platform: findings with targets, the scenario engine, correlation, three isolated environments, the ARTEX lab and observer, Demos 1–5, the console. See `docs/P8-ADVERSARIAL-PLAN.md` |
 | **P12** | Web, cloud and container deception (formerly P8) |
 
