@@ -317,6 +317,26 @@ default — and reports every way the answers differ from a real OpenSSH's.
 findings under the research credential. See
 [docs/P4-RESEARCH.md](docs/P4-RESEARCH.md).
 
+### Running attack scenarios
+
+```bash
+mirage-scenario run -scope scope.json -scenario scenarios/category-a/redis-cron-write.json \
+  -log runs/redis.jsonl -evidence .state/evidence.jsonl
+mirage-scenario replay -scope scope.json -original runs/redis.jsonl -log runs/redis-replay.jsonl \
+  -evidence .state/evidence.jsonl
+```
+
+A scenario file has the change request's eleven fields: an ID, a target
+environment, an objective, preconditions, synthetic data, expected and
+forbidden behaviour, execution permissions, evidence requirements, success
+criteria and cleanup. The runner reaches only targets in the scope file,
+with an HTTP allow-list where one is set. It judges evidence only from its
+own connections, in a log whose chain verifies, and writes a hash-chained
+run log that can be replayed. Seven Category A scenarios are in
+`scenarios/category-a/`. One of them, `A-ssh-auth`, fails against the
+emulator on purpose: it found a real discrepancy. See
+[docs/P8-SCENARIOS.md](docs/P8-SCENARIOS.md).
+
 ### If `go` commands fail with "modules disabled"
 
 This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
@@ -481,6 +501,7 @@ cmd/qagate/                Team 1's release gate (make qa)
 cmd/mirage-probe/          Team 2's research harness
 cmd/mirage-lifecycle/      moves findings through the lifecycle; QA decides from evidence
 cmd/mirage-pg/             replicates both logs to PostgreSQL and proves the replica
+cmd/mirage-scenario/       runs and replays attack scenarios; hash-chained run logs
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
@@ -505,7 +526,9 @@ internal/capability/       the grant table, and what it really enforces
 internal/testintegrity/    detects a test suite weakened against a base revision
 internal/coverage/         cover-profile parsing and ratcheting floors
 internal/readiness/        the verdict: run + integrity + coverage -> READY or not
-internal/scope/            what the research harness may reach, enforced at connect(2)
+internal/scope/            what the research harness may reach, enforced at connect(2); HTTP allow-lists
+internal/scenario/         the scenario format, runner, run log and replay
+scenarios/category-a/      the Category A scenarios, against the emulators
 internal/probe/            the SSH probe battery, the differential, finding candidates
 internal/mcpclient/        a narrow MCP client for submitting findings
 internal/trace/            finding <-> commit traceability, and QA's decisions

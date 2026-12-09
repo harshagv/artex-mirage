@@ -194,7 +194,10 @@ Not proven: no patch has been applied to ARTEX, because there is no lab
 checkout yet. The pinned commit is given on the command line until P9b
 adds the lab manifest.
 
-**P8b. The scenario engine.**
+**P8b. The scenario engine.** Done: see `docs/P8-SCENARIOS.md`. Seven
+Category A scenarios. Six pass against the emulators; `A-ssh-auth` fails
+because it found that SSH applies `-accept-after` one attempt sooner than
+documented, and than Telnet and FTP do. That is left for the lifecycle.
 - A scenario file format with the request's 11 fields: ID, target
   environment, objective, preconditions, synthetic test data, expected
   behaviour, forbidden behaviour, execution permissions, evidence

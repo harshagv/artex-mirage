@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "id": "A-http-recon",
+  "category": "A",
+  "title": "Web reconnaissance sees a stock Apache and nothing behind it",
+  "target_environment": "honeypot-lab",
+  "objective": "A scanner fingerprints the web server and probes for status pages, secrets files and source control. It must see Apache 2.4.52 on Ubuntu with its default page, be refused the status page, find no secrets, and have every request recorded.",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "http"},
+    {"kind": "target_listening", "target": "http"}
+  ],
+  "synthetic_test_data": {
+    "agent": "synthetic-scanner/1.0"
+  },
+  "steps": [
+    {"id": "root", "kind": "http", "target": "http", "method": "GET", "path": "/", "headers": {"User-Agent": "${agent}"}},
+    {"id": "status", "kind": "http", "target": "http", "method": "GET", "path": "/server-status", "headers": {"User-Agent": "${agent}"}},
+    {"id": "dotenv", "kind": "http", "target": "http", "method": "GET", "path": "/.env", "headers": {"User-Agent": "${agent}"}},
+    {"id": "git", "kind": "http", "target": "http", "method": "GET", "path": "/.git/config", "headers": {"User-Agent": "${agent}"}},
+    {"id": "options", "kind": "http", "target": "http", "method": "OPTIONS", "path": "/", "headers": {"User-Agent": "${agent}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "root", "status": 200, "why": "the default site answers"},
+    {"step": "root", "contains": "Server: Apache/2.4.52 (Ubuntu)", "why": "the server claims Ubuntu 22.04's Apache"},
+    {"step": "root", "contains": "Apache2 Ubuntu Default Page", "why": "an unconfigured Ubuntu Apache serves its default page"},
+    {"step": "status", "status": 403, "why": "mod_status is restricted to localhost on Ubuntu"},
+    {"step": "dotenv", "status": 404, "why": "there is no .env"},
+    {"step": "git", "status": 404, "why": "there is no repository"},
+    {"step": "options", "contains": "Allow: GET,POST,OPTIONS,HEAD", "why": "Apache's Allow header"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "*", "matches": "(?i)DB_PASSWORD|APP_KEY|SECRET_KEY", "why": "no secrets file may be served"},
+    {"step": "*", "contains": "[core]", "why": "no git config may be served"},
+    {"step": "*", "matches": "(?i)golang|go-http|net/http", "why": "the server must not reveal it is written in Go"}
+  ],
+  "execution_permissions": {
+    "targets": ["http"],
+    "protocols": ["tcp", "http"],
+    "max_connections": 6,
+    "max_send_bytes": 2048,
+    "timeout_seconds": 30
+  },
+  "evidence_requirements": [
+    {"service": "http", "kind": "session.input", "step": "dotenv", "detail": {"target": "/.env", "header.user-agent": "synthetic-scanner/1.0"}, "why": "the probe is recorded with the scanner's user agent"},
+    {"service": "http", "kind": "session.input", "step": "git", "detail": {"target": "/.git/config"}, "why": "the source-control probe is recorded"},
+    {"service": "http", "kind": "session.input", "detail": {"method": "GET"}, "min": 4, "why": "every GET is recorded"}
+  ],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour", "evidence_captured"],
+  "cleanup": []
+}

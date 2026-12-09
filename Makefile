@@ -101,6 +101,8 @@ fuzz:
 	$(GO) test ./internal/emulator/mysqlpot/ -run XXX -fuzz '^FuzzParseResponse$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/smbpot/ -run XXX -fuzz '^FuzzMessages$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/trace/ -run XXX -fuzz '^FuzzPatchPaths$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/scenario/ -run XXX -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/scope/ -run XXX -fuzz '^FuzzHTTPRuleNeverClimbsOut$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run
@@ -118,6 +120,7 @@ build:
 	$(GO) build -trimpath -o bin/mirage-probe ./cmd/mirage-probe
 	$(GO) build -trimpath -o bin/mirage-lifecycle ./cmd/mirage-lifecycle
 	$(GO) build -trimpath -o bin/mirage-pg ./cmd/mirage-pg
+	$(GO) build -trimpath -o bin/mirage-scenario ./cmd/mirage-scenario
 
 ## Team 1's release gate: run the suite, then judge it. Exits 0 READY,
 ## 1 NOT_READY, 2 if the gate itself could not run -- that is qagate's status.
