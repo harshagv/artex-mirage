@@ -454,4 +454,15 @@ func TestRedisAttemptsMapToWhatTheyWouldHaveDone(t *testing.T) {
 	if got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Method: "password", Service: "redis"})); !slices.Equal(got, []string{PasswordGuessing.ID}) {
 		t.Errorf("a failed redis AUTH mapped to %v", got)
 	}
+	// MySQL: a failed login is password guessing; the handshake is not
+	// shell input, and a login is not an interactive remote service.
+	if got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Method: "password", Service: "mysql"})); !slices.Equal(got, []string{PasswordGuessing.ID}) {
+		t.Errorf("a failed mysql login mapped to %v", got)
+	}
+	if got := Map(Observation{Kind: event.KindSessionInput, Command: "root", Service: "mysql"}); got != nil {
+		t.Errorf("a mysql handshake mapped to %v", IDs(got))
+	}
+	if got := Map(Observation{Kind: event.KindSessionOpen, Service: "mysql"}); got != nil {
+		t.Errorf("a mysql connection mapped to %v", IDs(got))
+	}
 }
