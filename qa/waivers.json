@@ -1,4 +1,12 @@
 {
   "version": 1,
-  "waivers": []
+  "waivers": [
+    {
+      "kind": "test_removed",
+      "key": "internal/scenario.TestSSHAuthScenarioFindsTheAcceptAfterDiscrepancy",
+      "reason": "It asserted the bug: that A-ssh-auth fails because sshpot accepted the AcceptAfter-th attempt. With the fix it is replaced by TestSSHAuthScenarioHoldsTheDocumentedAcceptAfter, which requires the scenario to pass with exactly three refusals before the accepted fourth guess -- stricter than what it replaces.",
+      "approved_by": "qa-1",
+      "finding": "F-tLviWtDxlgLfCXd2"
+    }
+  ]
 }

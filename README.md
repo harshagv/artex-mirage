@@ -333,8 +333,9 @@ criteria and cleanup. The runner reaches only targets in the scope file,
 with an HTTP allow-list where one is set. It judges evidence only from its
 own connections, in a log whose chain verifies, and writes a hash-chained
 run log that can be replayed. Seven Category A scenarios are in
-`scenarios/category-a/`. One of them, `A-ssh-auth`, fails against the
-emulator on purpose: it found a real discrepancy. See
+`scenarios/category-a/`. The first run of `A-ssh-auth` found a real bug
+(SSH applied `-accept-after` one guess early), which was fixed through the
+lifecycle with scenario runs as QA's evidence. See
 [docs/P8-SCENARIOS.md](docs/P8-SCENARIOS.md).
 
 ### If `go` commands fail with "modules disabled"

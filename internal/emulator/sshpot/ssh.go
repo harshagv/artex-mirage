@@ -545,7 +545,9 @@ func (e *Emulator) passwordCallbackFor(sessionID, remote string) func(ssh.ConnMe
 		if want, ok := e.cfg.AcceptCredentials[meta.User()]; ok && want == string(password) {
 			accepted = true
 		}
-		if !accepted && e.cfg.AcceptAfter > 0 && failures+1 >= e.cfg.AcceptAfter {
+		// After AcceptAfter failures, not on the AcceptAfter-th attempt:
+		// what the flag and this field document, and what Telnet and FTP do.
+		if !accepted && e.cfg.AcceptAfter > 0 && failures >= e.cfg.AcceptAfter {
 			accepted = true
 		}
 

@@ -4,10 +4,11 @@
 //
 //	list                                     any role
 //	show       -finding ID                   any role
-//	reproduce  -finding IDs -probe-run R     qa: TEST_REQUEST, then FINDING_VALIDATED or TEST_RESULT
+//	reproduce  -finding IDs -probe-run R | -scenario-run S
+//	                                         qa: TEST_REQUEST, then FINDING_VALIDATED or TEST_RESULT
 //	remediate  -finding IDs -commit-msg M -commit-files F [-patch P -artex-commit H]
 //	                                         remediation: REMEDIATION_SUBMITTED from the commit itself
-//	verify     -finding IDs -commit-msg M -commit-files F -probe-run R | -patch P
+//	verify     -finding IDs -commit-msg M -commit-files F -probe-run R | -scenario-run S | -patch P
 //	                                         qa: VERIFICATION_PASSED or VERIFICATION_FAILED
 //	regress    -finding IDs -gate-report G   qa: TEST_RESULT or REGRESSION_DETECTED
 //	advance    -finding IDs -message T -text S
@@ -79,6 +80,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		tokenFile   = fl.String("token-file", "", "file holding this role's credential, mode 0600 (required)")
 		ids         = fl.String("finding", "", "finding id, or several separated by commas")
 		probeRun    = fl.String("probe-run", "", "mirage-probe -json output")
+		scenarioRun = fl.String("scenario-run", "", "a mirage-scenario run log, for a finding that names its scenario")
 		commitMsg   = fl.String("commit-msg", "", "git show -s --format=%H%n%B <rev>")
 		commitFiles = fl.String("commit-files", "", "git diff-tree --root --no-commit-id --name-only -r <rev>")
 		gateReport  = fl.String("gate-report", "", "qagate -report-json output")
@@ -113,8 +115,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// nothing on the server and leaves nothing in its log.
 	var (
 		err    error
-		run_   trace.ProbeRun
-		hasRun bool
+		run_   trace.Behaviour
 		commit trace.Commit
 		report readiness.Report
 		patch  []byte
@@ -124,8 +125,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "show":
 		err = needs(len(findingIDs) == 1, "exactly one -finding")
 	case "reproduce":
-		if err = needs(len(findingIDs) > 0 && *probeRun != "", "-finding and -probe-run"); err == nil {
-			run_, err = trace.LoadProbeRun(*probeRun)
+		if err = needs(len(findingIDs) > 0 && (*probeRun != "") != (*scenarioRun != ""), "-finding, and one of -probe-run and -scenario-run"); err == nil {
+			run_, err = loadBehaviour(*probeRun, *scenarioRun)
 		}
 	case "remediate":
 		if err = needs(len(findingIDs) > 0 && *commitMsg != "" && *commitFiles != "", "-finding, -commit-msg and -commit-files"); err == nil {
@@ -146,13 +147,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	case "verify":
-		if err = needs(len(findingIDs) > 0 && *commitMsg != "" && *commitFiles != "" && (*probeRun != "" || *patchPath != ""),
-			"-finding, -commit-msg, -commit-files, and -probe-run (emulator findings) or -patch (ARTEX lab findings)"); err == nil {
+		if err = needs(len(findingIDs) > 0 && *commitMsg != "" && *commitFiles != "" && (*probeRun != "" || *scenarioRun != "" || *patchPath != ""),
+			"-finding, -commit-msg, -commit-files, and -probe-run or -scenario-run (emulator findings) or -patch (ARTEX lab findings)"); err == nil {
 			commit, err = trace.LoadCommit(*commitMsg, *commitFiles)
 		}
-		if err == nil && *probeRun != "" {
-			run_, err = trace.LoadProbeRun(*probeRun)
-			hasRun = true
+		if err == nil && *probeRun != "" && *scenarioRun != "" {
+			err = errors.New("verify takes one of -probe-run and -scenario-run")
+		}
+		if err == nil && (*probeRun != "" || *scenarioRun != "") {
+			run_, err = loadBehaviour(*probeRun, *scenarioRun)
 		}
 		if err == nil && *patchPath != "" {
 			patch, err = trace.LoadPatch(*patchPath)
@@ -212,7 +215,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		case "remediate":
 			err = s.remediate(ctx, id, commit, *artexCommit, *patchPath, patch)
 		case "verify":
-			worst(s.verify(ctx, id, commit, run_, hasRun, patch))
+			worst(s.verify(ctx, id, commit, run_, patch))
 		case "regress":
 			worst(s.regress(ctx, id, report))
 		case "advance":
@@ -309,7 +312,15 @@ func (s session) show(ctx context.Context, id string) error {
 }
 
 // reproduce is QA picking a finding up and checking it independently.
-func (s session) reproduce(ctx context.Context, id string, r trace.ProbeRun) int {
+// loadBehaviour reads whichever of a probe run and a scenario run was given.
+func loadBehaviour(probeRun, scenarioRun string) (trace.Behaviour, error) {
+	if scenarioRun != "" {
+		return trace.LoadScenarioRun(scenarioRun)
+	}
+	return trace.LoadProbeRun(probeRun)
+}
+
+func (s session) reproduce(ctx context.Context, id string, r trace.Behaviour) int {
 	f, err := s.get(ctx, id)
 	if err != nil {
 		return s.errorf(id, err)
@@ -355,7 +366,7 @@ func (s session) remediate(ctx context.Context, id string, c trace.Commit, artex
 
 // verify is QA ruling on a fix: the record must be true to the commit, and a
 // fresh probe run must no longer show the difference.
-func (s session) verify(ctx context.Context, id string, c trace.Commit, r trace.ProbeRun, hasRun bool, patch []byte) int {
+func (s session) verify(ctx context.Context, id string, c trace.Commit, r trace.Behaviour, patch []byte) int {
 	f, err := s.get(ctx, id)
 	if err != nil {
 		return s.errorf(id, err)
@@ -363,8 +374,8 @@ func (s session) verify(ctx context.Context, id string, c trace.Commit, r trace.
 	if f.Target == finding.TargetARTEXLab {
 		return s.verifyLab(ctx, f, c, patch)
 	}
-	if !hasRun {
-		return s.errorf(id, errors.New("an emulator finding is verified by a fresh probe run: give -probe-run"))
+	if r == nil {
+		return s.errorf(id, errors.New("an emulator finding is verified by a fresh run: give -probe-run or -scenario-run"))
 	}
 	problems := trace.Check(f, c)
 	fixed, why := r.Fixed(f)
@@ -406,9 +417,19 @@ func (s session) verifyLab(ctx context.Context, f finding.Finding, c trace.Commi
 // regress is QA's regression run: the whole release gate, not just the fix.
 func (s session) regress(ctx context.Context, id string, rep readiness.Report) int {
 	if rep.Verdict == readiness.Ready {
+		// A READY gate can still have passed weakenings on a waiver; the
+		// record names them rather than claiming there were none.
+		weakened := "no weakening"
+		if n := len(rep.Waived); n > 0 {
+			keys := make([]string, n)
+			for i, w := range rep.Waived {
+				keys[i] = w.Key
+			}
+			weakened = fmt.Sprintf("%d waived weakening(s): %s", n, strings.Join(keys, ", "))
+		}
 		if _, err := s.advance(ctx, id, teams.MsgTestResult, fmt.Sprintf(
-			"release gate READY at %s against %s: %d tests passed, 0 failed, no weakening, suite %s",
-			rep.HeadRev, rep.BaseRev, rep.Totals.Passed, rep.SuiteFingerprint)); err != nil {
+			"release gate READY at %s against %s: %d tests passed, 0 failed, %s, suite %s",
+			rep.HeadRev, rep.BaseRev, rep.Totals.Passed, weakened, rep.SuiteFingerprint)); err != nil {
 			return s.errorf(id, err)
 		}
 		return exitOK

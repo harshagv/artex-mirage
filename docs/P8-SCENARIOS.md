@@ -115,7 +115,7 @@ change request's list:
 
 | Scenario | Against | Result against `deceptiond` |
 |---|---|---|
-| `A-ssh-auth` | SSH | **Fails**, and correctly (see below) |
+| `A-ssh-auth` | SSH | Pass, after the fix below; it failed before |
 | `A-http-recon` | HTTP | Pass |
 | `A-sql-injection` | HTTP | Pass |
 | `A-command-injection` | HTTP and SSH | Pass |
@@ -125,23 +125,66 @@ change request's list:
 
 Kubernetes API reconnaissance waits for the cloud decoys (P12).
 
-**What `A-ssh-auth` found.** `-accept-after N` is documented on the flag,
-and on the SSH, Telnet and FTP configs, as accepting after N failed
-attempts. Telnet and FTP do that: the (N+1)th attempt is let in. SSH lets in
-the Nth attempt, after N−1 failures, and `TestAcceptAfterLetsClientIn` pins
-that behaviour. So one `deceptiond -accept-after 3` lets a client in one
-attempt sooner on SSH than on Telnet or FTP. The scenario holds SSH to the
-documented contract, so it fails on two evidence requirements (two failures
-recorded where three were expected, and the third guess accepted instead of
-the fourth). This is left as found. Fixing either the code or the
-documentation is a lifecycle decision, not something a test harness should
-decide.
+**What `A-ssh-auth` found, and how it was fixed.** `-accept-after N` is
+documented, on the flag and on the SSH, Telnet and FTP configs, as accepting
+after N failed attempts. Telnet and FTP did that. SSH let in the Nth
+attempt, after N−1 failures, so one `deceptiond -accept-after 3` let SSH
+clients in one guess sooner. The owner chose to fix the code to match the
+documentation, and the fix went through the lifecycle as
+F-tLviWtDxlgLfCXd2:
+
+| Step | By | Evidence |
+|---|---|---|
+| DISCOVERY | research-1 | scenario run R-36f6f91e8e16743d failed on evidence requirements 1 and 2 |
+| REPRODUCTION, then REMEDIATION | qa-1 | its own run, R-19bb0a9b8b5b4e04: the third guess accepted after two refusals |
+| VERIFICATION | remediation-1 | commit 6994b05, one line in `sshpot/ssh.go`, no tests |
+| REGRESSION_TESTING | qa-1 | `mirage-lifecycle verify -scenario-run`: the trace holds, and run R-1316840737dccb7e, started after the fix, passes |
+| ACCEPTANCE | qa-1 | `make qa` READY at b76795e, 517 tests |
+| CLOSED | operator | |
+
+In `git log`, on the branch merged with `--no-ff`:
+
+```
+4bf558c fix(lifecycle): a regression record names waived weakenings
+b76795e feat(trace): a scenario run is QA's evidence for a finding that names it
+9746d51 qa: rule on the sshpot accept-after fix, and pin the fixed behaviour   tests only
+6994b05 fix(sshpot): accept after -accept-after failures, not on that attempt  no tests
+```
+
+As in P5, the fix commit fails the two tests that pinned the old behaviour,
+and nothing else, until QA's commit rules on it. QA's commit changes only
+tests and `qa/waivers.json`. The test that asserted the bug is replaced by a
+stricter one, and its removal is waived, approved by `qa-1` and tied to the
+finding. `make qa` with `QA_AGENTS` checked `qa-1` against the registry.
+All seven scenarios now pass.
+
+**One record in this finding is inaccurate.** Its ACCEPTANCE step says
+"no weakening", though the gate passed one weakening on that waiver. The
+wording in `regress` had been wrong since P5; this was the first finding
+that needed a waiver. The log is append-only, so the record stays as it is.
+Commit 4bf558c makes the record name each waived weakening.
+
+## Scenario runs as QA's evidence
+
+`mirage-lifecycle reproduce` and `verify` accept `-scenario-run LOG` as well
+as a probe run. A run counts as evidence about a finding only if:
+
+- its log verifies and the run finished (a verdict and `run.end`);
+- the finding names the scenario's ID as a whole word in its title,
+  summary or reproduction steps. Without that rule, any passing scenario
+  would "verify" any fix.
+
+A run used to verify must also have **started after the latest remediation
+was submitted**, so it judged the fix and not the code before it. A probe
+run would have passed this finding vacuously, because a probe battery never
+shows a difference it does not measure. 6 mutants on these rules, all caught.
 
 ## What was proven, and how
 
 - **The Go suite runs the committed scenarios against real emulators**
-  in-process (SSH, HTTP, Redis and SMTP), writing to a real evidence log. The
-  six pass, and `A-ssh-auth` fails on exactly evidence requirements 1 and 2.
+  in-process (SSH, HTTP, Redis and SMTP), writing to a real evidence log.
+  All seven pass. Before the fix, `A-ssh-auth` failed on exactly evidence
+  requirements 1 and 2.
 - **Run against the `deceptiond` binary**, the same seven gave the same
   results. A replay sent identical bytes and reached the same verdict.
   Editing one field of a run log, or dropping a record, was caught by
