@@ -36,7 +36,14 @@ var forbiddenImports = map[string]forbidden{
 		// container runtime stops it. Go exports no portable SIGTERM
 		// constant, and process lifecycle is not on the attacker data path:
 		// nothing a client sends reaches this import.
-		allowedIn: []string{"cmd/deceptiond/main.go"},
+		//
+		// internal/scope names syscall.RawConn because net.Dialer.Control's
+		// signature does, and calls nothing through it. That hook is what
+		// checks the address the kernel is about to connect to, so the
+		// research harness cannot reach an address outside its scope even
+		// if the code above it is wrong. Removing the exception would mean
+		// removing that check.
+		allowedIn: []string{"cmd/deceptiond/main.go", "internal/scope/scope.go"},
 	},
 	"plugin":       {reason: "loading code at runtime defeats the containment story"},
 	"net/http/cgi": {reason: "CGI executes programs per request"},

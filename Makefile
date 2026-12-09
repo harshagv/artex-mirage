@@ -89,6 +89,7 @@ fuzz:
 	$(GO) test ./internal/testintegrity/ -run XXX -fuzz '^FuzzSnapshotNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/coverage/ -run XXX -fuzz '^FuzzParseNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/readiness/ -run XXX -fuzz '^FuzzParseEventsNeverPanics$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/probe/ -run XXX -fuzz '^FuzzNormaliseNeverPanics$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run
@@ -103,6 +104,7 @@ fuzz-reset:
 build:
 	$(GO) build -trimpath -o bin/deceptiond ./cmd/deceptiond
 	$(GO) build -trimpath -o bin/qagate ./cmd/qagate
+	$(GO) build -trimpath -o bin/mirage-probe ./cmd/mirage-probe
 
 ## Team 1's release gate: run the suite, then judge it. Exits 0 READY,
 ## 1 NOT_READY, 2 if the gate itself could not run -- that is qagate's status.

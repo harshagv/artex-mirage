@@ -4,20 +4,23 @@ A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes
 nothing.
 
-**Status: P3.** One emulator (SSH), the observation model, a hash-chained
+**Status: P4.** One emulator (SSH), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
 credentials, so a role is something an agent *is* rather than something it
-claims, and Team 1's release gate, which refuses a green test run produced by
-a weakened suite. The teams' AI agents are not built yet.
+claims, Team 1's release gate, which refuses a green test run produced by
+a weakened suite, and Team 2's research harness, which measured how a scanner
+can tell the emulator from a real OpenSSH and filed what it found as findings.
+The teams' AI agents are not built yet.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
 honest table of what is and is not yet proven,
 [docs/P2-IDENTITY.md](docs/P2-IDENTITY.md) for the credential and capability
 model and what it deliberately does not do,
 [docs/P3-QA-GATE.md](docs/P3-QA-GATE.md) for the release gate and what it
-cannot see, and
+cannot see, [docs/P4-RESEARCH.md](docs/P4-RESEARCH.md) for the research
+harness, what it found, and the measurement mistakes it took to get there, and
 [docs/P1B-ASSUMPTIONS.md](docs/P1B-ASSUMPTIONS.md) for what the brief did not
 settle and where this deviates from it.
 
@@ -190,6 +193,21 @@ green and this gate NOT_READY. Deliberate weakenings go in `qa/waivers.json`
 with a reason and an approver. The report is `.qa/readiness.md`. See
 [docs/P3-QA-GATE.md](docs/P3-QA-GATE.md).
 
+### Probing the emulator for fingerprints
+
+```bash
+mirage-probe -scope scope.json -target emulator \
+  -reference internal/probe/testdata/reference-openssh-10.5.json \
+  -known internal/probe/testdata/known-differences.json
+```
+
+Sends eleven fixed SSH probes to a target **named in a scope file** — an IP
+literal in a private range, with who authorised it; nothing is in scope by
+default — and reports every way the answers differ from a real OpenSSH's.
+`-submit <mcp-url> -token-file <research token>` files new differences as
+findings under the research credential. See
+[docs/P4-RESEARCH.md](docs/P4-RESEARCH.md).
+
 ### If `go` commands fail with "modules disabled"
 
 This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
@@ -343,6 +361,7 @@ test — but a honeypot should not run on one layer.
 ```
 cmd/deceptiond/            daemon, -verify and -check-head modes
 cmd/qagate/                Team 1's release gate (make qa)
+cmd/mirage-probe/          Team 2's research harness
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
@@ -358,6 +377,9 @@ internal/capability/       the grant table, and what it really enforces
 internal/testintegrity/    detects a test suite weakened against a base revision
 internal/coverage/         cover-profile parsing and ratcheting floors
 internal/readiness/        the verdict: run + integrity + coverage -> READY or not
+internal/scope/            what the research harness may reach, enforced at connect(2)
+internal/probe/            the SSH probe battery, the differential, finding candidates
+internal/mcpclient/        a narrow MCP client for submitting findings
 qa/                        coverage floors and waivers, reviewed like code
 deploy/                    Dockerfile + compose isolation posture (unverified)
 docs/ARCHITECTURE.md       design, safety argument, proven/unproven table
@@ -365,6 +387,7 @@ docs/ARTEX-INTEGRATION.md  the MCP contract, and why there is no REST API
 docs/P1B-ASSUMPTIONS.md    what the brief did not settle, and where I deviated
 docs/P2-IDENTITY.md        credentials, grants, and what they do not cover
 docs/P3-QA-GATE.md         the release gate, its waivers, and its blind spots
+docs/P4-RESEARCH.md        the research harness, its findings, and its mistakes
 ```
 
 ## Licence
