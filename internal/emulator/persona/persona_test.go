@@ -82,3 +82,15 @@ func TestHomeEntriesAgreeWithLs(t *testing.T) {
 		t.Errorf("ls says %v; HomeEntries says %v", got, names)
 	}
 }
+
+func TestLocalUsersAgreeWithPasswd(t *testing.T) {
+	out, _ := Shell{}.Respond("cat /etc/passwd")
+	var names []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		name, _, _ := strings.Cut(line, ":")
+		names = append(names, name)
+	}
+	if got := LocalUsers(); strings.Join(got, ",") != strings.Join(names, ",") || len(got) < 5 {
+		t.Errorf("LocalUsers %v, passwd %v", got, names)
+	}
+}

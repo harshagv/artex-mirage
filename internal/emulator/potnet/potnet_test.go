@@ -2,10 +2,18 @@ package potnet
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -307,5 +315,75 @@ func TestReadWithinCannotOutliveTheSession(t *testing.T) {
 	evs = sink2.waitFor(t, "idle close", func(e []event.Event) bool { return len(closes(e)) == 1 })
 	if r := closes(evs)[0].Detail["reason"]; r != "deadline" {
 		t.Errorf("idle limit: %q", r)
+	}
+}
+
+func selfSigned(t *testing.T) *tls.Config {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+}
+
+func TestStartTLSKeepsTheBudgetAndTheDeadline(t *testing.T) {
+	cfg := selfSigned(t)
+	got := make(chan string, 1)
+	srv, sink, _, _ := start(t, Config{MaxInputBytes: 4096, MaxSessionDuration: 3 * time.Second}, func(_ context.Context, s *Session) {
+		if _, err := s.StartTLS(cfg); err != nil {
+			got <- "handshake: " + err.Error()
+			s.CloseReason(ReasonFor(err))
+			return
+		}
+		buf := make([]byte, 5)
+		if _, err := io.ReadFull(s, buf); err != nil {
+			got <- "read: " + err.Error()
+			return
+		}
+		_ = s.WriteString("pong:" + string(buf))
+		got <- fmt.Sprint(s.BytesIn())
+		s.CloseReason(ReasonFor(drain(s)))
+	})
+
+	raw := dial(t, srv)
+	c := tls.Client(raw, &tls.Config{InsecureSkipVerify: true})
+	if _, err := c.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, 10)
+	if _, err := io.ReadFull(c, reply); err != nil || string(reply) != "pong:hello" {
+		t.Fatalf("reply %q, %v", reply, err)
+	}
+	// The handshake's bytes were counted, not just the five plaintext ones.
+	if n, _ := strconv.Atoi(<-got); n <= 5 {
+		t.Errorf("BytesIn %d after a TLS handshake", n)
+	}
+	// Past the budget, over TLS, the session ends on the budget.
+	_, _ = c.Write(make([]byte, 8192))
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	if r := closes(evs)[0].Detail["reason"]; r != "session_input_budget_exhausted" {
+		t.Errorf("reason %q, want the budget", r)
+	}
+
+	// A client that never completes the handshake is held no longer than
+	// the session deadline.
+	srv2, _, _, _ := start(t, Config{MaxSessionDuration: 200 * time.Millisecond}, func(_ context.Context, s *Session) {
+		_, err := s.StartTLS(cfg)
+		got <- fmt.Sprint(err != nil)
+	})
+	_ = dial(t, srv2)
+	select {
+	case v := <-got:
+		if v != "true" {
+			t.Error("a silent client completed a handshake")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the handshake outlived the session deadline")
 	}
 }

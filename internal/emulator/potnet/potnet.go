@@ -14,6 +14,7 @@ package potnet
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -176,6 +177,7 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 		srv:     s,
 	}
 	sess.in = &budgetReader{r: conn, remaining: s.cfg.MaxInputBytes}
+	sess.rd = sess.in
 	// One deadline for the whole connection: a client that sends nothing
 	// must not hold a slot.
 	sess.deadline = start.Add(s.cfg.MaxSessionDuration)
@@ -232,13 +234,14 @@ type Session struct {
 
 	conn        net.Conn
 	deadline    time.Time
-	in          *budgetReader
+	in          *budgetReader // counts bytes on the wire
+	rd          io.Reader     // what Read reads: in, or the TLS layer over it
 	srv         *Server
 	closeReason string
 }
 
 // Read reads from the client, within the input budget.
-func (s *Session) Read(p []byte) (int, error) { return s.in.Read(p) }
+func (s *Session) Read(p []byte) (int, error) { return s.rd.Read(p) }
 
 // Write writes to the client.
 func (s *Session) Write(p []byte) (int, error) { return s.conn.Write(p) }
@@ -271,6 +274,35 @@ func (s *Session) ReadWithin(d time.Duration) {
 	}
 	_ = s.conn.SetReadDeadline(t)
 }
+
+// StartTLS turns the connection into a TLS server connection, as a
+// STARTTLS command does, and returns the negotiated state. Call it from the
+// handler's goroutine, after the reply that agrees to it has been written.
+//
+// The TLS layer reads through the input budget, so every byte on the wire
+// counts, handshake included: a client cannot spend the budget's worth of
+// bytes on a handshake for free. The session's deadline still bounds the
+// handshake and everything after it.
+//
+// Bytes the caller has buffered from before the upgrade are not the TLS
+// stream. A protocol that allows STARTTLS must discard them (RFC 3207 says
+// so for SMTP) and should record that they were sent.
+func (s *Session) StartTLS(cfg *tls.Config) (tls.ConnectionState, error) {
+	tc := tls.Server(budgetConn{Conn: s.conn, in: s.in}, cfg)
+	if err := tc.Handshake(); err != nil {
+		return tls.ConnectionState{}, err
+	}
+	s.conn, s.rd = tc, tc
+	return tc.ConnectionState(), nil
+}
+
+// budgetConn is the raw connection with its reads charged to the budget.
+type budgetConn struct {
+	net.Conn
+	in *budgetReader
+}
+
+func (b budgetConn) Read(p []byte) (int, error) { return b.in.Read(p) }
 
 // Deadline is when the session ends. A protocol's secondary connections,
 // such as FTP's data channel, must end no later.

@@ -9,7 +9,7 @@ sub-phase, with its own gate and commit. This document grows with them.
 | **P7a** | Shared framework, shared persona, **Telnet** | **done** |
 | **P7b** | **FTP** | **done** |
 | **P7c** | **HTTP** | **done** |
-| P7d | SMTP | planned |
+| **P7d** | **SMTP** | **done** |
 | P7e | Redis | planned |
 | P7f | SQL | planned |
 | P7g | SMB | planned |
@@ -461,3 +461,161 @@ session's budget, and what each malformed request gets back is a decision.
   says they could be, and a real Apache with `mod_deflate` gzips the
   default page for clients that ask.
 - **No TLS (443).** HTTPS is not emulated.
+
+## P7d: SMTP
+
+```bash
+./bin/deceptiond -smtp-addr 0.0.0.0:2525 [-smtp-no-starttls] ...
+```
+
+It presents Postfix 3.6.4, the version Ubuntu 22.04 ships, with Ubuntu's
+defaults:
+
+- `220 <host> ESMTP Postfix (Ubuntu)`.
+- Postfix 3.6's EHLO list, `SIZE 10240000` included.
+- `smtpd_helo_required=no`; VRFY enabled.
+- `smtpd_hard_error_limit` of 20.
+- An HTTP request line gets Postfix's `221 2.7.0 Error: I can break rules,
+  too. Goodbye.`
+- STARTTLS with Ubuntu's self-signed "snakeoil" certificate: RSA 2048,
+  subject the host name, valid ten years, TLS 1.2 and up.
+  - The certificate is generated once and kept in
+    `-state-dir/smtp-snakeoil.pem` (mode 0600). A scanner that records the
+    certificate sees the same one after a restart, as it would on a real
+    host.
+
+**One deliberate change from Ubuntu's defaults: AUTH PLAIN and LOGIN are
+offered,** as on a Postfix with Dovecot SASL. A stock install offers no
+AUTH, but credential spraying against SMTP is common, and the credentials
+are the intelligence. `-smtp-no-starttls` turns off STARTTLS, and the
+`DisableAuth` setting turns off AUTH.
+
+### The three rules that make it safe
+
+**It never relays and never delivers.**
+
+- A recipient outside the persona's own domains (its host name,
+  `localhost`, `localhost.localdomain`) is refused at RCPT with
+  `554 5.7.1 … Relay access denied`. The attempt is recorded as
+  `request.denied` with reason `smtp_relay_denied`.
+- A message to a local user is accepted and answered
+  `250 2.0.0 Ok: queued as …`, and recorded as `mail.message`. Then it is
+  discarded.
+  - "Local user" means the persona's `/etc/passwd`, plus `postmaster`.
+    `persona.LocalUsers` is held to the shell's `cat /etc/passwd` by a test.
+- **There is no code that could send it.** `TestThereIsNoWayToSendMail`
+  fails the build if the package imports `net/smtp`, `net/http` or
+  `os/exec`, or calls any `Dial`, `Lookup` or `Resolver` function. No DNS
+  lookup is ever made.
+  - Mutation check: add a dialler to the package, and the test fails.
+
+**It never accepts a login.** Every AUTH is recorded and answered
+`535 5.7.8 Error: authentication failed: authentication failure`, after
+Dovecot's 2 s `auth_failure_delay`.
+
+- What is recorded: user and password, and `authzid` when it differs. An
+  undecodable credential is kept raw and marked malformed.
+- **The initial response is a credential, so the AUTH input record holds
+  only `AUTH <MECH>`.** A test checks that no input record contains a
+  password. Mutation check: record the whole line, and that test fails.
+
+**Everything is bounded:**
+
+- 2048-byte command lines (`line_length_limit`): longer is `500`, and the
+  session continues;
+- 512 KiB read per message: past that, `552` after the end of data, and
+  `truncated: true`;
+- 100 recipients (`452 4.5.3`);
+- 16 messages per session;
+- 20 errors per session;
+- 300 s per command (`smtpd_timeout`);
+- 2 MiB per session, **TLS handshake included**.
+
+### What a message record holds
+
+- The envelope: `mail_from`, `rcpt_to` and `rcpt_count`.
+- `bytes` and the `sha256` of the message after dot-unstuffing, which is the
+  message the client meant to send.
+- Up to seven headers: `Subject`, `From`, `To`, `Date`, `Message-ID`,
+  `X-Mailer`, `Reply-To`.
+- `transport` (`DATA` or `BDAT`, CHUNKING being advertised), and
+  `queue_id`.
+
+**The body is not kept, unlike an HTTP body.** A mail body is somebody's spam
+or phishing aimed at a mailbox. The hash clusters it, the headers say what
+it is, and the text itself would mostly be third parties' content.
+
+### STARTTLS, and two attacks it records
+
+- **`potnet.Session.StartTLS`** upgrades the connection mid-session.
+  - The TLS layer reads through the session's input budget, so a handshake
+    is not free.
+  - The session deadline bounds the handshake.
+  - Mutation check: let the handshake read the socket directly, and
+    `TestStartTLSKeepsTheBudgetAndTheDeadline` fails.
+- **STARTTLS command injection.** Bytes pipelined after `STARTTLS` in
+  plaintext would be executed as if they had come over TLS by a server
+  that kept them.
+  - Here they are discarded, as RFC 3207 requires, and recorded as
+    `starttls_pipelined_input_discarded` with a 256-byte sample.
+  - Mutation check: keep the old reader, and the pipelined `RSET` runs and
+    the test fails.
+- **SMTP smuggling (CVE-2023-51764).** Postfix 3.6 ends the data at a `.`
+  on a line ended by a bare LF, so Ubuntu's Postfix accepts it and so does
+  this emulator. The message record says `bare_lf_terminator: true`.
+
+### ATT&CK
+
+- Failed AUTH maps to `T1110.001 Password Guessing`, like any failed
+  login.
+- SMTP commands are not shell input. A refused relay and a mail message map
+  to no technique: an open-relay probe is not `T1090 Proxy` in ATT&CK's
+  sense. Tests pin both.
+
+### Verified
+
+- **Protocol tests over real TCP and TLS** (81.8% coverage, as the gate measures it) under `-race`:
+  the dialogue, local delivery and relay refusal, the no-sending guard,
+  bare-LF, size caps, BDAT, AUTH in each form, STARTTLS with the
+  injection, the limits, and certificate persistence.
+- **`FuzzParsePath`.** About 6.2M executions in 20 s; added to `make fuzz`.
+- **Mutation-checked.** Each of these was broken in turn and made the test
+  written for it fail:
+  - relaying to a foreign domain;
+  - a dialler in the package;
+  - pipelined STARTTLS input kept;
+  - AUTH accepted;
+  - the AUTH credential in the input record;
+  - the size cap removed;
+  - the error limit removed;
+  - dot-unstuffing removed;
+  - the TLS handshake bypassing the budget;
+  - the bare-LF terminator unrecorded.
+
+  **My first run of these was misleading.** One test sent recipients by
+  iterating a Go map, whose order is random. Three mutants "failed" it by
+  chance. The order is now fixed, the test passed 30 runs in a row, and
+  each mutant is caught by its own test.
+- **Driven against the real binary with macOS's `curl` and `openssl`:**
+  - delivery over STARTTLS (TLS 1.3): the recorded SHA-256 equals
+    `shasum -a 256` of the original file, after curl's dot-stuffing was
+    undone;
+  - a relay attempt: curl exit 55, `RCPT failed: 554`;
+  - AUTH LOGIN over TLS: curl exit 67, credentials recorded;
+  - `openssl s_client -starttls smtp`: CN is the host name, ten years'
+    validity;
+  - the message text appears nowhere in the evidence, and the chain
+    verifies.
+
+### Not verified
+
+- **Realism against a real Postfix: not measured.** These replies are
+  written from Postfix 3.6's documented behaviour; ETRN's reply and the
+  over-long-line reply are the least certain.
+- **The persona's `/etc/passwd` has no `postfix` user.** A real host
+  running Postfix would have one, and the same is true of vsftpd's `ftp`
+  user. An attacker with both a shell and port 25 can see the mismatch.
+  Planned as one persona fix at the end of P7, once all the services exist.
+- **A real Postfix lets its own network relay** (`mynetworks`). This one
+  refuses every client.
+

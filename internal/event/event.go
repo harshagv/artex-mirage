@@ -25,6 +25,10 @@ const (
 	// KindFileUpload is a file a client sent: its name, size and hash. The
 	// content itself is never kept.
 	KindFileUpload Kind = "file.upload"
+
+	// KindMailMessage is a mail message a client delivered (SMTP DATA or
+	// BDAT): its envelope, a few headers, and its hash. It is never relayed.
+	KindMailMessage Kind = "mail.message"
 )
 
 // Event is one observation. Detail carries protocol-specific fields; it is
