@@ -1,0 +1,201 @@
+package scenario
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/harshagv/artex-mirage/internal/chainlog"
+)
+
+// Record kinds in a run log.
+const (
+	RecRunStart     = "run.start"
+	RecPrecondition = "precondition"
+	RecStep         = "step"
+	RecCheck        = "check"
+	RecEvidence     = "evidence"
+	RecVerdict      = "verdict"
+	RecRunEnd       = "run.end"
+)
+
+// Entry is one record's content. Every entry carries the scenario ID and the
+// run ID, so a record read on its own still says which run it belongs to.
+//
+// Bytes on the wire are kept as base64 (Sent, Received), never as text: a
+// response is attacker-shaped data in a Category B run, and a string that is
+// not valid UTF-8 would not survive a JSON round trip, which would break the
+// record's hash.
+type Entry struct {
+	At         time.Time `json:"at"`
+	RunID      string    `json:"run_id"`
+	ScenarioID string    `json:"scenario_id"`
+	Kind       string    `json:"kind"`
+
+	// run.start
+	ScenarioSHA256 string `json:"scenario_sha256,omitempty"`
+	ScenarioFile   []byte `json:"scenario_file,omitempty"` // the file's exact bytes
+	ReplayOf       string `json:"replay_of,omitempty"`     // the run this one replays
+
+	// step, precondition
+	Step       string `json:"step,omitempty"`
+	StepKind   string `json:"step_kind,omitempty"`
+	Cleanup    bool   `json:"cleanup,omitempty"`
+	Target     string `json:"target,omitempty"`
+	Conn       string `json:"conn,omitempty"`
+	LocalAddr  string `json:"local_addr,omitempty"`
+	RemoteAddr string `json:"remote_addr,omitempty"`
+	Sent       []byte `json:"sent,omitempty"`
+	Received   []byte `json:"received,omitempty"`
+	Status     int    `json:"status,omitempty"`
+	Accepted   *bool  `json:"accepted,omitempty"`
+	Error      string `json:"error,omitempty"`
+
+	// check, evidence, verdict
+	Section string `json:"section,omitempty"` // expected_behaviour, forbidden_behaviour, evidence_requirements
+	Index   int    `json:"index,omitempty"`   // 1-based, within Section
+	Held    *bool  `json:"held,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+
+	// evidence: the honeypot log's head when it was read, and the records
+	// that satisfied the requirement, so the claim can be checked against
+	// the evidence chain later.
+	EvidenceHeadSeq uint64   `json:"evidence_head_seq,omitempty"`
+	EvidenceHead    string   `json:"evidence_head,omitempty"`
+	EvidenceSeqs    []uint64 `json:"evidence_seqs,omitempty"`
+
+	// verdict
+	Passed   *bool           `json:"passed,omitempty"`
+	Criteria map[string]bool `json:"criteria,omitempty"`
+}
+
+// Record is one line of a run log.
+type Record struct {
+	Seq      uint64 `json:"seq"`
+	PrevHash string `json:"prev_hash"`
+	Hash     string `json:"hash"`
+	Entry    Entry  `json:"entry"`
+}
+
+// Log is an append-only run log. It is written to a new file: a run log
+// is one run, and appending a second run to an existing file would make the
+// file's first record no longer describe all of it.
+type Log struct {
+	f    *os.File
+	w    *bufio.Writer
+	seq  uint64
+	prev string
+}
+
+// Create starts a new run log at path, refusing an existing file.
+func Create(path string) (*Log, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("run log: %w", err)
+	}
+	return &Log{f: f, w: bufio.NewWriter(f), prev: chainlog.GenesisHash}, nil
+}
+
+// Append writes one entry and flushes it to disk.
+func (l *Log) Append(e Entry) error {
+	e.At = e.At.UTC()
+	seq := l.seq + 1
+	h, err := chainlog.Hash(seq, l.prev, e)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(Record{Seq: seq, PrevHash: l.prev, Hash: h, Entry: e})
+	if err != nil {
+		return err
+	}
+	if _, err := l.w.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	if err := l.w.Flush(); err != nil {
+		return err
+	}
+	if err := l.f.Sync(); err != nil {
+		return err
+	}
+	l.seq, l.prev = seq, h
+	return nil
+}
+
+// Head is the last record's sequence number and hash.
+func (l *Log) Head() (uint64, string) { return l.seq, l.prev }
+
+// Close closes the file.
+func (l *Log) Close() error { return l.f.Close() }
+
+// maxLogLine bounds one record when reading.
+const maxLogLine = 16 << 20
+
+// ReadLog reads and verifies a run log: each record's hash, the chain, that
+// every record belongs to the run the first one starts, and that the first
+// record is a run.start whose scenario file has the digest it claims.
+func ReadLog(r io.Reader) ([]Record, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64<<10), maxLogLine)
+	var (
+		out  []Record
+		prev = chainlog.GenesisHash
+	)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var rec Record
+		dec := json.NewDecoder(strings.NewReader(line))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&rec); err != nil {
+			return nil, fmt.Errorf("run log record %d: %w", len(out)+1, err)
+		}
+		want := uint64(len(out) + 1)
+		if rec.Seq != want || rec.PrevHash != prev {
+			return nil, fmt.Errorf("run log record %d: the chain is broken (seq %d, prev %.12s, want seq %d, prev %.12s)", want, rec.Seq, rec.PrevHash, want, prev)
+		}
+		h, err := chainlog.Hash(rec.Seq, rec.PrevHash, rec.Entry)
+		if err != nil {
+			return nil, err
+		}
+		if h != rec.Hash {
+			return nil, fmt.Errorf("run log record %d: its hash does not match its content", want)
+		}
+		if len(out) == 0 {
+			if rec.Entry.Kind != RecRunStart {
+				return nil, errors.New("run log: the first record is not run.start")
+			}
+			if Digest(rec.Entry.ScenarioFile) != rec.Entry.ScenarioSHA256 {
+				return nil, errors.New("run log: the scenario file does not have the digest recorded beside it")
+			}
+		} else if rec.Entry.RunID != out[0].Entry.RunID || rec.Entry.ScenarioID != out[0].Entry.ScenarioID {
+			return nil, fmt.Errorf("run log record %d: belongs to run %s of %s, not %s of %s", want,
+				rec.Entry.RunID, rec.Entry.ScenarioID, out[0].Entry.RunID, out[0].Entry.ScenarioID)
+		}
+		prev = rec.Hash
+		out = append(out, rec)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("run log: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("run log: empty")
+	}
+	return out, nil
+}
+
+// ReadLogFile reads and verifies the run log at path.
+func ReadLogFile(path string) ([]Record, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return ReadLog(f)
+}

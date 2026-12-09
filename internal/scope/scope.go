@@ -22,6 +22,12 @@
 //
 // The dialer re-checks the address the kernel actually connected to, so a bug
 // in the code above it cannot widen what is reachable.
+//
+// Since P8b a target may also carry an HTTP allow-list: the methods and path
+// prefixes a scenario may request, for an API such as ARTEX's whose surface
+// is wider than what a scenario is authorised to touch. Such a target may be
+// marked http_only, and is then not reachable as a raw socket at all, so the
+// allow-list cannot be stepped around by writing the request by hand.
 package scope
 
 import (
@@ -30,8 +36,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
+	pathpkg "path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -44,7 +54,109 @@ type Target struct {
 	AuthorizedBy string `json:"authorized_by"`
 	Note         string `json:"note,omitempty"`
 
+	// HTTP, when set, is what an HTTP client may request of this target.
+	// A target without it cannot be reached through HTTPClient.
+	HTTP *HTTPRule `json:"http,omitempty"`
+	// HTTPOnly refuses raw connections: the target is reachable only
+	// through HTTPClient, within its rule.
+	HTTPOnly bool `json:"http_only,omitempty"`
+
 	addr netip.AddrPort
+}
+
+// HTTPRule is an HTTP allow-list.
+type HTTPRule struct {
+	// Methods are the request methods allowed, in upper case.
+	Methods []string `json:"methods"`
+	// PathPrefixes are the paths allowed: a prefix ending in "/" allows
+	// everything under it, and any other allows that path exactly and what
+	// is under it after a "/". "/" allows every path.
+	PathPrefixes []string `json:"path_prefixes"`
+}
+
+func (r *HTTPRule) validate() error {
+	if len(r.Methods) == 0 || len(r.PathPrefixes) == 0 {
+		return errors.New("an http rule needs methods and path_prefixes; nothing is allowed by default")
+	}
+	for _, m := range r.Methods {
+		if m == "" || strings.ToUpper(m) != m || strings.ContainsFunc(m, func(c rune) bool { return c < 'A' || c > 'Z' }) {
+			return fmt.Errorf("http method %q is not an upper-case token", m)
+		}
+		if m == "CONNECT" {
+			return errors.New("http method CONNECT would open a tunnel to wherever the server is asked; it is never allowed")
+		}
+	}
+	for _, p := range r.PathPrefixes {
+		if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "?#%\\") || (p != "/" && pathpkg.Clean(p) != strings.TrimSuffix(p, "/")) {
+			return fmt.Errorf("http path prefix %q is not a clean absolute path", p)
+		}
+	}
+	return nil
+}
+
+// allows reports whether a request path is inside the rule.
+//
+// The path is checked as sent, and as every decoding of it would resolve: a
+// dot segment cannot climb out of an allowed prefix ("/api/../admin"), nor
+// an encoded one ("/api/%2e%2e/admin"), nor one encoded twice for a server
+// that decodes twice ("/api/%252e%252e/admin"). A conforming server decodes
+// once, but the allow-list does not rest on the target conforming.
+func (r *HTTPRule) allows(method, escapedPath string) error {
+	if !slices.Contains(r.Methods, method) {
+		return fmt.Errorf("%w: method %s is not in the target's http rule %v", ErrOutOfScope, method, r.Methods)
+	}
+	forms := []string{escapedPath}
+	cur := escapedPath
+	for i := 0; ; i++ {
+		d, err := url.PathUnescape(cur)
+		if err != nil {
+			if i == 0 {
+				return fmt.Errorf("%w: path %q does not decode: %v", ErrOutOfScope, escapedPath, err)
+			}
+			break // a later round need not decode: "%25zz" is a literal "%zz"
+		}
+		if d == cur {
+			break
+		}
+		if i == maxDecodeRounds {
+			return fmt.Errorf("%w: path %q is still encoded after %d rounds of decoding", ErrOutOfScope, escapedPath, maxDecodeRounds)
+		}
+		forms = append(forms, d)
+		cur = d
+	}
+	for _, f := range slices.Clone(forms) {
+		resolved := pathpkg.Clean("/" + f)
+		if strings.HasSuffix(f, "/") && resolved != "/" {
+			resolved += "/" // Clean drops it; a server serving "/api/" does not
+		}
+		forms = append(forms, resolved)
+	}
+	for _, p := range forms {
+		if !r.under(p) {
+			return fmt.Errorf("%w: path %q is outside the target's http rule %v", ErrOutOfScope, escapedPath, r.PathPrefixes)
+		}
+	}
+	return nil
+}
+
+// maxDecodeRounds bounds how often a path is decoded when checking it.
+const maxDecodeRounds = 4
+
+func (r *HTTPRule) under(p string) bool {
+	if p == "" {
+		p = "/"
+	}
+	for _, pre := range r.PathPrefixes {
+		switch {
+		case pre == "/":
+			return true
+		case strings.HasSuffix(pre, "/") && strings.HasPrefix(p, pre):
+			return true
+		case p == pre || strings.HasPrefix(p, pre+"/"):
+			return true
+		}
+	}
+	return false
 }
 
 // AddrPort is the parsed address.
@@ -113,6 +225,14 @@ func Parse(body []byte) (*Scope, error) {
 		}
 		if err := Reachable(ap.Addr()); err != nil {
 			return nil, fmt.Errorf("scope: target %q: %w", t.Name, err)
+		}
+		if t.HTTP != nil {
+			if err := t.HTTP.validate(); err != nil {
+				return nil, fmt.Errorf("scope: target %q: %w", t.Name, err)
+			}
+		}
+		if t.HTTPOnly && t.HTTP == nil {
+			return nil, fmt.Errorf("scope: target %q is http_only but has no http rule, so nothing could reach it", t.Name)
 		}
 		if other, dup := s.byAddr[ap]; dup {
 			return nil, fmt.Errorf("scope: %s is listed as both %q and %q", ap, other, t.Name)
@@ -205,8 +325,68 @@ func (d *Dialer) Dial(ctx context.Context, name string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t.HTTPOnly {
+		return nil, fmt.Errorf("%w: target %q is http_only; reach it through its http rule", ErrOutOfScope, name)
+	}
 	nd := d.dialerFor(t.addr)
 	return nd.DialContext(ctx, "tcp", t.addr.String())
+}
+
+// maxHTTPResponseHeader bounds a response's header block.
+const maxHTTPResponseHeader = 64 << 10
+
+// HTTPClient returns a client for the named target that can reach nothing
+// else: every request must be plain http to the target's own address, with a
+// method and path its rule allows; redirects are returned, never followed;
+// no proxy from the environment is used; and the socket is made by the same
+// dialer as Dial, with the same check before connect(2).
+func (d *Dialer) HTTPClient(name string) (*http.Client, error) {
+	t, err := d.scope.Target(name)
+	if err != nil {
+		return nil, err
+	}
+	if t.HTTP == nil {
+		return nil, fmt.Errorf("%w: target %q has no http rule", ErrOutOfScope, name)
+	}
+	want := t.addr.String()
+	tr := &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if address != want {
+				return nil, fmt.Errorf("%w: asked to connect to %s for target %q, which is %s", ErrOutOfScope, address, name, want)
+			}
+			return d.dialerFor(t.addr).DialContext(ctx, "tcp", want)
+		},
+		DisableKeepAlives:      true,
+		DisableCompression:     true,
+		MaxResponseHeaderBytes: maxHTTPResponseHeader,
+		ResponseHeaderTimeout:  d.timeout,
+		ForceAttemptHTTP2:      false,
+	}
+	return &http.Client{
+		Transport: ruleTransport{rule: t.HTTP, host: want, name: name, next: tr},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Timeout: 4 * d.timeout,
+	}, nil
+}
+
+type ruleTransport struct {
+	rule *HTTPRule
+	host string
+	name string
+	next http.RoundTripper
+}
+
+func (rt ruleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL == nil || req.URL.Scheme != "http" || req.URL.Host != rt.host || req.URL.User != nil {
+		return nil, fmt.Errorf("%w: a request for target %q must be http://%s, not %v", ErrOutOfScope, rt.name, rt.host, req.URL)
+	}
+	if err := rt.rule.allows(req.Method, req.URL.EscapedPath()); err != nil {
+		return nil, err
+	}
+	return rt.next.RoundTrip(req)
 }
 
 // dialerFor returns a net.Dialer whose Control hook refuses any address but

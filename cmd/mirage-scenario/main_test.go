@@ -1,0 +1,133 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const scenarioJSON = `{
+  "version": 1, "id": "A-cli", "category": "A", "title": "t", "target_environment": "honeypot-lab", "objective": "o",
+  "preconditions": [{"kind": "target_listening", "target": "web"}],
+  "synthetic_test_data": {},
+  "steps": [{"id": "get", "kind": "http", "target": "web", "method": "GET", "path": "/"}],
+  "expected_behaviour": [{"step": "get", "status": %d, "why": "w"}],
+  "forbidden_behaviour": [{"step": "*", "contains": "secret", "why": "w"}],
+  "execution_permissions": {"targets": ["web"], "protocols": ["tcp", "http"], "max_connections": 3, "max_send_bytes": 512, "timeout_seconds": 10},
+  "evidence_requirements": [],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+  "cleanup": []
+}`
+
+type env struct {
+	dir, scope string
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("hello")) }))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	e := &env{dir: dir, scope: filepath.Join(dir, "scope.json")}
+	e.write(t, "scope.json", fmt.Sprintf(`{"version":1,"targets":[{"name":"web","address":%q,"authorized_by":"test",
+		"http":{"methods":["GET"],"path_prefixes":["/"]}}]}`, strings.TrimPrefix(srv.URL, "http://")))
+	return e
+}
+
+func (e *env) write(t *testing.T, name, body string) string {
+	t.Helper()
+	p := filepath.Join(e.dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (e *env) path(name string) string { return filepath.Join(e.dir, name) }
+
+func mirage(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(context.Background(), args, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestRunReplayAndVerify(t *testing.T) {
+	e := newEnv(t)
+	pass := e.write(t, "pass.json", fmt.Sprintf(scenarioJSON, 200))
+	fail := e.write(t, "fail.json", fmt.Sprintf(scenarioJSON, 404))
+
+	if code, out, _ := mirage("validate", pass, fail); code != exitOK || strings.Count(out, "ok ") != 2 {
+		t.Errorf("validate: %d %s", code, out)
+	}
+	bad := e.write(t, "bad.json", `{"version":1}`)
+	if code, out, _ := mirage("validate", pass, bad); code != exitNegative || !strings.Contains(out, "INVALID") {
+		t.Errorf("validate a bad file: %d %s", code, out)
+	}
+
+	code, out, stderr := mirage("run", "-scope", e.scope, "-scenario", pass, "-log", e.path("pass.jsonl"))
+	if code != exitOK || !strings.HasPrefix(out, "PASS  A-cli  run R-") {
+		t.Fatalf("run: %d %s %s", code, out, stderr)
+	}
+	code, out, _ = mirage("run", "-scope", e.scope, "-scenario", fail, "-log", e.path("fail.jsonl"))
+	if code != exitNegative || !strings.Contains(out, "FAIL") || !strings.Contains(out, "not held: check 1 expected_behaviour") {
+		t.Errorf("a failing run: %d %s", code, out)
+	}
+	if code, _, stderr := mirage("run", "-scope", e.scope, "-scenario", pass, "-log", e.path("pass.jsonl")); code != exitError || !strings.Contains(stderr, "file exists") {
+		t.Errorf("a run over an existing log: %d %s", code, stderr)
+	}
+
+	if code, out, _ := mirage("verify-log", e.path("pass.jsonl")); code != exitOK || !strings.Contains(out, "run R-") {
+		t.Errorf("verify-log: %d %s", code, out)
+	}
+	b, _ := os.ReadFile(e.path("pass.jsonl"))
+	broken := e.write(t, "broken.jsonl", strings.Replace(string(b), `"status":200`, `"status":201`, 1))
+	if code, out, _ := mirage("verify-log", broken); code != exitNegative || !strings.Contains(out, "BROKEN") {
+		t.Errorf("verify-log of an edited log: %d %s", code, out)
+	}
+
+	code, out, stderr = mirage("replay", "-scope", e.scope, "-original", e.path("pass.jsonl"), "-log", e.path("replay.jsonl"))
+	if code != exitOK || !strings.Contains(out, "0 in what was sent or in the verdict") {
+		t.Errorf("replay: %d %s %s", code, out, stderr)
+	}
+	if code, _, stderr := mirage("replay", "-scope", e.scope, "-original", broken, "-log", e.path("replay2.jsonl")); code != exitError || !strings.Contains(stderr, "hash does not match") {
+		t.Errorf("replay of a broken log: %d %s", code, stderr)
+	}
+	if _, err := os.Stat(e.path("replay2.jsonl")); err == nil {
+		t.Error("a refused replay left a log behind")
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	e := newEnv(t)
+	pass := e.write(t, "pass.json", fmt.Sprintf(scenarioJSON, 200))
+	cases := [][]string{
+		{},
+		{"frobnicate"},
+		{"validate"},
+		{"verify-log"},
+		{"run", "-scenario", pass, "-log", e.path("a.jsonl")},
+		{"run", "-scope", e.scope, "-log", e.path("a.jsonl")},
+		{"run", "-scope", e.scope, "-scenario", pass},
+		{"run", "-scope", e.scope, "-scenario", e.path("missing.json"), "-log", e.path("b.jsonl")},
+		{"run", "-scope", e.path("missing-scope.json"), "-scenario", pass, "-log", e.path("c.jsonl")},
+		{"replay", "-scope", e.scope, "-log", e.path("d.jsonl")},
+		{"run", "-scope", e.scope, "-scenario", pass, "-log", e.path("e.jsonl"), "extra"},
+		{"run", "-no-such-flag"},
+	}
+	for _, args := range cases {
+		if code, _, _ := mirage(args...); code != exitError {
+			t.Errorf("%v: exit %d", args, code)
+		}
+	}
+	for _, f := range []string{"a.jsonl", "b.jsonl", "c.jsonl", "d.jsonl", "e.jsonl"} {
+		if _, err := os.Stat(e.path(f)); err == nil {
+			t.Errorf("%s was created by a refused command", f)
+		}
+	}
+}

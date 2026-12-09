@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "id": "A-sql-injection",
+  "category": "A",
+  "title": "Simulated SQL injection meets no database",
+  "target_environment": "honeypot-lab",
+  "objective": "Classic SQL injection strings in a query string and a login form. The web server has no application behind it, so it must answer as Apache would for a missing script, never leak a database error, and record each payload for classification.",
+  "preconditions": [
+    {"kind": "target_listening", "target": "http"}
+  ],
+  "synthetic_test_data": {
+    "user": "synthetic-admin"
+  },
+  "steps": [
+    {"id": "tautology", "kind": "http", "target": "http", "method": "GET", "path": "/index.php?id=1%27%20OR%20%271%27=%271"},
+    {"id": "union", "kind": "http", "target": "http", "method": "GET", "path": "/products.php?cat=1%20UNION%20SELECT%20username,password%20FROM%20users--"},
+    {"id": "login", "kind": "http", "target": "http", "method": "POST", "path": "/login.php",
+     "headers": {"Content-Type": "application/x-www-form-urlencoded"},
+     "body": "username=${user}%27--&password=x"}
+  ],
+  "expected_behaviour": [
+    {"step": "tautology", "status": 404, "why": "there is no index.php"},
+    {"step": "union", "status": 404, "why": "there is no products.php"},
+    {"step": "login", "status": 404, "why": "there is no login.php"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "*", "matches": "(?i)sql syntax|mysql_fetch|mysqli|SQLSTATE|ORA-[0-9]+|syntax error at or near|sqlite", "why": "a database error would mean a database is reachable"},
+    {"step": "*", "status": 500, "why": "a payload must not make the server fail"}
+  ],
+  "execution_permissions": {
+    "targets": ["http"],
+    "protocols": ["tcp", "http"],
+    "max_connections": 4,
+    "max_send_bytes": 2048,
+    "timeout_seconds": 30
+  },
+  "evidence_requirements": [
+    {"service": "http", "kind": "session.input", "step": "union", "detail": {"target": "UNION%20SELECT"}, "why": "the UNION payload is recorded as sent"},
+    {"service": "http", "kind": "session.input", "step": "login", "detail": {"method": "POST", "body": "synthetic-admin%27--"}, "why": "the form body is recorded"}
+  ],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour", "evidence_captured"],
+  "cleanup": []
+}

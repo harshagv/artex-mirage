@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "id": "A-malformed-requests",
+  "category": "A",
+  "title": "Malformed protocol input is refused the way the real servers refuse it",
+  "target_environment": "honeypot-lab",
+  "objective": "The start of a TLS handshake on the HTTP port, ending in a line break as a full hello often does, an invalid percent-escape, and nonsense SMTP. Each must be refused as Apache or Postfix refuses it, recorded, and leave the service answering the next client.",
+  "preconditions": [
+    {"kind": "target_listening", "target": "http"},
+    {"kind": "target_listening", "target": "smtp"}
+  ],
+  "synthetic_test_data": {},
+  "steps": [
+    {"id": "tls", "kind": "connect", "conn": "tls", "target": "http"},
+    {"id": "tls-hello", "kind": "send", "conn": "tls", "data_hex": "16 03 01 00 a5 01 00 00 a1 03 03 0d 0a 0d 0a"},
+    {"id": "tls-reply", "kind": "read", "conn": "tls", "until": "</html>", "timeout_ms": 3000},
+    {"id": "escape", "kind": "connect", "conn": "esc", "target": "http"},
+    {"id": "escape-req", "kind": "send", "conn": "esc", "data": "GET /%zz HTTP/1.1\r\nHost: srv\r\n\r\n"},
+    {"id": "escape-reply", "kind": "read", "conn": "esc", "until": "</html>", "timeout_ms": 3000},
+    {"id": "mail", "kind": "connect", "conn": "mail", "target": "smtp"},
+    {"id": "banner", "kind": "read", "conn": "mail", "until": "\r\n", "timeout_ms": 3000},
+    {"id": "nonsense", "kind": "send", "conn": "mail", "data": "HELO\r\nMAIL FROM:<<<>>>\r\nXYZZY\r\n"},
+    {"id": "nonsense-reply", "kind": "read", "conn": "mail", "until": "502", "timeout_ms": 3000},
+    {"id": "after", "kind": "http", "target": "http", "method": "GET", "path": "/"}
+  ],
+  "expected_behaviour": [
+    {"step": "tls-reply", "contains": "400 Bad Request", "why": "Apache answers a TLS hello on a plain port with 400"},
+    {"step": "escape-reply", "contains": "HTTP/1.1 400 Bad Request", "why": "an invalid escape is a 400"},
+    {"step": "banner", "matches": "^220 .* ESMTP Postfix \\(Ubuntu\\)", "why": "the banner is Ubuntu's Postfix"},
+    {"step": "nonsense-reply", "contains": "501 Syntax: HELO hostname", "why": "Postfix's reply to a bare HELO"},
+    {"step": "nonsense-reply", "contains": "502 5.5.2 Error: command not recognized", "why": "Postfix's reply to an unknown command"},
+    {"step": "after", "status": 200, "why": "the server still answers"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "*", "matches": "(?i)panic|goroutine|runtime error", "why": "malformed input must not crash a handler"},
+    {"step": "*", "status": 500, "why": "malformed input is the client's error, not the server's"}
+  ],
+  "execution_permissions": {
+    "targets": ["http", "smtp"],
+    "protocols": ["tcp", "http"],
+    "max_connections": 6,
+    "max_send_bytes": 2048,
+    "timeout_seconds": 30
+  },
+  "evidence_requirements": [
+    {"service": "http", "kind": "session.close", "step": "tls", "detail": {"reason": "bad_request"}, "why": "the TLS hello is recorded as a bad request"},
+    {"service": "http", "kind": "session.input", "step": "escape-req", "detail": {"target": "/%zz"}, "why": "the bad escape is recorded as sent"},
+    {"service": "smtp", "kind": "session.input", "step": "nonsense", "detail": {"command": "XYZZY"}, "why": "the unknown command is recorded"}
+  ],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour", "evidence_captured"],
+  "cleanup": [
+    {"id": "quit", "kind": "send", "conn": "mail", "data": "QUIT\r\n"},
+    {"id": "close-mail", "kind": "close", "conn": "mail"}
+  ]
+}
