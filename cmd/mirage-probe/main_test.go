@@ -166,8 +166,10 @@ func TestFindingsAreSubmittedAsTheResearchAgent(t *testing.T) {
 
 	var cs []probe.Candidate
 	body, _ := os.ReadFile(cands)
-	if err := json.Unmarshal(body, &cs); err != nil || len(cs) < 7 {
-		t.Fatalf("%d candidates (%v); want at least 5 probes plus 2 version inconsistencies", len(cs), err)
+	// Since P5's remediation: the oversize identification and the missing
+	// sntrup761 exchange, both limits of x/crypto.
+	if err := json.Unmarshal(body, &cs); err != nil || len(cs) != 2 {
+		t.Fatalf("%d candidates (%v); want exactly the 2 unremediated differences", len(cs), err)
 	}
 	all := fs.List()
 	if len(all) != len(cs) {

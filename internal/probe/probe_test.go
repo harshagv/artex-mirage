@@ -143,16 +143,17 @@ func TestTheEmulatorContradictsItsClaimedVersion(t *testing.T) {
 	for _, i := range CheckVersion(valid.Ident, valid.KexAlgorithms) {
 		got[i.Algorithm+" "+i.Problem] = true
 	}
-	for _, want := range []string{
-		"mlkem768x25519-sha256 offered, but first released in OpenSSH 9.9",
-		"sntrup761x25519-sha512@openssh.com not offered, but default since OpenSSH 8.9",
-	} {
-		if !got[want] {
-			t.Errorf("missing inconsistency %q; have %v (kex: %v)", want, got, valid.KexAlgorithms)
-		}
+	// P5 remediated the ML-KEM anachronism (F-pse6Shq0xHCdtV1t, commit
+	// 361e043). The sntrup761 gap remains: x/crypto does not implement it.
+	const remaining = "sntrup761x25519-sha512@openssh.com not offered, but default since OpenSSH 8.9"
+	if !got[remaining] {
+		t.Errorf("missing inconsistency %q; have %v (kex: %v)", remaining, got, valid.KexAlgorithms)
 	}
-	if len(got) != 2 {
-		t.Errorf("inconsistencies = %v; want exactly the two verified ones", got)
+	if got["mlkem768x25519-sha256 offered, but first released in OpenSSH 9.9"] {
+		t.Errorf("the remediated ML-KEM anachronism is back (kex: %v)", valid.KexAlgorithms)
+	}
+	if len(got) != 1 {
+		t.Errorf("inconsistencies = %v; want exactly the one unremediated", got)
 	}
 }
 
