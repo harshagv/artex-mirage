@@ -24,7 +24,7 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5)
+## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5 + P6)
 
 ```
                         ┌──────────────────────────────┐
@@ -69,6 +69,17 @@ rebuilt rather than reused; that trade was made deliberately.
                            ▼
                    findings.jsonl (0600)
 
+   evidence.jsonl + findings.jsonl ── read by a separate process ──┐
+                                                                   ▼
+                        ┌──────────────────────────────────────────────┐
+                        │  cmd/mirage-pg  (internal/pgstore)           │
+                        │  sync: verify file, append what is missing   │
+                        │  verify: re-hash every row, compare to file  │
+                        └──────────────────────┬───────────────────────┘
+                                               ▼  socket or private IP only
+                        PostgreSQL replica: append-only by trigger and
+                        grant; finding_status, finding_remediations views
+
   internal/agentauth  — per-agent credentials; the role comes from the
                         credential, never from the request body
   internal/capability — one grant table per role, and what it enforces
@@ -82,6 +93,8 @@ The read path is still strictly one-way: nothing ARTEX sends can reach the
 emulator or start a process. P1b adds exactly one write surface — the finding
 log — and it is append-only, chained, and refuses any transition outside the
 lifecycle table. The emulator and the MCP endpoint still share only files.
+P6's PostgreSQL replica is fed from those files by `mirage-pg`, a separate
+process: the emulator itself still opens no outbound connection.
 
 Two tools write: `submit_finding` and `advance_finding`. Both are enabled only
 when the operator passes `-findings-path`, so the smallest surface remains the
@@ -125,7 +138,8 @@ remediation cannot pass its own verification and research cannot validate its
 own finding — not by instruction, but because the store refuses the message.
 `REJECTED` and `CLOSED` are additions to the brief's six stages; the reasoning
 is in `docs/P1B-ASSUMPTIONS.md`, along with the storage deviation from the
-brief's PostgreSQL.
+brief's PostgreSQL, which P6 closes with a verified replica
+(`docs/P6-POSTGRES.md`).
 
 ## The safety argument
 
@@ -245,6 +259,9 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | `cmd/deceptiond` is covered by tests | **No** — 0 of 211 statements under `go test`. It is verified end-to-end against the running binary in every phase, which the gate cannot see |
 | A stolen agent credential is detectable | **No** — it is indistinguishable from the agent it was issued to. Per-agent credentials bound the blast radius; they do not detect theft. Mitigation is rotation |
 | The ATT&CK mapping resolves against ARTEX's corpus | **Verified when `ARTEX_ATTACK_JSON` is set** — ID *and* technique name, because an ID resolving to the wrong technique is the failure that survives silently. The test skips loudly without the corpus |
+| Findings and evidence persist in PostgreSQL | **Verified against a real PostgreSQL 17** — the P5 audit trail replicated and verified (1,145 + 80 records); status and finding-to-commit answered in SQL. See `docs/P6-POSTGRES.md` |
+| The database cannot rewrite a finding's history | **Verified, in two layers** — writer and reader roles are denied UPDATE/DELETE by privilege; the owner is refused by triggers; a superuser who disables the triggers and forges QA's failed verification into a pass is caught by `mirage-pg verify` (exit 1), and `status` refuses to print. Not caught: a reader who queries without running `verify` |
+| The database is current | **No** — it lags the files until the next `mirage-pg sync`, and no scheduler is shipped. `verify` reports the lag |
 | ARTEX actually consumes this endpoint | **Not tested** — no ARTEX instance has been pointed at it. The contract is verified against ARTEX's client *code*, which is not the same as a live client |
 
 ## Planned phases
@@ -258,8 +275,9 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P3** | QA team: regression gate, coverage targets, release-readiness report — **done** (the deterministic gate; an AI QA agent to drive it is not built) |
 | **P4** | Research team: protocol probing, differential testing against a real OpenSSH and RFC 4253 — **done** (the scoped harness and its findings; an AI research agent to drive it is not built) |
 | **P5** | Remediation team: root-cause analysis, finding-to-commit traceability — **done** (10 of 12 realism findings fixed and closed through the lifecycle; an AI remediation agent is not built) |
-| **P6** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB |
-| **P7** | Web, cloud and container deception |
+| **P6** | PostgreSQL persistence: a replica of both logs, append-only by trigger and grant, proven against the chain — **done** |
+| **P7** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB |
+| **P8** | Web, cloud and container deception |
 
 ## The capability model (P2)
 

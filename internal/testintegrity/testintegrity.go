@@ -149,6 +149,11 @@ func describe(dir, file string, fn *ast.FuncDecl) Func {
 	rec := Func{Key: key, File: file, Kind: KindHelper}
 	if fn.Recv == nil {
 		switch {
+		case name == "TestMain" && takesTestingM(fn):
+			// The package's setup hook, not a test: go test calls it
+			// instead of running the tests directly, and it reports no
+			// result of its own. Counted as a test, it would read as a
+			// test that never ran.
 		case isTestName(name, "Test"):
 			rec.Kind = KindTest
 		case isTestName(name, "Fuzz"):
@@ -228,6 +233,22 @@ func isTestName(name, prefix string) bool {
 	}
 	r, _ := utf8.DecodeRuneInString(name[len(prefix):])
 	return !unicode.IsLower(r)
+}
+
+// takesTestingM reports whether fn's only parameter is a *testing.M, as
+// `go test` requires of TestMain. A TestMain(t *testing.T) is an ordinary
+// test, and go test runs it as one.
+func takesTestingM(fn *ast.FuncDecl) bool {
+	ps := fn.Type.Params
+	if ps == nil || len(ps.List) != 1 || len(ps.List[0].Names) > 1 {
+		return false
+	}
+	star, ok := ps.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "M"
 }
 
 func receiverName(expr ast.Expr) string {

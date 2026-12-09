@@ -45,7 +45,9 @@ fmt:
 vet:
 	$(GO) vet $(PKGS)
 
-## unit, protocol and guard tests; no Docker needed
+## unit, protocol and guard tests; no Docker needed. internal/pgstore and
+## cmd/mirage-pg start a throwaway PostgreSQL: they need its binaries
+## (brew install postgresql@17, or MIRAGE_PG_BIN) and fail without them.
 test:
 	$(GO) test -race -count=1 $(PKGS)
 
@@ -107,6 +109,7 @@ build:
 	$(GO) build -trimpath -o bin/qagate ./cmd/qagate
 	$(GO) build -trimpath -o bin/mirage-probe ./cmd/mirage-probe
 	$(GO) build -trimpath -o bin/mirage-lifecycle ./cmd/mirage-lifecycle
+	$(GO) build -trimpath -o bin/mirage-pg ./cmd/mirage-pg
 
 ## Team 1's release gate: run the suite, then judge it. Exits 0 READY,
 ## 1 NOT_READY, 2 if the gate itself could not run -- that is qagate's status.
