@@ -173,8 +173,10 @@ Stated plainly, because these are the questions a reviewer should ask next.
   why rotation is built in rather than left to the operator.
 - **The grants for file writes and network egress are not enforced by this
   process** beyond the test-file case. They are the contract an agent runner
-  must apply. Enforcing them means sandboxing the agents themselves, which is
-  P3's problem, since P3 is where the agents first exist.
+  must apply. Enforcing them means sandboxing the agents themselves. This
+  said "P3's problem, since P3 is where the agents first exist"; P3 built the
+  QA gate rather than an agent runner, so it belongs to the first phase that
+  runs an agent process. See `docs/P3-QA-GATE.md`.
 - **Lookups are serialised** by the write lock the reload needs. Correct, and
   fine for a few agents; it would need revisiting before this served a high
   request rate.

@@ -24,7 +24,7 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0 + P1 + P1b + P2)
+## Current shape (P0 + P1 + P1b + P2 + P3)
 
 ```
                         ┌──────────────────────────────┐
@@ -233,7 +233,12 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | A leaked agent credential can be revoked on a running daemon | **Verified, after a real defect** — the first version cached the registry, so revocation did nothing until restart while the CLI said otherwise. Found by driving the binary, not by the suite. See `docs/P2-IDENTITY.md` |
 | The finding log names which agent acted | **Verified** — agent id on every entry and on the folded view, so `get_finding` answers it without reading the raw log |
 | The grant table agrees with the emitter table | **Verified** — a test compares them and caught a real inconsistency in the first draft (the operator held an unusable `submit_finding` grant) |
-| An agent's file writes and network egress are bounded | **NOT ENFORCED HERE, and declared** — this process does not run the agents, so it cannot bound their sockets or their file writes beyond refusing a remediation submission that names a test file. `-show-grants` prints which is which. P3's job, since P3 is where the agents exist |
+| An agent's file writes and network egress are bounded | **NOT ENFORCED HERE, and declared** — this process does not run the agents, so it cannot bound their sockets or their file writes beyond refusing a remediation submission that names a test file. `-show-grants` prints which is which. An earlier version of this row called it P3's job; P3 turned out to be the gate an agent drives, not an agent runner, so it moves to the first phase that runs an agent process |
+| A test cannot be silently weakened | **Verified, structurally** — `make qa` compares the suite with the base revision and refuses removed tests, fewer assertions, added skips, fewer fuzz seeds, assertions behind an early `return`, and lowered floors, unless a named waiver covers each. Driven on this repo: `Errorf`→`Logf` in a revocation test left `go test` at 293 passed, 0 failed, and the gate said NOT_READY. It reads syntax, not meaning: changing an expected value is invisible to it. See `docs/P3-QA-GATE.md` |
+| A skipped test is not mistaken for a passing one | **Verified** — a runtime skip blocks the gate unless waived. With the ATT&CK corpus absent, `go test` reports `ok` and the gate names both corpus tests |
+| Remediation cannot waive the tests that check its fixes | **Verified against a real registry** — a waiver approved by a remediation or research agent fails the gate when `QA_AGENTS` is set. Without it, the report says approvers were not checked |
+| Coverage cannot shrink unnoticed | **Verified** — per-package floors that only ratchet up, with a margin of at least one statement; a floored package that vanishes from the profile fails its floor rather than skipping it |
+| `cmd/deceptiond` is covered by tests | **No** — 0 of 211 statements under `go test`. It is verified end-to-end against the running binary in every phase, which the gate cannot see |
 | A stolen agent credential is detectable | **No** — it is indistinguishable from the agent it was issued to. Per-agent credentials bound the blast radius; they do not detect theft. Mitigation is rotation |
 | The ATT&CK mapping resolves against ARTEX's corpus | **Verified when `ARTEX_ATTACK_JSON` is set** — ID *and* technique name, because an ID resolving to the wrong technique is the failure that survives silently. The test skips loudly without the corpus |
 | ARTEX actually consumes this endpoint | **Not tested** — no ARTEX instance has been pointed at it. The contract is verified against ARTEX's client *code*, which is not the same as a live client |
@@ -246,7 +251,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P1** | MCP server, evidence reader, untrusted-data fencing, head export — **done** |
 | **P1b** | Finding schema and lifecycle, the 12 message types, role permission table, ATT&CK mapping, 5 finding tools — **done** |
 | **P2** | Per-agent credentials, capability grants enforced at the MCP boundary, agent-level audit — **done** |
-| **P3** | QA team: regression gate, coverage targets, release-readiness report |
+| **P3** | QA team: regression gate, coverage targets, release-readiness report — **done** (the deterministic gate; an AI QA agent to drive it is not built) |
 | **P4** | Research team: protocol fuzzing, differential testing against RFC behaviour |
 | **P5** | Remediation team: root-cause analysis, finding-to-commit traceability |
 | **P6** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB |

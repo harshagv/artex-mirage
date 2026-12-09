@@ -8,7 +8,28 @@ FUZZTIME ?= 30s
 
 .DEFAULT_GOAL := check
 
-.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker
+# The ATT&CK resolution test skips without ARTEX's corpus, and `make qa`
+# refuses a run with an unwaived skip. The corpus cannot be vendored (AGPL-3.0
+# upstream, MITRE Terms of Use), so it is looked for in the XDG data directory
+# when the variable is not already set. See docs/ARTEX-INTEGRATION.md.
+ATTACK_DEFAULT := $(HOME)/.local/share/artex-mirage/attack.json
+ifeq ($(ARTEX_ATTACK_JSON),)
+ifneq ($(wildcard $(ATTACK_DEFAULT)),)
+export ARTEX_ATTACK_JSON := $(ATTACK_DEFAULT)
+endif
+endif
+
+# QA_BASE is what `make qa` checks the suite was not weakened against. HEAD
+# compares uncommitted work with the last commit; on a branch, set it to the
+# branch point (QA_BASE=main), or the gate compares a commit with itself and
+# the integrity check has nothing to find.
+QA_BASE ?= HEAD
+QA_OUT  ?= .qa
+# Set to a credential registry to require every waiver's approver to be a qa
+# or operator agent, or human:<name>.
+QA_AGENTS ?=
+
+.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet
 
 ## fmt, vet and test: the pre-commit gate
 check: fmt vet test
@@ -65,6 +86,9 @@ fuzz:
 	$(GO) test ./internal/message/ -run XXX -fuzz '^FuzzFencedNeverLeaksAnObservation$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/agentauth/ -run XXX -fuzz '^FuzzLookupNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/capability/ -run XXX -fuzz '^FuzzMayWriteNeverPanics$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/testintegrity/ -run XXX -fuzz '^FuzzSnapshotNeverPanics$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/coverage/ -run XXX -fuzz '^FuzzParseNeverPanics$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/readiness/ -run XXX -fuzz '^FuzzParseEventsNeverPanics$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run
@@ -78,6 +102,39 @@ fuzz-reset:
 
 build:
 	$(GO) build -trimpath -o bin/deceptiond ./cmd/deceptiond
+	$(GO) build -trimpath -o bin/qagate ./cmd/qagate
+
+## Team 1's release gate: run the suite, then judge it. Exits 0 READY,
+## 1 NOT_READY, 2 if the gate itself could not run -- that is qagate's status.
+## make reports any failing recipe as its own exit 2, so read the "qagate:"
+## line, not make's status, to tell NOT_READY from a gate that did not run.
+## The report is written to $(QA_OUT)/readiness.md and .json.
+##
+## The base tree is extracted outside the repository, not under it: the
+## forbidden-imports guard walks the module, and a second copy of the source
+## inside it would be judged by paths that do not match its exceptions.
+## `go test` exiting non-zero is expected when something fails and is not
+## this recipe's verdict -- the gate reads the failures from the JSON.
+qa:
+	@set -e; \
+	base=`mktemp -d`; trap 'rm -rf "$$base"' EXIT; \
+	git archive --format=tar $(QA_BASE) | tar -x -C "$$base"; \
+	mkdir -p $(QA_OUT); \
+	echo "qa: base `git rev-parse --short $(QA_BASE)`, head `git describe --always --dirty`"; \
+	$(GO) test -race -count=1 -json -covermode=atomic -coverprofile=$(QA_OUT)/cover.out $(PKGS) > $(QA_OUT)/test.json || true; \
+	$(GO) build -trimpath -o bin/qagate ./cmd/qagate; \
+	status=0; ./bin/qagate -test-json $(QA_OUT)/test.json -coverprofile $(QA_OUT)/cover.out \
+		-base-dir "$$base" -base-rev `git rev-parse --short $(QA_BASE)` -head-rev `git describe --always --dirty` \
+		-report-json $(QA_OUT)/readiness.json -report-md $(QA_OUT)/readiness.md \
+		$(if $(QA_AGENTS),-agents-file $(QA_AGENTS)) || status=$$?; \
+	sed -n '1,/^## Coverage/p' $(QA_OUT)/readiness.md | sed '$$d'; exit $$status
+
+## raise coverage floors to what the suite achieves now, minus a 2-point
+## margin. Never lowers one: lowering a floor is a weakening and needs a waiver.
+qa-ratchet:
+	@mkdir -p $(QA_OUT)
+	$(GO) test -count=1 -covermode=atomic -coverprofile=$(QA_OUT)/cover.out $(PKGS) >/dev/null
+	$(GO) run ./cmd/qagate -ratchet -coverprofile $(QA_OUT)/cover.out
 
 ## run bound to loopback, never accepting auth
 run-local: build
