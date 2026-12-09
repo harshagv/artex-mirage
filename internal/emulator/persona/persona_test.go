@@ -94,3 +94,20 @@ func TestLocalUsersAgreeWithPasswd(t *testing.T) {
 		t.Errorf("LocalUsers %v, passwd %v", got, names)
 	}
 }
+
+// The users the packages behind the emulators create (vsftpd, Postfix,
+// Redis, MySQL) are on the host, as they would be wherever those services
+// are installed. Samba runs as root and creates none.
+func TestServiceUsersArePresent(t *testing.T) {
+	out, _ := Shell{}.Respond("cat /etc/passwd")
+	for _, want := range []string{
+		"ftp:x:110:116:ftp daemon,,,:/srv/ftp:/usr/sbin/nologin",
+		"postfix:x:111:117::/var/spool/postfix:/usr/sbin/nologin",
+		"redis:x:112:118::/var/lib/redis:/usr/sbin/nologin",
+		"mysql:x:113:119:MySQL Server,,,:/nonexistent:/bin/false",
+	} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("passwd lacks %q", want)
+		}
+	}
+}
