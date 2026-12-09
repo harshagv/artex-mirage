@@ -126,6 +126,20 @@ func (s *Server) findingDescriptors() []toolDescriptor {
 					"finding_id": map[string]any{"type": "string"},
 					"message":    map[string]any{"type": "string", "enum": msgEnum},
 					"text":       map[string]any{"type": "string", "description": "Reason or note."},
+					"remediation": map[string]any{
+						"type": "object",
+						"description": "Required with REMEDIATION_SUBMITTED and refused otherwise: " +
+							"the full commit id, the files it changed (no tests, fixtures or qa/ files, " +
+							"all inside the finding's component), and the root cause.",
+						"properties": map[string]any{
+							"commit":        map[string]any{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"},
+							"files_changed": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+							"root_cause":    map[string]any{"type": "string"},
+							"approach":      map[string]any{"type": "string"},
+						},
+						"required":             []any{"commit", "files_changed", "root_cause"},
+						"additionalProperties": false,
+					},
 				},
 				"required": []any{"finding_id", "message"},
 			},
@@ -334,6 +348,8 @@ func (s *Server) toolAdvanceFinding(raw json.RawMessage, who agentauth.Principal
 		Role      string `json:"role"` // ignored; see roleArgumentAgrees
 		Message   string `json:"message"`
 		Text      string `json:"text"`
+
+		Remediation *finding.Remediation `json:"remediation"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolResult{}, fmt.Errorf("arguments: %w", err)
@@ -343,7 +359,21 @@ func (s *Server) toolAdvanceFinding(raw json.RawMessage, who agentauth.Principal
 	}
 
 	mt := teams.MessageType(args.Message)
-	status, err := s.findings.AdvanceBy(args.FindingID, finding.Actor{Role: who.Role, AgentID: who.AgentID}, mt, args.Text)
+	actor := finding.Actor{Role: who.Role, AgentID: who.AgentID}
+	var (
+		status finding.Status
+		err    error
+	)
+	switch {
+	case mt == teams.MsgRemediationSubmitted && args.Remediation != nil:
+		status, err = s.findings.Remediate(args.FindingID, actor, *args.Remediation, args.Text)
+	case args.Remediation != nil:
+		// Accepting and dropping it would let a caller believe a record was
+		// kept when it was not.
+		return toolResult{}, fmt.Errorf("a remediation record only goes with %s, not %s", teams.MsgRemediationSubmitted, args.Message)
+	default:
+		status, err = s.findings.AdvanceBy(args.FindingID, actor, mt, args.Text)
+	}
 	if err != nil {
 		// A role acting outside its remit is a security event, not a typo.
 		// Log it so an operator sees it even if the agent swallows the error.

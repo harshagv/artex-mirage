@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -122,4 +123,29 @@ func LooksLikeInjection(s string) bool {
 		}
 	}
 	return false
+}
+
+// UnfenceJSON extracts and decodes the payload of a FenceJSON block.
+//
+// It is for programs, not models: a program that decodes the payload into
+// typed fields gets data, which is what the fence protects. The nonce is read
+// from the opening tag and the closing tag must carry the same one, so a
+// closing tag typed inside the payload cannot end it early.
+func UnfenceJSON(text string, v any) error {
+	open := "<<<" + FenceOpen + " "
+	i := strings.Index(text, open)
+	if i < 0 {
+		return fmt.Errorf("no %s block", FenceOpen)
+	}
+	rest := text[i+len(open):]
+	j := strings.Index(rest, ">>>\n")
+	if j <= 0 || strings.ContainsAny(rest[:j], " \n") {
+		return errors.New("malformed opening fence")
+	}
+	nonce, body := rest[:j], rest[j+len(">>>\n"):]
+	k := strings.LastIndex(body, "<<<"+FenceClose+" "+nonce+">>>")
+	if k < 0 {
+		return errors.New("no closing fence with the opening fence's nonce")
+	}
+	return json.Unmarshal([]byte(body[:k]), v)
 }

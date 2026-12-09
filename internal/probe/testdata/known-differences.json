@@ -99,6 +99,104 @@
       "reference": "KEXINIT",
       "target": "(none) | KEXINIT",
       "reliable": false
+    },
+    {
+      "probe": "ident-no-software",
+      "property": "text",
+      "reference": "\"Invalid SSH identification string.\"",
+      "target": "(none)",
+      "reliable": true
+    },
+    {
+      "probe": "ident-no-software",
+      "property": "messages",
+      "reference": "(none)",
+      "target": "KEXINIT",
+      "reliable": true
+    },
+    {
+      "probe": "ident-no-software",
+      "property": "closed",
+      "reference": "true",
+      "target": "false",
+      "reliable": true
+    },
+    {
+      "probe": "ident-empty-software",
+      "property": "text",
+      "reference": "\"Invalid SSH identification string.\"",
+      "target": "(none)",
+      "reliable": true
+    },
+    {
+      "probe": "ident-empty-software",
+      "property": "messages",
+      "reference": "(none)",
+      "target": "KEXINIT",
+      "reliable": true
+    },
+    {
+      "probe": "ident-empty-software",
+      "property": "closed",
+      "reference": "true",
+      "target": "false",
+      "reliable": true
+    },
+    {
+      "probe": "ssh3-ident",
+      "property": "text",
+      "reference": "\"Protocol major versions differ.\"",
+      "target": "(none)",
+      "reliable": true
+    },
+    {
+      "probe": "ssh3-ident",
+      "property": "messages",
+      "reference": "(none)",
+      "target": "KEXINIT",
+      "reliable": true
+    },
+    {
+      "probe": "ssh3-ident",
+      "property": "closed",
+      "reference": "true",
+      "target": "false",
+      "reliable": true
+    },
+    {
+      "probe": "lowercase-ident",
+      "property": "text",
+      "reference": "\"Invalid SSH identification string.\"",
+      "target": "(none)",
+      "reliable": true
+    },
+    {
+      "probe": "lowercase-ident",
+      "property": "closed",
+      "reference": "true",
+      "target": "false",
+      "reliable": true
+    },
+    {
+      "probe": "empty-line-before-ident",
+      "property": "text",
+      "reference": "\"Invalid SSH identification string.\"",
+      "target": "(none)",
+      "reliable": true
+    },
+    {
+      "probe": "empty-line-before-ident",
+      "property": "messages",
+      "reference": "(none)",
+      "target": "KEXINIT",
+      "reliable": true
+    },
+    {
+      "probe": "empty-line-before-ident",
+      "property": "closed",
+      "reference": "true",
+      "target": "false",
+      "reliable": true
     }
   ],
   "unstable": [

@@ -161,6 +161,9 @@ type Transition struct {
 	// auditor reading a finding through get_finding should not have to go
 	// back to the raw log to learn which agent acted.
 	AgentID string `json:"agent_id,omitempty"`
+
+	// Remediation is what a REMEDIATION_SUBMITTED transition claims was done.
+	Remediation *Remediation `json:"remediation,omitempty"`
 }
 
 // Note is an informational message recorded against a finding without moving

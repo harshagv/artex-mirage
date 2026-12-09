@@ -110,7 +110,7 @@ func TestFullLifecycleThroughTheStore(t *testing.T) {
 	}
 
 	for i, step := range happyPath {
-		got, err := s.Advance(id, step.actor, step.msg, "")
+		got, err := advanceOrRemediate(s, id, step.actor, step.msg)
 		if err != nil {
 			t.Fatalf("step %d (%s by %s): %v", i, step.msg, step.actor, err)
 		}
@@ -229,7 +229,7 @@ func TestStateSurvivesReopen(t *testing.T) {
 	}
 
 	// And it can still be advanced from where it left off.
-	if _, err := reopened.Advance(id, teams.RoleRemediation, teams.MsgRemediationSubmitted, ""); err != nil {
+	if _, err := reopened.Remediate(id, Actor{Role: teams.RoleRemediation}, sampleRemediation, ""); err != nil {
 		t.Errorf("advancing a reopened finding: %v", err)
 	}
 }
