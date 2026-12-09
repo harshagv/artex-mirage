@@ -97,6 +97,7 @@ fuzz:
 	$(GO) test ./internal/emulator/ftppot/ -run XXX -fuzz '^FuzzParsePort$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/httppot/ -run XXX -fuzz '^FuzzReadRequest$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/smtppot/ -run XXX -fuzz '^FuzzParsePath$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/redispot/ -run XXX -fuzz '^FuzzReadCommand$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run

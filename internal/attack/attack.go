@@ -66,6 +66,11 @@ var (
 	ActiveScanning    = Technique{"T1595", "Active Scanning"}
 	ClearHistory      = Technique{"T1070.003", "Clear Command History"}
 	AccountDiscovery  = Technique{"T1087.001", "Local Account"}
+	Cron              = Technique{"T1053.003", "Cron"}
+	SSHAuthorizedKeys = Technique{"T1098.004", "SSH Authorized Keys"}
+	WebShell          = Technique{"T1505.003", "Web Shell"}
+	SharedModules     = Technique{"T1129", "Shared Modules"}
+	ExploitPublic     = Technique{"T1190", "Exploit Public-Facing Application"}
 
 	// All is every technique this package can emit, for the corpus check.
 	All = []Technique{
@@ -73,7 +78,8 @@ var (
 		RemoteServices, UnixShell, PasswdAndShadow, SystemOwnerUser, SystemInfo,
 		ProcessDiscovery, FileDiscovery, IngressTool, SudoCaching,
 		ProtocolTunneling, Proxy, ActiveScanning, ClearHistory,
-		AccountDiscovery,
+		AccountDiscovery, Cron, SSHAuthorizedKeys, WebShell, SharedModules,
+		ExploitPublic,
 	}
 )
 
@@ -164,8 +170,8 @@ func Map(o Observation) []Technique {
 		case o.Method == "publickey":
 			// Offering a key is an access attempt over SSH. It is not
 			// T1098.004 (SSH Authorized Keys), which is persistence by
-			// *writing* a key -- something the emulator never observes,
-			// because it has no filesystem to write to.
+			// *writing* a key. The SSH emulator has no filesystem to write
+			// to; the attempt to write one is seen by Redis (below).
 			out = append(out, remote...)
 		default:
 			out = append(out, remote...)
@@ -194,6 +200,26 @@ func Map(o Observation) []Technique {
 			// another host (absolute URI, CONNECT): an attempt to use this
 			// server to reach a third party.
 			out = append(out, Proxy)
+
+		// Redis: what a SAVE after CONFIG SET dir/dbfilename would have
+		// written, judged by the path the attacker chose. Nothing is
+		// written; the technique is the attempt.
+		case o.Reason == "redis_cron_write":
+			out = append(out, Cron)
+		case o.Reason == "redis_ssh_key_write":
+			out = append(out, SSHAuthorizedKeys)
+		case o.Reason == "redis_webroot_write":
+			out = append(out, WebShell)
+		case o.Reason == "redis_module_load":
+			out = append(out, SharedModules)
+		case o.Reason == "redis_replicaof_not_dialed":
+			// The rogue-master technique: replicate from the attacker to
+			// receive a module file, then MODULE LOAD it.
+			out = append(out, IngressTool)
+		case o.Reason == "redis_lua_escape":
+			// CVE-2022-0543 and its kind: escaping the Lua sandbox of a
+			// network-facing server.
+			out = append(out, ExploitPublic)
 		}
 
 	case event.KindFileUpload:

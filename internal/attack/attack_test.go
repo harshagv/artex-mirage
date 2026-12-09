@@ -421,3 +421,37 @@ func TestFTPIsNotAShell(t *testing.T) {
 		t.Errorf("an ftp password guess: %v", got)
 	}
 }
+
+// Redis: the write a SAVE aimed at, a module load, a rogue master and a Lua
+// escape map to what they would have achieved; plain commands and config
+// changes map to nothing.
+func TestRedisAttemptsMapToWhatTheyWouldHaveDone(t *testing.T) {
+	cases := []struct {
+		reason string
+		want   []string
+	}{
+		{"redis_cron_write", []string{Cron.ID}},
+		{"redis_ssh_key_write", []string{SSHAuthorizedKeys.ID}},
+		{"redis_webroot_write", []string{WebShell.ID}},
+		{"redis_module_load", []string{SharedModules.ID}},
+		{"redis_replicaof_not_dialed", []string{IngressTool.ID}},
+		{"redis_lua_escape", []string{ExploitPublic.ID}},
+		{"redis_file_write", nil},
+		{"redis_save_not_written", nil},
+		{"redis_config_set_not_applied", nil},
+		{"redis_eval_not_executed", nil},
+		{"redis_cross_protocol", nil},
+	}
+	for _, c := range cases {
+		got := IDs(Map(Observation{Kind: event.KindRequestDenied, Reason: c.reason, Service: "redis"}))
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s mapped to %v, want %v", c.reason, got, c.want)
+		}
+	}
+	if got := Map(Observation{Kind: event.KindSessionInput, Command: "config set dir /root/.ssh", Service: "redis"}); got != nil {
+		t.Errorf("a redis command mapped to %v as if it were shell input", IDs(got))
+	}
+	if got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Method: "password", Service: "redis"})); !slices.Equal(got, []string{PasswordGuessing.ID}) {
+		t.Errorf("a failed redis AUTH mapped to %v", got)
+	}
+}

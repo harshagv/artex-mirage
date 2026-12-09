@@ -10,7 +10,7 @@ sub-phase, with its own gate and commit. This document grows with them.
 | **P7b** | **FTP** | **done** |
 | **P7c** | **HTTP** | **done** |
 | **P7d** | **SMTP** | **done** |
-| P7e | Redis | planned |
+| **P7e** | **Redis** | **done** |
 | P7f | SQL | planned |
 | P7g | SMB | planned |
 
@@ -618,4 +618,147 @@ it is, and the text itself would mostly be third parties' content.
   Planned as one persona fix at the end of P7, once all the services exist.
 - **A real Postfix lets its own network relay** (`mynetworks`). This one
   refuses every client.
+
+## P7e: Redis
+
+```bash
+./bin/deceptiond -redis-addr 0.0.0.0:6379 [-redis-requirepass] ...
+```
+
+It presents Redis 6.0.16, the version Ubuntu 22.04 ships, **as it is found
+exposed**: bound to every interface, protected mode off, no password,
+running as root.
+
+- `INFO` gives Ubuntu's build: `/usr/bin/redis-server`,
+  `/etc/redis/redis.conf`, kernel 5.15, and weeks of uptime.
+- `CONFIG GET` gives Ubuntu's `redis.conf`, with `bind 0.0.0.0` and
+  `protected-mode no`.
+- Both protocol forms are accepted: RESP from clients, and inline from nc
+  and telnet, with `sdssplitargs`' quoting.
+- Redis 6's error strings, as written.
+
+**That is a deliberate departure from Ubuntu's defaults** (loopback only,
+protected mode on, the `redis` user), and the reason it is worth running.
+The attacks against Redis are chains, and the payload is only seen if
+the first step succeeds. Against a correctly configured server the first
+step fails.
+
+`-redis-requirepass` is the other common case: a server with a password
+the attacker doesn't have. Every command waits for an AUTH that never
+succeeds, and every guess is recorded.
+
+### Every step appears to succeed. None happens.
+
+| The attacker sends | A real exposed Redis | This one | Recorded as |
+|---|---|---|---|
+| `CONFIG SET dir /root/.ssh` | chdirs | `+OK` if the persona has the directory, chdir's error if not; this session only | `redis_config_set_not_applied` |
+| `SET x "<key, cron line, PHP>"`, `SAVE` | writes the dump, payload inside, to that path | `+OK` | the path, key names and SHA-256 of the values, under `redis_ssh_key_write`, `redis_cron_write`, `redis_webroot_write` or `redis_file_write` by the path chosen |
+| `REPLICAOF <host> <port>` | connects to the rogue master, receives its file | `+OK`; `INFO`/`ROLE` then show the link `down`, forever | `redis_replicaof_not_dialed` |
+| `MODULE LOAD /tmp/exp.so` | loads native code | `Error loading the extension`, as a missing file gives | `redis_module_load` |
+| `EVAL` with `package.loadlib` (CVE-2022-0543) | on Ubuntu's patched build: `package` is nil | the same error | `redis_lua_escape`, with the script |
+| `EVAL` otherwise | runs it | `return <literal>` answered; anything else gets a nil-global error | `redis_eval_not_executed`, with the script |
+| `POST /` or `Host:` | closes: cross-protocol attack | closes, no reply | `redis_cross_protocol` |
+
+**The impossibility is structural, not a matter of care.**
+`TestThereIsNoWayToWriteDialOrRun` fails the build if the package imports:
+
+- `os`, `io/ioutil` or `path/filepath`;
+- `os/exec`, `plugin`, `syscall` or `unsafe`;
+- `net/http`;
+
+or calls any `Dial`, `Listen`, `Lookup` or `Resolver` function. It cannot
+open a file, start a process, load code or reach a host.
+`TestReplicaofNeverDials` also holds a real listener on the master it names
+and fails if anything connects.
+
+**Each session has its own keyspace and its own CONFIG**, in memory, gone at
+close. One attacker's planted keys and changed `dir` are never shown to the
+next. That is the one way it is not a single server, and a scanner that
+compares two connections can see it. Pooling them would hand one
+attacker's payload to another.
+
+### ATT&CK
+
+These map to what the attempt would have done:
+
+| Recorded as | Technique |
+|---|---|
+| `redis_ssh_key_write` | T1098.004 SSH Authorized Keys |
+| `redis_cron_write` | T1053.003 Cron |
+| `redis_webroot_write` | T1505.003 Web Shell |
+| `redis_module_load` | T1129 Shared Modules |
+| a rogue-master `REPLICAOF` | T1105 Ingress Tool Transfer |
+| a Lua escape | T1190 Exploit Public-Facing Application |
+| failed AUTH | T1110.001 Password Guessing |
+
+A write to anywhere else maps to nothing, and so do `CONFIG SET` and
+ordinary commands. All of these are pinned by tests and checked against
+ARTEX's ATT&CK corpus.
+
+### Bounds
+
+- 64 KiB per argument;
+- 1024 arguments;
+- 64 KiB inline lines;
+- 1000 keys and 1 MiB stored per session (Redis's OOM error past either);
+- 4 MiB of input per session.
+
+A protocol error is answered and closes, as Redis closes.
+
+### Credentials
+
+- `AUTH` and `HELLO … AUTH` are recorded as `auth.attempt` (scheme
+  `redis-auth`). Their input records hold `(redacted)` in place of the
+  user and password.
+- With no password configured, `AUTH default <anything>` succeeds, as it
+  does on a real server, whose default user is `nopass`. It is recorded as
+  accepted.
+
+### Verified
+
+- **Protocol tests over real TCP** (75.9% coverage, as the gate measures it) under `-race`:
+  - the dialogue;
+  - the four write chains and their classification;
+  - the no-write/no-dial/no-run guard;
+  - REPLICAOF against a live listener;
+  - modules and scripts;
+  - AUTH in both modes;
+  - cross-protocol;
+  - the limits;
+  - per-session isolation;
+  - inline splitting.
+
+  Five consecutive passes.
+- **`FuzzReadCommand`.** 20 s clean; added to `make fuzz`.
+- **Mutation-checked.** Each of these was broken in turn and made the test
+  written for it fail:
+  - REPLICAOF dialling the master (caught twice: the live listener and the
+    source check);
+  - the AUTH password and the HELLO password in input records;
+  - the keyspace unbounded;
+  - a web-root write unclassified;
+  - a Lua escape unseen;
+  - cross-protocol answered;
+  - requirepass ignored;
+  - bulk length unbounded;
+  - CONFIG shared across sessions.
+- **Driven against the real binary.** The client was a raw-socket Python
+  script written separately from the Go tests. `redis-cli` is not
+  installed, and installing it is a download this run did not make.
+  - The SSH-key chain returned `+OK` at every step. The record names
+    `/root/.ssh/authorized_keys`, with the payload's SHA-256.
+  - `SLAVEOF` to a live listener: no connection in 1 s.
+  - The HTTP line got no reply.
+  - The chain verifies.
+
+### Not verified
+
+- **Realism against a real Redis: not measured.** Notably:
+  - `EVAL` never runs, so a script that calls `redis.call` gets an error a
+    real server would not give;
+  - `COMMAND` returns a short table;
+  - RESP3 (`HELLO 3`) is refused;
+  - only strings are implemented: no lists, hashes or sets.
+- **The persona's `/etc/passwd` has no `redis` user.** It is planned with
+  the other service users at the end of P7.
 

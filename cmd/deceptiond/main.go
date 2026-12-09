@@ -27,6 +27,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/capability"
 	"github.com/harshagv/artex-mirage/internal/emulator/ftppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/httppot"
+	"github.com/harshagv/artex-mirage/internal/emulator/redispot"
 	"github.com/harshagv/artex-mirage/internal/emulator/smtppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/telnetpot"
@@ -63,6 +64,8 @@ func run() error {
 		httpAddr    = flag.String("http-addr", "", "listen address for the HTTP emulator (empty disables it), e.g. 0.0.0.0:8080")
 		smtpAddr    = flag.String("smtp-addr", "", "listen address for the SMTP emulator (empty disables it), e.g. 0.0.0.0:2525")
 		smtpNoTLS   = flag.Bool("smtp-no-starttls", false, "do not offer STARTTLS (by default it is offered with a self-signed certificate kept in -state-dir, as Ubuntu's Postfix does)")
+		redisAddr   = flag.String("redis-addr", "", "listen address for the Redis emulator (empty disables it), e.g. 0.0.0.0:6379")
+		redisAuth   = flag.Bool("redis-requirepass", false, "behave as a Redis with requirepass set: every command waits for AUTH, which never succeeds (by default it is the exposed, password-less Redis the write-chain attacks expect)")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
@@ -235,6 +238,20 @@ func run() error {
 		emulators = append(emulators, mail)
 	} else if *smtpNoTLS {
 		return errors.New("-smtp-no-starttls needs -smtp-addr")
+	}
+	if *redisAddr != "" {
+		kv, err := redispot.New(redispot.Config{
+			Addr:            *redisAddr,
+			RequirePassword: *redisAuth,
+			Sink:            sinkAdapter{store},
+			Logger:          logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, kv)
+	} else if *redisAuth {
+		return errors.New("-redis-requirepass needs -redis-addr")
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a

@@ -24,7 +24,7 @@ Standalone also avoids AGPL-3.0 reaching this code, since nothing here imports
 ARTEX. The cost is that orchestration, evidence and capability plumbing are
 rebuilt rather than reused; that trade was made deliberately.
 
-## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5 + P6 + P7a–P7d)
+## Current shape (P0 + P1 + P1b + P2 + P3 + P4 + P5 + P6 + P7a–P7e)
 
 ```
                         ┌──────────────────────────────┐
@@ -33,6 +33,7 @@ rebuilt rather than reused; that trade was made deliberately.
    FTP (opt-in) ───────▶│  internal/emulator/ftppot    │
    HTTP (opt-in) ──────▶│  internal/emulator/httppot   │
    SMTP (opt-in) ──────▶│  internal/emulator/smtppot   │
+   Redis (opt-in) ─────▶│  internal/emulator/redispot  │
                         │  (all but ssh run on potnet; │
                         │   all share one persona)     │
    (attacker, scanner,  │                              │
@@ -276,6 +277,8 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | HTTP error pages cannot be used to inject markup | **Verified** — the method and Host are escaped; mutation-checked |
 | The SMTP emulator never relays or delivers | **Verified** — foreign recipients refused and recorded; a test fails the build if the package imports or calls anything that dials or resolves, mutation-checked; driven with `curl` |
 | SMTP AUTH credentials never land in input records | **Verified** — the input record holds `AUTH <MECH>` only; mutation-checked |
+| The Redis emulator never writes, dials, loads or runs | **Verified** — a test fails the build on any file, process, plugin, dial, listen or resolve API in the package; REPLICAOF tested against a live listener; mutation-checked |
+| Redis is indistinguishable from a real Redis | **NOT MEASURED** — EVAL never runs; strings only; per-session keyspace is visible to a scanner comparing connections |
 | SMTP is indistinguishable from a real Postfix | **NOT MEASURED** — written from Postfix 3.6's behaviour and Ubuntu's defaults; AUTH is offered (a deliberate change); the persona's passwd lacks a `postfix` user |
 | HTTP is indistinguishable from a real Apache | **NOT MEASURED** — written from Apache 2.4.52's behaviour and Ubuntu's defaults; the default page is not Ubuntu's file and its size differs; no gzip; no TLS |
 | FTP is indistinguishable from a real vsftpd | **NOT MEASURED** — written from vsftpd 3.0.5's behaviour and Ubuntu's defaults; no reference server to diff against. An uploaded file downloads as empty, which a careful client can see |
@@ -294,7 +297,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P4** | Research team: protocol probing, differential testing against a real OpenSSH and RFC 4253 — **done** (the scoped harness and its findings; an AI research agent to drive it is not built) |
 | **P5** | Remediation team: root-cause analysis, finding-to-commit traceability — **done** (10 of 12 realism findings fixed and closed through the lifecycle; an AI remediation agent is not built) |
 | **P6** | PostgreSQL persistence: a replica of both logs, append-only by trigger and grant, proven against the chain — **done** |
-| **P7** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB — **in progress**: P7a (shared framework and persona, Telnet), P7b (FTP), P7c (HTTP) and P7d (SMTP) done; see `docs/P7-SERVICES.md` |
+| **P7** | Telnet, FTP, HTTP, SMTP, Redis, SQL, SMB — **in progress**: P7a (shared framework and persona, Telnet), P7b (FTP), P7c (HTTP), P7d (SMTP) and P7e (Redis) done; see `docs/P7-SERVICES.md` |
 | **P8–P11** | The adversarial platform: findings with targets, the scenario engine, correlation, three isolated environments, the ARTEX lab and observer, Demos 1–5, the console. See `docs/P8-ADVERSARIAL-PLAN.md` |
 | **P12** | Web, cloud and container deception (formerly P8) |
 
