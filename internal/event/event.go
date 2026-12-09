@@ -22,6 +22,9 @@ const (
 	KindSessionClose  Kind = "session.close"
 	KindProtocolError Kind = "protocol.error"
 	KindRequestDenied Kind = "request.denied"
+	// KindFileUpload is a file a client sent: its name, size and hash. The
+	// content itself is never kept.
+	KindFileUpload Kind = "file.upload"
 )
 
 // Event is one observation. Detail carries protocol-specific fields; it is

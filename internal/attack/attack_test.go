@@ -380,3 +380,29 @@ func TestRemoteServicesFollowsTheService(t *testing.T) {
 		t.Errorf("shell input maps differently by service: %v vs %v", ssh, tel)
 	}
 }
+
+// TestFTPIsNotAShell: an FTP command spelled like a shell command is still
+// not shell input; an upload is ingress; a bounce is proxying.
+func TestFTPIsNotAShell(t *testing.T) {
+	if got := Map(Observation{Kind: event.KindSessionInput, Command: "cat /etc/passwd", Service: "ftp"}); got != nil {
+		t.Errorf("ftp input mapped to %v", IDs(got))
+	}
+	if got := IDs(Map(Observation{Kind: event.KindFileUpload, Service: "ftp"})); !slices.Equal(got, []string{IngressTool.ID}) {
+		t.Errorf("upload: %v", got)
+	}
+	if got := IDs(Map(Observation{Kind: event.KindRequestDenied, Reason: "ftp_bounce", Service: "ftp"})); !slices.Equal(got, []string{Proxy.ID}) {
+		t.Errorf("bounce: %v", got)
+	}
+	if got := Map(Observation{Kind: event.KindRequestDenied, Reason: "active_mode_not_dialed", Service: "ftp"}); got != nil {
+		t.Errorf("a PORT to the client's own address mapped to %v", IDs(got))
+	}
+	if got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Method: "password", Accepted: true, Service: "ftp"})); !slices.Equal(got, []string{ValidAccounts.ID}) {
+		t.Errorf("ftp login: %v; want Valid Accounts alone, not a remote session", got)
+	}
+	if got := Map(Observation{Kind: event.KindSessionOpen, Service: "ftp"}); got != nil {
+		t.Errorf("an ftp connection mapped to %v", IDs(got))
+	}
+	if got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Method: "password", Service: "ftp"})); !slices.Equal(got, []string{PasswordGuessing.ID}) {
+		t.Errorf("an ftp password guess: %v", got)
+	}
+}

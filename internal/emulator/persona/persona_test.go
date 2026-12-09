@@ -63,3 +63,22 @@ func TestDefaultsAndQuitting(t *testing.T) {
 		t.Errorf("wget fetched something: %q", out)
 	}
 }
+
+// TestHomeEntriesAgreeWithLs: FTP's LIST and the shell's ls describe one
+// directory, or the disagreement is the fingerprint.
+func TestHomeEntriesAgreeWithLs(t *testing.T) {
+	out, _ := Shell{Username: "deploy"}.Respond("ls")
+	var names []string
+	for _, e := range HomeEntries() {
+		names = append(names, e.Name)
+		if e.Dir != (e.Content == "") {
+			t.Errorf("%s: dir=%v but content %q", e.Name, e.Dir, e.Content)
+		}
+		if !e.Dir && e.Size != int64(len(e.Content)) {
+			t.Errorf("%s: size %d, content %d bytes", e.Name, e.Size, len(e.Content))
+		}
+	}
+	if got := strings.Fields(out); strings.Join(got, ",") != strings.Join(names, ",") {
+		t.Errorf("ls says %v; HomeEntries says %v", got, names)
+	}
+}

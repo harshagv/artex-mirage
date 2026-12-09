@@ -4,7 +4,7 @@ A honeypot and cyber deception subsystem that reports to [ARTEX][artex] over
 MCP. Defensive: it emulates services, records what reaches them, and executes
 nothing.
 
-**Status: P7a.** Two emulators (SSH, and Telnet on the same fake host), the observation model, a hash-chained
+**Status: P7b.** Three emulators (SSH, plus Telnet and FTP on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -200,6 +200,17 @@ obeyed, so the `USER="-f root"` bypass (CVE-2026-24061) appears in the
 evidence and is still asked for a password. See
 [docs/P7-SERVICES.md](docs/P7-SERVICES.md).
 
+### Adding FTP
+
+```bash
+./bin/deceptiond -ftp-addr 0.0.0.0:2121 -ftp-pasv-ports 30000-30009 -state-dir ./.state
+```
+
+vsftpd 3.0.5 on the same persona. It never connects out: `PORT` is recorded
+and refused, and a bounce attempt is flagged. Passive connections are
+accepted only from the client's own IP. Uploads are hashed (SHA-256) and
+discarded, never stored.
+
 ### Replicating to PostgreSQL
 
 ```bash
@@ -258,6 +269,7 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 |---|---|
 | **Protocol** | SSH, via `golang.org/x/crypto/ssh`. Presents an OpenSSH identification string and a persistent ed25519 host key |
 | **Telnet (P7a)** | Opt-in. netkit-style negotiation, `login(1)`'s prompts, delay, retry limit and timeout, then the same persona shell as SSH. Terminal type and environment recorded verbatim |
+| **FTP (P7b)** | Opt-in. vsftpd 3.0.5 on the persona's home. Active mode never dials, and a bounce is recorded as one; passive accepts only the client's own IP; uploads are hashed and discarded |
 | **Auth** | Records every password and public key offered. Public keys are never accepted. Passwords accept on configured credentials or after N failures |
 | **Sessions** | `exec` and `shell`. Shell input is recorded line by line and answered from a fixed table |
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
@@ -409,6 +421,7 @@ internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
 internal/emulator/telnetpot/ the Telnet emulator
+internal/emulator/ftppot/  the FTP emulator
 internal/emulator/potnet/  what every TCP emulator after SSH shares: limits, ids, records
 internal/emulator/persona/ the one fake host every emulator presents
 internal/mcp/              MCP server ARTEX connects to, and its 8 tools

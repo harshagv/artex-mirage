@@ -7,7 +7,7 @@ sub-phase, with its own gate and commit. This document grows with them.
 | Sub-phase | Service | Status |
 |---|---|---|
 | **P7a** | Shared framework, shared persona, **Telnet** | **done** |
-| P7b | FTP | planned |
+| **P7b** | **FTP** | **done** |
 | P7c | HTTP | planned |
 | P7d | SMTP | planned |
 | P7e | Redis | planned |
@@ -68,6 +68,17 @@ reported to ARTEX as SSH. `Observation` now carries `Service`:
   contract keeps its meaning.
 
 `map_attack` gains an optional `service` argument.
+
+P7b added three more rules:
+
+- **Only SSH and Telnet input is shell input.** An FTP command spelled
+  `cat /etc/passwd` maps to nothing.
+- **An FTP login is `T1078.003 Valid Accounts` alone.** It is not a remote
+  session, so it gets no `T1021` technique.
+- **New mappings:**
+  - an upload (`file.upload`, a new event kind) maps to
+    `T1105 Ingress Tool Transfer`;
+  - a `PORT` aimed at a third party (`ftp_bounce`) maps to `T1090 Proxy`.
 
 ## P7a: Telnet
 
@@ -188,4 +199,123 @@ memory.
   neither available. Treat the realism claims above as intent until that
   run exists.
 - **Container posture.** `deploy/docker-compose.yml` still publishes only
+
+## P7b: FTP
+
+```bash
+./bin/deceptiond -ftp-addr 0.0.0.0:2121 [-ftp-pasv-address 203.0.113.5] [-ftp-pasv-ports 30000-30009] ...
+```
+
+It presents vsftpd 3.0.5, the version Ubuntu 22.04 ships, which matches the
+persona. Its configuration is Ubuntu's defaults except one deliberate change,
+explained below.
+
+- `220 (vsFTPd 3.0.5)`.
+- Before login, it answers `FEAT`, `OPTS UTF8 ON`, `NOOP`, `USER`, `PASS`
+  and `QUIT`, and `530 Please login with USER and PASS.` to everything else.
+- **Login.** `anonymous_enable=NO`: an anonymous login is recorded and
+  refused like any wrong password. A wrong password gets a 1 s delay
+  (`delay_failed_login`); after 3 it closes (`max_login_fails`).
+- **After login, the persona's home directory.**
+  - `LIST` uses vsftpd's `ls -l` layout with numeric ids; `NLST` gives
+    names only. Both come from the same entries the shell's `ls` answers
+    from, and a test holds the two together.
+  - `RETR` returns the persona's files.
+  - `SIZE`, `MDTM`, `CWD`, `CDUP`, `PWD`, `TYPE`, `MODE`, `STRU`, `REST`,
+    `ABOR` and `HELP` are answered.
+  - Deletes, renames and `SITE` get `550 Permission denied.`
+
+### The three rules that make it safe
+
+**It never connects out.**
+
+- `PORT`/`EPRT` asks the server to dial an address the client chooses,
+  which is the FTP bounce. A foreign address or a privileged port gets
+  `500 Illegal PORT command.`, as vsftpd's `port_promiscuous=NO` does, and
+  is recorded as `ftp_bounce`.
+- The client's own address gets `200`, then `425 Failed to establish
+  connection.` at transfer time, as it would behind a firewall. It is
+  recorded as `active_mode_not_dialed`.
+- **Nothing is dialled in either case.** `TestActiveModeNeverDials` puts
+  a real listener on the exact address `PORT` names and fails if anything
+  connects. Mutation check: make the emulator dial, and that test fails.
+
+**Passive mode is bounded.**
+
+- One listener at a time, for one connection.
+- That connection must come from the control connection's own IP, as
+  vsftpd's `pasv_promiscuous=NO` requires. A third party is recorded
+  (`pasv_foreign_peer`) and turned away, since that is how a passive
+  transfer is hijacked.
+- The listener lives no longer than `DataTimeout` (30 s) or the session's
+  deadline, whichever comes first.
+- `-ftp-pasv-ports` confines passive listeners to a range a firewall or
+  container can publish. `-ftp-pasv-address` sets the address advertised
+  behind NAT.
+
+**An upload is hashed and discarded.**
+
+- `STOR` reads the data into SHA-256 and records `file`, `bytes` and
+  `sha256`. **The content is never written anywhere.** The end-to-end run
+  confirmed that the payload's text appears nowhere in the evidence log.
+- Up to 1 MiB per file. Past that, the upload is refused with `552`, and
+  the record says `truncated: true`, so nobody compares a partial hash with
+  a full one.
+- At most 16 uploads per session. The data channel is outside `potnet`'s
+  input budget, so this is what bounds it.
+
+**The deliberate change: it accepts uploads, as `write_enable=YES` would.**
+Ubuntu's default refuses them, and accepting them is the only way to learn
+what an attacker tries to drop. An accepted upload appears in that
+session's later listings, as on a real server.
+
+### Verified
+
+- **Protocol tests over real TCP** (85.7% coverage) under `-race`: login
+  behaviour, listing and retrieval, upload hashing and caps, active-mode
+  refusal, the passive third-party check, the port range and the
+  advertised address, and the line limit.
+- **`FuzzParsePort`.** No `PORT`/`EPRT` string parses to port 0 or an
+  invalid address. Added to `make fuzz`; about 580k executions a second.
+- **Mutation-checked.** Each of these was broken in turn and made a test
+  fail:
+  - active mode dialling the target;
+  - passive mode accepting a third party;
+  - a bounce accepted;
+  - truncation unlabelled;
+  - no upload cap;
+  - `PASS` lines recorded as input;
+  - anonymous logins accepted.
+
+  The bounce mutant **initially survived**. Every bounce target in the
+  test used a privileged port, so the privileged-port rule refused them on
+  its own. Cases on ports 8080 and 6379 were added, and the mutant is now
+  caught.
+- **Driven against the real binary with macOS's `curl`:**
+  - an EPSV listing;
+  - a PASV download of `deploy.sh`;
+  - an upload, whose recorded SHA-256 equals `shasum -a 256` of the file;
+  - a wrong password (curl exit 67);
+  - active mode: curl sent `EPRT` for its own port, got `200`, then `425`
+    on `LIST`, and the record names the target.
+
+  The chain verifies against the exported head.
+
+  The first active-mode attempt **proved nothing**. My trap listener held
+  the port that `curl -P` wanted for its own listener, so curl failed
+  locally and never sent `EPRT`. It was rerun properly, and the guarantee
+  rests on the unit test above, not on that run.
+
+### Not verified
+
+- **Realism against a real vsftpd: not measured.** Replies are written from
+  vsftpd 3.0.5's source behaviour and Ubuntu's configuration defaults, not
+  diffed against a running server.
+- **The passive third-party check is tested in-package,** with the
+  session's peer set to a documentation address. macOS does not route
+  127.0.0.2, so a second source address cannot be produced on the
+  development host.
+- **An uploaded file appears in listings but downloads as empty.** Its
+  content was never kept. A client that uploads and then fetches its own
+  file back can tell.
   SSH, and it has still never been run.
