@@ -254,7 +254,28 @@ func (e *Emulator) handle(ctx context.Context, nc net.Conn) {
 	cfg.PasswordCallback = e.passwordCallbackFor(sessionID, remote)
 	cfg.PublicKeyCallback = e.publicKeyCallbackFor(sessionID, remote)
 
-	sc, chans, reqs, err := ssh.NewServerConn(nc, &cfg)
+	// The identification exchange is the emulator's own, not x/crypto's;
+	// see ident.go for why.
+	line, err := exchangeIdent(nc, e.cfg.ServerVersion)
+	if err != nil {
+		// phase stays "handshake": ATT&CK mapping keys on it, and this is the
+		// first step of the handshake. stage says which step.
+		detail := map[string]string{"phase": "handshake", "stage": "identification", "error": err.Error()}
+		if len(line) > 0 {
+			detail["client_ident"] = quoteIdent(line)
+		}
+		e.record(event.Event{
+			At:         time.Now().UTC(),
+			Kind:       event.KindProtocolError,
+			Service:    "ssh",
+			SessionID:  sessionID,
+			RemoteAddr: remote,
+			Detail:     detail,
+		})
+		return
+	}
+
+	sc, chans, reqs, err := ssh.NewServerConn(newIdentConn(nc, e.cfg.ServerVersion, line), &cfg)
 	if err != nil {
 		// Includes clients that scan and disconnect without authenticating,
 		// which is most of them, and is itself worth recording.
