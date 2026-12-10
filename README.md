@@ -516,16 +516,36 @@ after `Revoke` returned** — a revocation undone by concurrent traffic, which i
 not a revocation. Both consequences are regression tests now. See
 [docs/P2-IDENTITY.md](docs/P2-IDENTITY.md).
 
-## Container isolation is designed, not yet verified
+## Container isolation: verified for the lab
 
-`deploy/` describes a distroless nonroot image, read-only rootfs, all
-capabilities dropped, `no-new-privileges`, pid/memory/cpu caps, and an
-`internal: true` network with no route off the host.
+`deploy/` runs `deceptiond` (SSH) in a distroless nonroot image with:
 
-**None of it has been run.** Docker is not installed on the development host.
-Until `make verify-docker` passes, treat the container boundary as intent. The
-emulator's own safety does not depend on it — it executes nothing, enforced by
-test — but a honeypot should not run on one layer.
+- a read-only root filesystem;
+- all capabilities dropped and `no-new-privileges`;
+- pid, memory and CPU caps;
+- an `internal: true` network.
+
+`make verify-docker` builds and starts it under its own project name, checks
+each of those properties on the running container, and removes everything
+afterwards. It also checks:
+
+- **No shell:** none in the image.
+- **Evidence:** the chain verifies inside the container.
+- **Reachable on its network:** the honeypot answers a client on its own
+  network.
+- **No route out:** a client on that network gets no answer from a listener
+  on the host, while a control client on an ordinary bridge network does.
+
+Two deliberate breakages, a network with a route out and a state directory
+the nonroot user cannot write, each fail it.
+
+**Not a public honeypot yet.** Docker publishes no port for a container
+whose only network is internal, so nothing outside that network can reach
+it. That is the lab posture: attackers are scenarios on the same network.
+A public deployment needs an ingress forwarder that keeps attacker
+addresses, which is a later phase. Verified with Docker Desktop on macOS,
+whose containers run in a Linux VM. The emulator's own safety does not
+depend on the container: it executes nothing, which a test enforces.
 
 ## Layout
 
@@ -573,7 +593,7 @@ internal/trace/            finding <-> commit traceability, and QA's decisions
 internal/pgstore/          the PostgreSQL schema, sync and verification
 audit/p5/                  the P5 lifecycle's evidence and finding logs, verifiable offline
 qa/                        coverage floors and waivers, reviewed like code
-deploy/                    Dockerfile + compose isolation posture (unverified)
+deploy/                    Dockerfile + compose isolation posture (make verify-docker)
 site/                      the project website, static, deployed to GitHub Pages
 docs/ARCHITECTURE.md       design, safety argument, proven/unproven table
 docs/ARTEX-INTEGRATION.md  the MCP contract, and why there is no REST API

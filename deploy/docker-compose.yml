@@ -1,9 +1,10 @@
 # Isolation posture for the deception emulators.
 #
-# UNVERIFIED: this file has never been run. Docker is not installed on the
-# development host, so the container boundary described here is designed but
-# not demonstrated. Treat every claim below as intent until `make verify-docker`
-# passes. See docs/ARCHITECTURE.md, "What is not yet proven".
+# Verified by `make verify-docker` (scripts/verify-docker.sh), which runs
+# this file under its own project name and checks each claim below on the
+# running container: the user, the read-only root, the dropped capabilities,
+# no shell, an evidence chain that verifies inside, the honeypot answering on
+# potnet, and no route from potnet to the host.
 #
 # The emulator's own safety does not depend on the container -- it executes
 # nothing, enforced by a test -- but the container is the second layer, and a
@@ -18,10 +19,12 @@ services:
     image: artex-mirage/deceptiond:local
     restart: unless-stopped
 
-    # Only the honeypot port is published. Bind it to the interface you intend
-    # to expose; 0.0.0.0 here is explicit rather than accidental.
-    ports:
-      - "0.0.0.0:2222:2222/tcp"
+    # No port is published, and none could be: Docker publishes nothing for a
+    # container whose only network is internal. This is the lab posture
+    # (Environment A in docs/P8-ADVERSARIAL-PLAN.md): attackers are scenarios
+    # running on potnet itself. A public honeypot needs an ingress forwarder
+    # that keeps attacker addresses; that is a later phase, and until then
+    # this file does not deploy a reachable public honeypot.
 
     # The emulator makes no outbound connections. An egress route is the
     # difference between a honeypot and a staging post, so it is removed:

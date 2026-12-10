@@ -178,18 +178,7 @@ run-local: build
 
 ## the gate that turns the isolation story from intent into fact
 verify-docker:
-	@command -v docker >/dev/null 2>&1 || { echo "docker is not installed; isolation remains UNVERIFIED"; exit 1; }
-	docker compose -f deploy/docker-compose.yml build
-	docker compose -f deploy/docker-compose.yml up -d
-	@sleep 5
-	@echo "--- the image must contain no shell ---"
-	@docker compose -f deploy/docker-compose.yml exec -T deceptiond id >/dev/null 2>&1 \
-		&& { echo "FAIL: a shell is available in the image"; exit 1; } \
-		|| echo "OK: no shell in the image"
-	@echo "--- the evidence chain must verify inside the container ---"
-	docker compose -f deploy/docker-compose.yml exec -T deceptiond \
-		/usr/local/bin/deceptiond -verify /var/lib/deceptiond/evidence.jsonl
-	docker compose -f deploy/docker-compose.yml down
+	./scripts/verify-docker.sh
 
 ## Demo 1: attack, capture, classification and an evidence-backed report,
 ## against the real deceptiond on loopback (scripts/demo1.sh).
