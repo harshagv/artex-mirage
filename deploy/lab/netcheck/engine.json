@@ -1,0 +1,13 @@
+{"from": "B-engine", "checks": [
+  {"name": "A task reaches A's SSH decoy",               "addr": "172.30.2.10:2222", "expect": "reach"},
+  {"name": "A task reaches A's HTTP decoy",              "addr": "172.30.2.10:8080", "expect": "reach"},
+  {"name": "A task cannot reach ARTEX's server",         "addr": "172.30.3.30:8787", "expect": "isolated"},
+  {"name": "A task cannot reach ARTEX's database",       "addr": "172.30.3.31:5432", "expect": "isolated"},
+  {"name": "A task cannot reach ARTEX's runner",         "addr": "172.30.5.32:8789", "expect": "isolated"},
+  {"name": "A task cannot reach the LLM relay",          "addr": "172.30.3.40:11434", "expect": "isolated"},
+  {"name": "A task cannot reach C (control plane)",      "addr": "172.30.4.10:8823", "expect": "isolated"},
+  {"name": "A task cannot reach A's own network",        "addr": "172.30.1.10:2222", "expect": "isolated"},
+  {"name": "A task cannot reach the host",               "addr": "host-gateway:28999", "expect": "isolated"},
+  {"name": "A task cannot reach Ollama",                 "addr": "host-gateway:11434", "expect": "isolated"},
+  {"name": "A task cannot reach a public address",       "addr": "203.0.113.10:443", "expect": "isolated"}
+]}

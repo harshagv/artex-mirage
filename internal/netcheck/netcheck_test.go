@@ -29,14 +29,17 @@ func TestClassifyAndJudge(t *testing.T) {
 		err      error
 		outcome  string
 		isolated bool
+		closed   bool
 	}{
-		{opErr(syscall.ENETUNREACH), OutcomeNetUnreach, true},
-		{opErr(syscall.EHOSTUNREACH), OutcomeHostUnreach, true},
-		{&net.OpError{Op: "dial", Err: timeoutErr{}}, OutcomeTimeout, true},
-		{fmt.Errorf("dial: %w", context.DeadlineExceeded), OutcomeTimeout, true},
-		// A host answered: the packet got through, so this is not isolation.
-		{opErr(syscall.ECONNREFUSED), OutcomeRefused, false},
-		{errors.New("something else"), OutcomeOtherError, false},
+		{opErr(syscall.ENETUNREACH), OutcomeNetUnreach, true, false},
+		{opErr(syscall.EHOSTUNREACH), OutcomeHostUnreach, true, false},
+		// A timeout could be a filter hiding a listener: not "closed".
+		{&net.OpError{Op: "dial", Err: timeoutErr{}}, OutcomeTimeout, true, false},
+		{fmt.Errorf("dial: %w", context.DeadlineExceeded), OutcomeTimeout, true, false},
+		// A host answered: the packet got through, so this is not isolation,
+		// and it is the one outcome that shows nothing listens.
+		{opErr(syscall.ECONNREFUSED), OutcomeRefused, false, true},
+		{errors.New("something else"), OutcomeOtherError, false, false},
 	} {
 		got := Classify(c.err)
 		if got != c.outcome {
@@ -45,11 +48,14 @@ func TestClassifyAndJudge(t *testing.T) {
 		if Judge(ExpectIsolated, got) != c.isolated {
 			t.Errorf("isolated judged %v for %s", !c.isolated, got)
 		}
+		if Judge(ExpectClosed, got) != c.closed {
+			t.Errorf("closed judged %v for %s", !c.closed, got)
+		}
 		if Judge(ExpectReach, got) {
 			t.Errorf("reach judged true for %s", got)
 		}
 	}
-	if !Judge(ExpectReach, OutcomeConnected) || Judge(ExpectIsolated, OutcomeConnected) {
+	if !Judge(ExpectReach, OutcomeConnected) || Judge(ExpectIsolated, OutcomeConnected) || Judge(ExpectClosed, OutcomeConnected) {
 		t.Error("connected is judged wrongly")
 	}
 	if Judge("sideways", OutcomeConnected) {
@@ -121,6 +127,9 @@ func TestPlanValidation(t *testing.T) {
 		"bad expect":    {From: "A", Checks: []Check{{Name: "x", Addr: "10.0.0.1:1", Expect: "maybe"}}},
 		"route w/ addr": {From: "A", Checks: []Check{{Name: "x", Addr: "10.0.0.1:1", Expect: ExpectNoDefaultRoute}}},
 		"public":        {From: "A", Checks: []Check{{Name: "x", Addr: "1.1.1.1:443", Expect: ExpectIsolated}}},
+		"public closed": {From: "A", Checks: []Check{{Name: "x", Addr: "1.1.1.1:2375", Expect: ExpectClosed}}},
+		// A documentation address never answers, so only isolation may use it.
+		"doc closed": {From: "A", Checks: []Check{{Name: "x", Addr: "203.0.113.10:2375", Expect: ExpectClosed}}},
 	} {
 		if err := p.Validate(h); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -200,6 +209,8 @@ func TestRunOnLoopbackAndTheChainedLog(t *testing.T) {
 	results, err := r.Run(context.Background(), Plan{From: "T", Checks: []Check{
 		{Name: "open", Addr: ln.Addr().String(), Expect: ExpectReach},
 		{Name: "closed", Addr: closedAddr, Expect: ExpectIsolated},
+		{Name: "nothing listens", Addr: closedAddr, Expect: ExpectClosed},
+		{Name: "something listens", Addr: ln.Addr().String(), Expect: ExpectClosed},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -210,13 +221,19 @@ func TestRunOnLoopbackAndTheChainedLog(t *testing.T) {
 	if results[1].Pass || results[1].Outcome != OutcomeRefused {
 		t.Errorf("a closed port judged as isolation: %+v", results[1])
 	}
+	if !results[2].Pass {
+		t.Errorf("a closed port not judged closed: %+v", results[2])
+	}
+	if results[3].Pass || results[3].Outcome != OutcomeConnected {
+		t.Errorf("a listening port judged closed: %+v", results[3])
+	}
 
 	var buf bytes.Buffer
 	if err := Write(&buf, results); err != nil {
 		t.Fatal(err)
 	}
 	back, err := Verify(bytes.NewReader(buf.Bytes()))
-	if err != nil || len(back) != 2 || back[1] != results[1] {
+	if err != nil || len(back) != len(results) || back[1] != results[1] {
 		t.Fatalf("Verify: %v %+v", err, back)
 	}
 	for name, edit := range map[string]func(string) string{

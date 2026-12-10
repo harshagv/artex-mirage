@@ -38,6 +38,11 @@ const (
 	ExpectReach          = "reach"
 	ExpectIsolated       = "isolated"
 	ExpectNoDefaultRoute = "no-default-route"
+	// ExpectClosed: the host is reachable and refuses the port. It is for
+	// checking that a service is not listening where it must not, such as
+	// an engine API on a shared network: "isolated" cannot say that,
+	// because the host is meant to be reachable.
+	ExpectClosed = "closed"
 )
 
 // Outcomes a check can record.
@@ -119,7 +124,7 @@ func (p Plan) Validate(hostsFile string) error {
 			if c.Addr != "" {
 				return fmt.Errorf("plan: %s: a route check takes no address", c.Name)
 			}
-		case ExpectReach, ExpectIsolated:
+		case ExpectReach, ExpectIsolated, ExpectClosed:
 			if _, err := Target(c, hostsFile); err != nil {
 				return fmt.Errorf("plan: %s: %w", c.Name, err)
 			}
@@ -238,6 +243,10 @@ func Judge(expect, outcome string) bool {
 		// Refused at the network layer: no route, or nothing came back.
 		// "refused-by-host" means a host answered, so it is not isolation.
 		return outcome == OutcomeNetUnreach || outcome == OutcomeHostUnreach || outcome == OutcomeTimeout
+	case ExpectClosed:
+		// Only an answer counts: a timeout could be a filter hiding a
+		// listener, so it does not show that nothing listens.
+		return outcome == OutcomeRefused
 	default:
 		return false
 	}

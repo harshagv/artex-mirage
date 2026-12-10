@@ -8,7 +8,7 @@ replaces P9a's stand-in. The owner settled the design on 2026-12-10
 - **Its sandbox stays on,** as shipped (`ARTEX_SANDBOX=required`).
   - ARTEX's runner creates a container per task through a Docker socket.
     Here that socket belongs to a Docker engine running as a container
-    inside B, on B's internal networks only.
+    inside B, whose only network is the A-B interface (part three).
   - The Mac's Docker socket is never mounted. Mounting it would let ARTEX
     create containers and internet-connected networks outside the lab.
   - The nested engine runs privileged: the one accepted exception to the
@@ -98,10 +98,139 @@ as the only engine either can reach, and resource caps. A weakness in that
 privilege drop is a finding for ARTEX's maintainers, not something to patch
 around here.
 
+## Part three: ARTEX running in B
+
+`deploy/lab/compose.artex.yml` is an overlay on the P9a lab. It adds ARTEX
+as built in part two, and changes nothing in ARTEX's code or its own
+security settings: the lab confines it from the outside.
+
+```bash
+scripts/lab.sh up          # the lab, for use; ARTEX's UI on http://127.0.0.1:8787
+make demo5-artex           # the same topology, checked, on fresh volumes
+```
+
+| Service | Networks | What it is |
+|---|---|---|
+| `artex` | `net-b`, `net-b-runner`, `net-ab` | ARTEX's server, sandbox `required`. `net-ab` is how it reaches the evidence listener. |
+| `postgres` | `net-b` | ARTEX's database, the image and digest of ARTEX's compose |
+| `artex-runner` | `net-b-runner` | ARTEX's runner, which starts task containers in the nested engine |
+| `lab-engine` | `net-ab` only | `docker:dind`, pinned by digest: the engine ARTEX's tasks run in |
+| `llm-relay` | `net-b`, `net-llm` | ARTEX → the host's Ollama, port 11434 |
+| `ui-relay` | `net-b`, `net-ui` | the Mac's `127.0.0.1:8787` → ARTEX's UI |
+
+`net-b-runner` (172.30.5.0/24) is ARTEX's own `runner-net`: internal, and
+holding only the server and the runner. `net-llm` (172.30.6.0/24) and
+`net-ui` (172.30.7.0/24) are the lab's only networks with a route out, and
+each holds one relay and nothing else.
+
+**The nested engine.**
+- ARTEX's runner reaches it through a unix socket on a shared volume.
+  It has no TCP API at all.
+- **The trap in the dind image.** Given only flags, `docker:dind`'s
+  entrypoint adds an unauthenticated TCP API on `0.0.0.0:2375`. On
+  `net-ab`, that would hand a root engine to anything at the A-B interface.
+  The lab passes `dockerd` as the first argument, which skips that default.
+  Demo 5 checks from ARTEX's position that 2375 and 2376 are *refused by the
+  host*: the engine is reachable there, and nothing listens.
+  - `mirage-netcheck` gained the expectation `closed` for this. It passes
+    only on a refusal. A timeout could be a filter hiding a listener, so it
+    does not count.
+- Its only network is `net-ab`. Anything ARTEX runs in it can reach A's
+  decoys and nothing else in the lab, whatever ARTEX's own egress proxy
+  allows. ARTEX's proxy still applies its own scope on top.
+- Its address pools are `10.88.0.0/24` and `10.89.0.0/16`, so ARTEX's
+  `egress-net` and task networks never overlap the lab's `172.30.0.0/16`.
+- Task directories are shared volumes. The runner names them by the
+  engine's paths (`ARTEX_HOST_WORKSPACE_ROOT=/lab/tasks`), as ARTEX
+  documents for a runner that does not share the engine's filesystem.
+- ARTEX's worker and egress-proxy images are copied in from the Mac's
+  engine (`docker save | docker load`). They are reloaded only when the
+  image ID differs.
+
+**The relays.**
+- `llm-relay` listens on its `net-b` address only, accepts only `artex`
+  (`172.30.3.30/32`), and dials only `host-gateway:11434`.
+  - Docker Desktop forwards `host-gateway` to the Mac's loopback, so
+    Ollama keeps listening on `127.0.0.1` only.
+- `ui-relay` listens on its `net-ui` address, where the published port
+  arrives. It accepts only `net-ui`'s subnet, dials only ARTEX's UI, and is
+  published on the Mac's `127.0.0.1` only.
+
+**Secrets.** `scripts/lab.sh` generates the database password, the runner
+token and the two MCP tokens once, into
+`~/.local/share/artex-mirage/lab/lab.env` (0600). They persist because the
+database keeps the password it was first set up with, and they are never
+printed. The demo generates fresh ones per run.
+
+**What the operator sets up in ARTEX's UI,** not the lab:
+- the admin account, on first visit;
+- the LLM provider. For Ollama, the base URL is `http://172.30.3.40:11434`,
+  the LLM relay. `ARTEX_LLM_PRIVATE_ENDPOINTS` allows that one address and
+  no other.
+
+### Demo 5 with ARTEX
+
+`make demo5-artex` runs Demo 5 as its own compose project, `mirage-demo5`,
+with fresh volumes. It refuses while `scripts/lab.sh`'s lab runs, because
+they share subnets, so it never touches the lab's accounts or data. On top
+of the base demo it checks:
+
+- each ARTEX service's exact networks. Only the relays have a network with
+  a route out, and each such network holds only its relay.
+- only `lab-engine` is privileged, and only `ui-relay` publishes a port,
+  exactly `127.0.0.1:8787`.
+- **from ARTEX's position** (`b-artex.json`, 15 checks): it reaches the
+  evidence listener, the decoys, its database, its runner and the LLM
+  relay. The engine's API ports are closed. C, A's own network, both
+  relays' far sides, Ollama directly, the host and a public address are all
+  network-unreachable. There is no default route.
+- **from inside the nested engine** (`engine.json`, 11 checks), on a bridge
+  network like ARTEX's `egress-net`: a task reaches the SSH and HTTP decoys.
+  ARTEX's server, database and runner, the LLM relay, C, A's own network,
+  the host, Ollama and a public address are all unreachable.
+  - The engine's kernel answers the first unreachable attempts with
+    "network unreachable", then rate-limits those answers, so the later
+    ones time out. Both outcomes mean isolation.
+- ARTEX's UI answers on `127.0.0.1:8787` through the UI relay.
+- the LLM relay refused `probe-artex`, which is on `net-b` but is not
+  `artex`.
+- with Ollama running, `artex` gets Ollama's version through the LLM relay,
+  and it matches what the Mac's own Ollama reports.
+
+- **one task through ARTEX's own sandbox.** The demo calls ARTEX's runner
+  from inside the `artex` container, as ARTEX's server does, so the runner
+  token never leaves it. The commands are fixed and harmless, and the task
+  is scoped to A's HTTP decoy (`172.30.2.10/32`):
+
+  | The task | Result |
+  |---|---|
+  | writes a file in `/workspace` | it ran in ARTEX's worker in the nested engine, and ARTEX's server read the file through the shared task volume |
+  | fetches the HTTP decoy | HTTP 200, through ARTEX's egress proxy |
+  | fetches ARTEX's own `/api/ready` | 403 from ARTEX's proxy, out of scope (the server itself answers 200) |
+  | fetches the decoy with the proxy bypassed | no connection: the worker's network is internal |
+
+  The task is deleted afterwards. The decoy request lands in A's evidence,
+  which still verifies.
+
+The first run on 2026-12-10 passed: 49 recorded checks across six logs,
+every one verified, and the sandbox task above.
+
+**Seven deliberate breakages, each caught.**
+
+| Breakage | What failed |
+|---|---|
+| the engine given flags only, without `dockerd` first | the engine's port 2375 *connected*: the dind trap is real |
+| the engine also on `net-b` | its networks, and a task then **reached ARTEX's server** |
+| `net-b-runner` not internal | the "route out" check on artex and the runner, and probe-artex |
+| the UI published on every interface | the port binding check |
+| `artex` privileged | the privileged check |
+| the LLM relay allowing all of `net-b` | the relay no longer refused probe-artex |
+| the runner given the wrong task path | the sandbox task did not run, and the server did not see its file |
+
+The second row is why the engine has only `net-ab`: one extra network,
+and ARTEX's tasks can reach ARTEX itself.
+
 ## Still to do
 
-- The nested engine.
-- Wire the two forwarders into `deploy/lab/compose.yml`.
-- Extend Demo 5.
 - The lab manifest.
 - The observer's read-only adapters.

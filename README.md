@@ -544,6 +544,13 @@ control plane) run with `make demo5`. It records, from inside each
 environment, what it can and cannot reach, and every forbidden attempt
 fails with *network unreachable*. See [docs/P9a-LAB.md](docs/P9a-LAB.md).
 
+**ARTEX in the lab.** `scripts/build-artex-lab.sh` builds ARTEX from a
+pinned commit, and `scripts/lab.sh up` runs it in environment B, with its
+sandbox in a nested engine that can reach only the A-B interface. ARTEX's
+UI is then on `http://127.0.0.1:8787`. `make demo5-artex` checks that
+topology from ARTEX's position and from inside the engine. See
+[docs/P9b-ARTEX-LAB.md](docs/P9b-ARTEX-LAB.md).
+
 **Not a public honeypot yet.** Docker publishes no port for a container
 whose only network is internal, so nothing outside that network can reach
 it. That is the lab posture: attackers are scenarios on the same network.

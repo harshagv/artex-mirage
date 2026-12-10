@@ -29,7 +29,7 @@ QA_OUT  ?= .qa
 # or operator agent, or human:<name>.
 QA_AGENTS ?=
 
-.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit demo1 demo5
+.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit demo1 demo5 demo5-artex
 
 ## fmt, vet and test: the pre-commit gate
 check: fmt vet test
@@ -192,3 +192,9 @@ demo1: build
 ## Needs Docker. DEMO5_KEEP=1 leaves the lab running afterwards.
 demo5:
 	scripts/demo5.sh
+
+## Demo 5 with the real ARTEX lab in B (deploy/lab/compose.artex.yml): also
+## checked from ARTEX's position and from inside its nested engine. Needs the
+## images of scripts/build-artex-lab.sh (docs/P9b-ARTEX-LAB.md).
+demo5-artex:
+	DEMO5_ARTEX=1 scripts/demo5.sh
