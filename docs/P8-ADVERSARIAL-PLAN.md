@@ -230,8 +230,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
 ### Stage 2: needs a container runtime
 
 **P9a. Three environments.**
-- Compose definitions for A, B and C, with the network rules above, and
-  the MCP split into a read-only evidence listener and a control listener.
+- The MCP split into a read-only evidence listener and a control listener.
+  **Done ahead of the runtime** (it needs none): see `docs/P9a-MCP-SPLIT.md`.
+- Compose definitions for A, B and C, with the network rules above.
 - `deploy/` is finally run.
 - **Demo 5:** from inside A, attempts to reach C, to reach B's control
   surface, and to reach any public address are each refused, and each
