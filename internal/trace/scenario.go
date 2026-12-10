@@ -64,9 +64,28 @@ func LoadScenarioRun(path string) (ScenarioRun, error) {
 // evidence about the finding only if the finding says which scenario shows
 // it; otherwise any passing scenario would "verify" any fix.
 func (r ScenarioRun) names(f finding.Finding) bool {
-	word := regexp.MustCompile(`(^|[^A-Za-z0-9-])` + regexp.QuoteMeta(r.ScenarioID) + `($|[^A-Za-z0-9-])`)
+	return NamesScenario(f, r.ScenarioID)
+}
+
+// NamesScenario reports whether a finding names a scenario ID as a whole
+// word in its title, summary or reproduction steps: "A-ssh" is not named
+// by a finding that names "A-ssh-auth".
+func NamesScenario(f finding.Finding, id string) bool {
+	if id == "" {
+		return false
+	}
 	text := f.Opened.Title + "\n" + f.Opened.Summary + "\n" + strings.Join(f.Opened.Reproduction, "\n")
-	return word.MatchString(text)
+	return MentionsWord(text, id)
+}
+
+// MentionsWord reports whether text contains word, bounded by the start or
+// end of text or by a character that cannot be part of an ID.
+func MentionsWord(text, word string) bool {
+	if word == "" {
+		return false
+	}
+	re := regexp.MustCompile(`(^|[^A-Za-z0-9-])` + regexp.QuoteMeta(word) + `($|[^A-Za-z0-9-])`)
+	return re.MatchString(text)
 }
 
 // Reproduced: the run of the named scenario failed.

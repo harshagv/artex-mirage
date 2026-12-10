@@ -29,7 +29,7 @@ QA_OUT  ?= .qa
 # or operator agent, or human:<name>.
 QA_AGENTS ?=
 
-.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit
+.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit demo1
 
 ## fmt, vet and test: the pre-commit gate
 check: fmt vet test
@@ -103,6 +103,7 @@ fuzz:
 	$(GO) test ./internal/trace/ -run XXX -fuzz '^FuzzPatchPaths$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/scenario/ -run XXX -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/scope/ -run XXX -fuzz '^FuzzHTTPRuleNeverClimbsOut$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/correlate/ -run XXX -fuzz '^FuzzLitIsInert$$' -fuzztime $(FUZZTIME)
 
 ## discard the cached fuzz corpora for this module, so the next `make fuzz`
 ## reports a rate you can compare against another clean run
@@ -121,6 +122,7 @@ build:
 	$(GO) build -trimpath -o bin/mirage-lifecycle ./cmd/mirage-lifecycle
 	$(GO) build -trimpath -o bin/mirage-pg ./cmd/mirage-pg
 	$(GO) build -trimpath -o bin/mirage-scenario ./cmd/mirage-scenario
+	$(GO) build -trimpath -o bin/mirage-correlate ./cmd/mirage-correlate
 
 ## Team 1's release gate: run the suite, then judge it. Exits 0 READY,
 ## 1 NOT_READY, 2 if the gate itself could not run -- that is qagate's status.
@@ -188,3 +190,8 @@ verify-docker:
 	docker compose -f deploy/docker-compose.yml exec -T deceptiond \
 		/usr/local/bin/deceptiond -verify /var/lib/deceptiond/evidence.jsonl
 	docker compose -f deploy/docker-compose.yml down
+
+## Demo 1: attack, capture, classification and an evidence-backed report,
+## against the real deceptiond on loopback (scripts/demo1.sh).
+demo1: build
+	scripts/demo1.sh $(DEMO1_DIR)

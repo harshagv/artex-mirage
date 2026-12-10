@@ -338,6 +338,25 @@ run log that can be replayed. Seven Category A scenarios are in
 lifecycle with scenario runs as QA's evidence. See
 [docs/P8-SCENARIOS.md](docs/P8-SCENARIOS.md).
 
+### Correlating, and Demo 1
+
+```bash
+make demo1
+mirage-correlate -evidence .state/evidence.jsonl -findings .state/findings.jsonl \
+  -json report.json -md report.md runs/*.jsonl
+```
+
+`mirage-correlate` joins scenario runs, honeypot sessions, ATT&CK techniques
+and findings. Every claim in the report cites the evidence records it rests
+on. A session belongs to a run only if both its address and its time match.
+A run's citations, its recorded evidence head, and each finding's pin are
+all held to the evidence log, and any disagreement is listed first.
+Attacker input is quoted, never rendered, and passwords are left out. The
+report is a pure function of the logs, so `-check` can rebuild it byte for
+byte. `make demo1` runs every Category A scenario against the real
+`deceptiond` on loopback and reports on it. See
+[docs/P8-CORRELATION.md](docs/P8-CORRELATION.md).
+
 ### If `go` commands fail with "modules disabled"
 
 This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
@@ -503,6 +522,7 @@ cmd/mirage-probe/          Team 2's research harness
 cmd/mirage-lifecycle/      moves findings through the lifecycle; QA decides from evidence
 cmd/mirage-pg/             replicates both logs to PostgreSQL and proves the replica
 cmd/mirage-scenario/       runs and replays attack scenarios; hash-chained run logs
+cmd/mirage-correlate/      joins runs, sessions, techniques and findings into one checked report
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
@@ -529,6 +549,9 @@ internal/coverage/         cover-profile parsing and ratcheting floors
 internal/readiness/        the verdict: run + integrity + coverage -> READY or not
 internal/scope/            what the research harness may reach, enforced at connect(2); HTTP allow-lists
 internal/scenario/         the scenario format, runner, run log and replay
+internal/correlate/        the correlation and its report
+internal/labtest/          the honeypot lab in one process, for tests
+scripts/demo1.sh           Demo 1 against the real deceptiond, on loopback
 scenarios/category-a/      the Category A scenarios, against the emulators
 internal/probe/            the SSH probe battery, the differential, finding candidates
 internal/mcpclient/        a narrow MCP client for submitting findings

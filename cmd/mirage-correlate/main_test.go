@@ -1,0 +1,119 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/harshagv/artex-mirage/internal/event"
+	"github.com/harshagv/artex-mirage/internal/evidence"
+	"github.com/harshagv/artex-mirage/internal/scenario"
+)
+
+// logs writes an evidence log with one session and a run log that made it,
+// citing cite.
+func logs(t *testing.T, cite uint64) (dir, ev, run string) {
+	t.Helper()
+	dir = t.TempDir()
+	ev = filepath.Join(dir, "evidence.jsonl")
+	s, err := evidence.Open(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 10, 1, 0, 1, 0, time.UTC)
+	if _, err := s.Append(event.Event{At: at, Kind: event.KindSessionOpen, Service: "ssh", SessionID: "s-1", RemoteAddr: "127.0.0.1:40001"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	run = filepath.Join(dir, "run.jsonl")
+	l, err := scenario.Create(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := []byte(`{"id":"A-x"}`)
+	yes := true
+	for _, e := range []scenario.Entry{
+		{Kind: scenario.RecRunStart, ScenarioFile: file, ScenarioSHA256: scenario.Digest(file)},
+		{Kind: scenario.RecStep, Step: "c", StepKind: "connect", Conn: "a", LocalAddr: "127.0.0.1:40001"},
+		{Kind: scenario.RecEvidence, Section: "evidence_requirements", Index: 1, EvidenceSeqs: []uint64{cite}},
+		{Kind: scenario.RecVerdict, Passed: &yes},
+		{Kind: scenario.RecRunEnd},
+	} {
+		e.At, e.RunID, e.ScenarioID = at, "R-1", "A-x"
+		if err := l.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.Close()
+	return dir, ev, run
+}
+
+func call(args ...string) (int, string, string) {
+	var out, errb bytes.Buffer
+	code := run(args, &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestWriteThenCheck(t *testing.T) {
+	dir, ev, runLog := logs(t, 1)
+	js, md := filepath.Join(dir, "r.json"), filepath.Join(dir, "r.md")
+	if code, out, stderr := call("-evidence", ev, "-json", js, "-md", md, runLog); code != exitOK || !strings.Contains(out, "1 runs, 1 sessions (0 from no run, 0 ambiguous), 1 techniques, 0 problems") {
+		t.Fatalf("%d %s %s", code, out, stderr)
+	}
+	if b, _ := os.ReadFile(md); !strings.Contains(string(b), "# Correlation report") {
+		t.Error("no Markdown report")
+	}
+	if code, out, _ := call("-evidence", ev, "-check", js, runLog); code != exitOK || !strings.HasPrefix(out, "ok ") {
+		t.Errorf("check of an untouched report: %d %s", code, out)
+	}
+	b, _ := os.ReadFile(js)
+	os.WriteFile(js, bytes.Replace(b, []byte(`"passed": true`), []byte(`"passed": false`), 1), 0o644)
+	if code, out, _ := call("-evidence", ev, "-check", js, runLog); code != exitNegative || !strings.HasPrefix(out, "MISMATCH") {
+		t.Errorf("check of an edited report: %d %s", code, out)
+	}
+	// Checked against fewer logs than it was built from, it does not match.
+	os.WriteFile(js, b, 0o644)
+	if code, _, _ := call("-evidence", ev, "-check", js); code != exitNegative {
+		t.Errorf("check without the run log: %d", code)
+	}
+}
+
+func TestProblemsExitNegativeAndPrint(t *testing.T) {
+	_, ev, runLog := logs(t, 9)
+	code, out, _ := call("-evidence", ev, runLog)
+	if code != exitNegative || !strings.Contains(out, "cites evidence record 9, which this log does not hold") {
+		t.Errorf("%d\n%s", code, out)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	dir, ev, runLog := logs(t, 1)
+	before, _ := os.ReadFile(ev)
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink(runLog, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"no evidence":                {runLog},
+		"over the evidence log":      {"-evidence", ev, "-json", ev, runLog},
+		"over a run log":             {"-evidence", ev, "-md", runLog, runLog},
+		"over a run log, via a link": {"-evidence", ev, "-json", link, runLog},
+		"check and write":            {"-evidence", ev, "-check", filepath.Join(dir, "x"), "-json", filepath.Join(dir, "y"), runLog},
+		"one file for both":          {"-evidence", ev, "-json", filepath.Join(dir, "z"), "-md", filepath.Join(dir, "z"), runLog},
+		"an unknown flag":            {"-evidence", ev, "-bogus"},
+		"a missing run log":          {"-evidence", ev, filepath.Join(dir, "missing.jsonl")},
+	} {
+		if code, _, _ := call(args...); code != exitError {
+			t.Errorf("%s: exit %d", name, code)
+		}
+	}
+	if after, _ := os.ReadFile(ev); !bytes.Equal(before, after) {
+		t.Error("the evidence log changed")
+	}
+	if b, _ := os.ReadFile(runLog); !bytes.HasPrefix(b, []byte(`{"seq":1`)) {
+		t.Error("the run log changed")
+	}
+}

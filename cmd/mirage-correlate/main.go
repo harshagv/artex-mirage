@@ -1,0 +1,139 @@
+// Command mirage-correlate joins scenario runs, honeypot sessions, ATT&CK
+// techniques and findings into one evidence-backed report.
+//
+//	mirage-correlate -evidence E [-findings F] [-json R.json] [-md R.md] [-slack D] RUNLOG...
+//	mirage-correlate -evidence E [-findings F] [-slack D] -check R.json RUNLOG...
+//
+// Every log is verified as it is read, then the logs are held to each other
+// (see internal/correlate). With neither -json nor -md, the Markdown report
+// goes to standard output. -check rebuilds the report from the logs and
+// compares it with a saved one, byte for byte.
+//
+// Exit status: 0 the logs agree (or the saved report matches); 1 the logs
+// disagree somewhere, and the report says where (or the saved report does
+// not match); 2 the command could not do what was asked.
+//
+// It only reads. It opens no connection, and a report is never written over
+// one of the logs it was built from.
+package main
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/harshagv/artex-mirage/internal/correlate"
+)
+
+const (
+	exitOK       = 0
+	exitNegative = 1
+	exitError    = 2
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	fail := func(format string, a ...any) int {
+		fmt.Fprintf(stderr, "mirage-correlate: "+format+"\n", a...)
+		return exitError
+	}
+	fl := flag.NewFlagSet("mirage-correlate", flag.ContinueOnError)
+	fl.SetOutput(stderr)
+	var (
+		evidencePath = fl.String("evidence", "", "the honeypot evidence log (required)")
+		findingsPath = fl.String("findings", "", "the finding log (optional)")
+		jsonOut      = fl.String("json", "", "write the JSON report here")
+		mdOut        = fl.String("md", "", "write the Markdown report here")
+		check        = fl.String("check", "", "rebuild the report and compare it with this saved JSON report")
+		slack        = fl.Duration("slack", correlate.DefaultSlack, "tolerance on each run's time window when attributing sessions")
+	)
+	if err := fl.Parse(args); err != nil {
+		return exitError
+	}
+	if *evidencePath == "" {
+		return fail("-evidence is required")
+	}
+	if *check != "" && (*jsonOut != "" || *mdOut != "") {
+		return fail("-check compares; it writes nothing, so it takes no -json or -md")
+	}
+	inputs := append([]string{*evidencePath, *findingsPath}, fl.Args()...)
+	for _, out := range []string{*jsonOut, *mdOut} {
+		if out == "" {
+			continue
+		}
+		for _, in := range inputs {
+			if in != "" && same(out, in) {
+				return fail("refusing to write the report over %s, one of its own inputs", out)
+			}
+		}
+	}
+	if *jsonOut != "" && *jsonOut == *mdOut {
+		return fail("-json and -md name the same file")
+	}
+
+	r, err := correlate.Correlate(correlate.Inputs{Evidence: *evidencePath, Findings: *findingsPath, Runs: fl.Args(), Slack: *slack})
+	if err != nil {
+		return fail("%v", err)
+	}
+	js, err := r.JSON()
+	if err != nil {
+		return fail("%v", err)
+	}
+
+	if *check != "" {
+		saved, err := os.ReadFile(*check)
+		if err != nil {
+			return fail("%v", err)
+		}
+		if !bytes.Equal(saved, js) {
+			fmt.Fprintf(stdout, "MISMATCH  %s is not the report these logs give\n", *check)
+			return exitNegative
+		}
+		fmt.Fprintf(stdout, "ok        %s is exactly the report these logs give\n", *check)
+		return verdict(r)
+	}
+
+	if *jsonOut == "" && *mdOut == "" {
+		stdout.Write(r.Markdown())
+		return verdict(r)
+	}
+	if *jsonOut != "" {
+		if err := os.WriteFile(*jsonOut, js, 0o644); err != nil {
+			return fail("%v", err)
+		}
+	}
+	if *mdOut != "" {
+		if err := os.WriteFile(*mdOut, r.Markdown(), 0o644); err != nil {
+			return fail("%v", err)
+		}
+	}
+	fmt.Fprintf(stdout, "%d runs, %d sessions (%d from no run, %d ambiguous), %d techniques, %d problems\n",
+		len(r.Runs), len(r.Sessions), len(r.Unattributed()), len(r.Ambiguous()), len(r.Techniques), len(r.Problems))
+	return verdict(r)
+}
+
+func verdict(r correlate.Report) int {
+	if len(r.Problems) > 0 {
+		return exitNegative
+	}
+	return exitOK
+}
+
+// same reports whether two paths name the same file, following links, or
+// the same path when the file does not exist yet.
+func same(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(ia, ib)
+	}
+	ca, _ := filepath.Abs(a)
+	cb, _ := filepath.Abs(b)
+	return ca == cb
+}

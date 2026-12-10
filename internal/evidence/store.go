@@ -221,6 +221,24 @@ func VerifyFile(path string) (uint64, error) {
 // verify checks sequence continuity and every hash link, returning the record
 // count and the chain head.
 func verify(r io.Reader) (uint64, string, error) {
+	return verifyEach(r, nil)
+}
+
+// ReadVerified walks the log once, verifying every record, and calls fn
+// for each record only after it has verified. It returns the record count
+// and the chain head. A reader that needs both the records and proof they
+// are the logged ones should use this rather than HeadOf then Scan, which
+// read the file twice and so cannot tell whether it changed in between.
+func ReadVerified(path string, fn func(Record) error) (uint64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	return verifyEach(f, fn)
+}
+
+func verifyEach(r io.Reader, fn func(Record) error) (uint64, string, error) {
 	sc := bufio.NewScanner(r)
 	// Evidence lines hold attacker-supplied strings and can be long.
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
@@ -253,6 +271,11 @@ func verify(r io.Reader) (uint64, string, error) {
 		}
 		count = rec.Seq
 		prev = rec.Hash
+		if fn != nil {
+			if err := fn(rec); err != nil {
+				return count, prev, err
+			}
+		}
 	}
 	if err := sc.Err(); err != nil {
 		return count, prev, fmt.Errorf("read log: %w", err)

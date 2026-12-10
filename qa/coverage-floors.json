@@ -1,15 +1,17 @@
 {
   "version": 1,
   "floors": {
-    "github.com/harshagv/artex-mirage/cmd/mirage-lifecycle": 78.3,
+    "github.com/harshagv/artex-mirage/cmd/mirage-correlate": 89.4,
+    "github.com/harshagv/artex-mirage/cmd/mirage-lifecycle": 78.8,
     "github.com/harshagv/artex-mirage/cmd/mirage-pg": 83.6,
     "github.com/harshagv/artex-mirage/cmd/mirage-probe": 78.4,
-    "github.com/harshagv/artex-mirage/cmd/mirage-scenario": 87.2,
+    "github.com/harshagv/artex-mirage/cmd/mirage-scenario": 89.2,
     "github.com/harshagv/artex-mirage/cmd/qagate": 78.1,
     "github.com/harshagv/artex-mirage/internal/agentauth": 84.7,
     "github.com/harshagv/artex-mirage/internal/attack": 94.8,
     "github.com/harshagv/artex-mirage/internal/capability": 96,
     "github.com/harshagv/artex-mirage/internal/chainlog": 90,
+    "github.com/harshagv/artex-mirage/internal/correlate": 93.2,
     "github.com/harshagv/artex-mirage/internal/coverage": 87.1,
     "github.com/harshagv/artex-mirage/internal/emulator/ftppot": 83.7,
     "github.com/harshagv/artex-mirage/internal/emulator/httppot": 90.2,
@@ -21,8 +23,9 @@
     "github.com/harshagv/artex-mirage/internal/emulator/smtppot": 81.8,
     "github.com/harshagv/artex-mirage/internal/emulator/sshpot": 85.5,
     "github.com/harshagv/artex-mirage/internal/emulator/telnetpot": 88.6,
-    "github.com/harshagv/artex-mirage/internal/evidence": 79.5,
-    "github.com/harshagv/artex-mirage/internal/finding": 86.7,
+    "github.com/harshagv/artex-mirage/internal/evidence": 82.2,
+    "github.com/harshagv/artex-mirage/internal/finding": 87.7,
+    "github.com/harshagv/artex-mirage/internal/labtest": 76.2,
     "github.com/harshagv/artex-mirage/internal/mcp": 85.5,
     "github.com/harshagv/artex-mirage/internal/mcpclient": 83.3,
     "github.com/harshagv/artex-mirage/internal/message": 85.4,
@@ -33,7 +36,7 @@
     "github.com/harshagv/artex-mirage/internal/scope": 90.8,
     "github.com/harshagv/artex-mirage/internal/teams": 75,
     "github.com/harshagv/artex-mirage/internal/testintegrity": 89.5,
-    "github.com/harshagv/artex-mirage/internal/trace": 90.5,
+    "github.com/harshagv/artex-mirage/internal/trace": 90.6,
     "github.com/harshagv/artex-mirage/internal/untrusted": 89.4
   }
 }
