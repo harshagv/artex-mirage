@@ -68,6 +68,7 @@ trap cleanup EXIT
 echo "== building the lab and the host-side verifier"
 GO111MODULE=on go build -trimpath -o bin/mirage-netcheck ./cmd/mirage-netcheck
 GO111MODULE=on go build -trimpath -o bin/mirage-scenario ./cmd/mirage-scenario
+GO111MODULE=on go build -trimpath -o bin/mirage-correlate ./cmd/mirage-correlate
 dc --profile probe --profile observer down -v --remove-orphans >/dev/null 2>&1 || true
 dc build
 echo "== starting A, B's stand-in and C"
@@ -347,6 +348,34 @@ if [ "$artex" = 1 ]; then
 		*) note "$svc mounts neither the spool nor the observer log" ;;
 		esac
 	done
+
+	# The correlation joins the three: A's evidence, the observer's log, and
+	# the Category B run. The sandbox task above reached A's decoy through
+	# ARTEX's proxy, from the engine's address; it was the runner's task, not
+	# an ARTEX task, so no ARTEX task explains that session, and the report
+	# must say so rather than guess.
+	echo "== the correlation, with ARTEX's side"
+	dc cp deceptiond:/var/lib/deceptiond-evidence/evidence.jsonl "$run_dir/a-evidence.jsonl" >/dev/null 2>&1
+	dc --profile observer cp observer:/var/lib/mirage-observer/observer.jsonl "$run_dir/observer.jsonl" >/dev/null 2>&1
+	if ./bin/mirage-correlate -evidence "$run_dir/a-evidence.jsonl" -observer "$run_dir/observer.jsonl" -sandbox 172.30.2.50 \
+		-json "$run_dir/correlation.json" -md "$run_dir/correlation.md" "$run_dir/b-anonymous-surface.jsonl" >"$run_dir/correlation.txt" 2>&1; then
+		note "the correlation found no problem: $(head -1 "$run_dir/correlation.txt")"
+	else
+		bad "the correlation reports problems (see $run_dir/correlation.md)"
+	fi
+	if grep -qE "^ARTEX: 0 tasks, 0 findings; [1-9][0-9]* sessions from its sandbox, 0 during one ARTEX task" "$run_dir/correlation.txt" &&
+		grep -q "none: no ARTEX task explains it" "$run_dir/correlation.md"; then
+		note "$(sed -n 2p "$run_dir/correlation.txt"): the sandbox task's traffic is ARTEX's, and no ARTEX task explains it"
+	else
+		bad "the correlation did not find the sandbox task's traffic (see $run_dir/correlation.txt)"
+	fi
+	if grep -q "admitted by lab manifest \`$want\`" "$run_dir/correlation.md"; then
+		note "the Category B run is shown under the lab manifest the observer ran under"
+	else
+		bad "the correlation does not show the Category B run's manifest"
+	fi
+	./bin/mirage-correlate -evidence "$run_dir/a-evidence.jsonl" -observer "$run_dir/observer.jsonl" -sandbox 172.30.2.50 \
+		-check "$run_dir/correlation.json" "$run_dir/b-anonymous-surface.jsonl" >/dev/null || bad "the correlation is not rebuilt byte for byte"
 
 	echo "== ARTEX and its relays"
 	if curl -fsS -m 10 http://127.0.0.1:8787/api/ready >/dev/null; then

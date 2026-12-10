@@ -223,7 +223,8 @@ Schema v3 adds a chain per run, held to the same defences as the other
 logs, and views that put a run's cited evidence beside the evidence table.
 - Joins scenario runs, honeypot sessions and findings by scenario ID,
   session ID and time window.
-- The observer joins the correlation in P9c.
+- The observer joins the correlation in P9c. **Done:** `mirage-correlate
+  -observer`, see `docs/P8-CORRELATION.md`.
 - **Demo 1 is runnable here, without ARTEX:** attack, capture,
   classification (ATT&CK) and an evidence-backed report.
 
@@ -279,7 +280,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
   - Resource exhaustion is capped by the scenario and run only against the
     lab.
 - **Demo 4:** one scenario producing honeypot and ARTEX events, with the
-  timeline reconstructed.
+  timeline reconstructed. The join it needs is done (`docs/P8-CORRELATION.md`,
+  "P9c"). It runs live once the operator has set up ARTEX's account and
+  LLM provider.
 
 **P9d. Demo 3, end to end.**
 1. A harmless defect is patched into the lab build. For example, the
