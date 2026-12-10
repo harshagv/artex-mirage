@@ -433,7 +433,7 @@ func TestMigrateUpgradesAVersion1Database(t *testing.T) {
 		_ = rows.Scan(&v)
 		versions = append(versions, v)
 	}
-	if fmt.Sprint(versions) != "[1 2]" {
+	if fmt.Sprint(versions) != "[1 2 3]" {
 		t.Errorf("mirage_schema = %v", versions)
 	}
 	var target string

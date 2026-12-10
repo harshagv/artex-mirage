@@ -215,8 +215,12 @@ the lifecycle (F-tLviWtDxlgLfCXd2), with scenario runs as QA's evidence.
 **P8c. Correlation, over what exists.** Done: see
 `docs/P8-CORRELATION.md`. Demo 1 runs against the real binary with
 `make demo1`: 7 runs, 31 sessions all attributed, 12 techniques, no
-problems. Still open: run logs are not replicated to PostgreSQL (design
-decision 2), which no phase had claimed.
+problems.
+
+**P8d. Run logs in PostgreSQL.** Done: see `docs/P8-RUNS-POSTGRES.md`.
+Design decision 2 had given run logs tables, but no phase claimed the work.
+Schema v3 adds a chain per run, held to the same defences as the other
+logs, and views that put a run's cited evidence beside the evidence table.
 - Joins scenario runs, honeypot sessions and findings by scenario ID,
   session ID and time window.
 - The observer joins the correlation in P9c.

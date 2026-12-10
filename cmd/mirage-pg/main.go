@@ -1,12 +1,15 @@
-// Command mirage-pg keeps a PostgreSQL replica of the evidence and finding
-// logs, and proves it matches them.
+// Command mirage-pg keeps a PostgreSQL replica of the evidence, finding and
+// scenario run logs, and proves it matches them.
 //
 //	migrate [-writer ROLE] [-reader ROLE]   create the schema; grant least privilege
-//	sync    [-evidence F] [-findings F]     copy records the database lacks
-//	verify  [-evidence F] [-findings F]     recompute both chains from the database;
+//	sync    [-evidence F] [-findings F] [RUNLOG...]
+//	                                        copy records the database lacks
+//	verify  [-evidence F] [-findings F] [RUNLOG...]
+//	                                        recompute every chain from the database;
 //	                                        with files, also prove the database is a
 //	                                        prefix of each
 //	status                                  every finding's status, from SQL
+//	runs                                    every scenario run's verdict, from SQL
 //
 // The connection URL is read from $MIRAGE_PG_URL, never a flag: a URL can
 // carry a password, and argv is visible to every user on the host. Its host
@@ -51,7 +54,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return code
 	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return fail(exitError, "usage: mirage-pg migrate|sync|verify|status [flags]; the database is $%s", pgstore.URLEnv)
+		return fail(exitError, "usage: mirage-pg migrate|sync|verify|status|runs [flags] [RUNLOG...]; the database is $%s", pgstore.URLEnv)
 	}
 	cmd := args[0]
 	fl := flag.NewFlagSet("mirage-pg "+cmd, flag.ContinueOnError)
@@ -66,21 +69,26 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if err := fl.Parse(args[1:]); err != nil {
 		return exitError
 	}
-	if fl.NArg() > 0 {
-		return fail(exitError, "unexpected argument %q", fl.Arg(0))
-	}
+	runLogs := fl.Args()
 	switch cmd {
-	case "migrate", "status":
-		if *evPath != "" || *fPath != "" {
+	case "migrate", "status", "runs":
+		if *evPath != "" || *fPath != "" || len(runLogs) > 0 {
 			return fail(exitError, "%s takes no log files", cmd)
 		}
 	case "sync":
-		if *evPath == "" && *fPath == "" {
-			return fail(exitError, "sync needs -evidence, -findings or both")
+		if *evPath == "" && *fPath == "" && len(runLogs) == 0 {
+			return fail(exitError, "sync needs -evidence, -findings, run logs, or any of them")
 		}
 	case "verify":
 	default:
 		return fail(exitError, "unknown command %q", cmd)
+	}
+	// Run logs are checked before connecting, so a mistyped path fails
+	// here rather than after a connection, or as a run that is not there.
+	for _, p := range runLogs {
+		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+			return fail(exitError, "%q is not a run log file", p)
+		}
 	}
 	if cmd != "migrate" && (*writer != "" || *reader != "") {
 		return fail(exitError, "-writer and -reader belong to migrate")
@@ -123,6 +131,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			}
 			fmt.Fprintf(stdout, "%s: %d records, %d new, head %s\n", l.kind, r.Before+r.Inserted, r.Inserted, short(r.Head))
 		}
+		if len(runLogs) > 0 {
+			r, err := pgstore.SyncRuns(ctx, db, runLogs)
+			if err != nil {
+				return fail(code(err), "sync runs: %v", err)
+			}
+			fmt.Fprintf(stdout, "runs: %d run logs, %d new runs, %d new records\n", r.Runs, r.New, r.Inserted)
+		}
 		return exitOK
 	case "verify":
 		files := map[pgstore.Kind]string{pgstore.Evidence: *evPath, pgstore.Findings: *fPath}
@@ -140,7 +155,24 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			}
 			fmt.Fprintln(stdout, line)
 		}
+		r, err := pgstore.VerifyRuns(ctx, db, runLogs)
+		if err != nil {
+			return fail(code(err), "verify runs: %v", err)
+		}
+		line := fmt.Sprintf("runs OK: %d runs, %d records, each run's chain verifies", r.Runs, r.Records)
+		if r.Files > 0 {
+			line += fmt.Sprintf("; %d run logs compared", r.Files)
+			if r.Lagging > 0 {
+				line += fmt.Sprintf(" (%d not yet fully synced)", r.Lagging)
+			}
+			if len(r.NoFile) > 0 {
+				line += fmt.Sprintf("; %d runs in the database had no log given", len(r.NoFile))
+			}
+		}
+		fmt.Fprintln(stdout, line)
 		return exitOK
+	case "runs":
+		return runs(ctx, db, stdout, stderr)
 	default: // status
 		return status(ctx, db, stdout, stderr)
 	}
@@ -212,6 +244,29 @@ func status(ctx context.Context, db *pgx.Conn, stdout, stderr io.Writer) int {
 	if err := rows.Err(); err != nil {
 		fmt.Fprintf(stderr, "mirage-pg: %v\n", err)
 		return exitError
+	}
+	_ = tw.Flush()
+	return exitOK
+}
+
+func runs(ctx context.Context, db *pgx.Conn, stdout, stderr io.Writer) int {
+	// Runs verifies the run chains before it summarises them.
+	sums, err := pgstore.Runs(ctx, db)
+	if err != nil {
+		fmt.Fprintf(stderr, "mirage-pg: runs: %v\n", err)
+		return code(err)
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "RUN\tSCENARIO\tRECORDS\tVERDICT")
+	for _, s := range sums {
+		verdict := "FAIL"
+		switch {
+		case !s.Finished:
+			verdict = "DID NOT FINISH"
+		case s.Passed:
+			verdict = "PASS"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\n", printable(s.RunID), printable(s.ScenarioID), s.Records, verdict)
 	}
 	_ = tw.Flush()
 	return exitOK

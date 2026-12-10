@@ -1,4 +1,5 @@
-// Package pgstore replicates the evidence and finding logs into PostgreSQL.
+// Package pgstore replicates the evidence and finding logs, and since P8d
+// the scenario run logs (runs.go), into PostgreSQL.
 //
 // The ARTEX brief asks for PostgreSQL persistence. P1b deliberately used
 // hash-chained append-only files instead, because the property the lifecycle
@@ -43,7 +44,7 @@ import (
 var schemaSQL string
 
 // SchemaVersion is the version schema.sql records.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // URLEnv names the environment variable holding the connection URL. It is
 // read from the environment, never from a flag: a URL can carry a password,
@@ -120,7 +121,7 @@ func Migrate(ctx context.Context, db *pgx.Conn) error {
 // Neither gets UPDATE, DELETE or TRUNCATE; the triggers refuse those to the
 // owner too.
 func Grant(ctx context.Context, db *pgx.Conn, writer, reader string) error {
-	for _, t := range []string{"evidence_records", "finding_records"} {
+	for _, t := range []string{"evidence_records", "finding_records", runsTable} {
 		tbl := pgx.Identifier{t}.Sanitize()
 		stmts := []string{}
 		if writer != "" {
@@ -136,7 +137,7 @@ func Grant(ctx context.Context, db *pgx.Conn, writer, reader string) error {
 		}
 	}
 	if reader != "" {
-		for _, v := range []string{"finding_status", "finding_remediations", "mirage_schema"} {
+		for _, v := range []string{"finding_status", "finding_remediations", "scenario_runs", "scenario_run_citations", "mirage_schema"} {
 			if _, err := db.Exec(ctx, fmt.Sprintf("GRANT SELECT ON %s TO %s", pgx.Identifier{v}.Sanitize(), pgx.Identifier{reader}.Sanitize())); err != nil {
 				return fmt.Errorf("grant: %w", err)
 			}

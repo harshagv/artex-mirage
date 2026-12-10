@@ -275,9 +275,10 @@ session without reading its token. Detection only: no credential capture.
 ```bash
 export MIRAGE_PG_URL='host=/path/to/socketdir user=owner dbname=mirage'   # never a flag
 ./bin/mirage-pg migrate -writer mirage_sync -reader mirage_read
-./bin/mirage-pg sync   -evidence .state/evidence.jsonl -findings .state/findings.jsonl
-./bin/mirage-pg verify -evidence .state/evidence.jsonl -findings .state/findings.jsonl
+./bin/mirage-pg sync   -evidence .state/evidence.jsonl -findings .state/findings.jsonl runs/*.jsonl
+./bin/mirage-pg verify -evidence .state/evidence.jsonl -findings .state/findings.jsonl runs/*.jsonl
 ./bin/mirage-pg status
+./bin/mirage-pg runs
 ```
 
 The files stay the record; the database is a replica that refuses UPDATE,
@@ -286,7 +287,11 @@ re-hashes every row, catching even a superuser who switched the triggers off,
 and exits 1 when the history does not hold. The host must be a socket or a
 private IP address. The tests start a throwaway PostgreSQL, so `make check`
 needs its binaries (`brew install postgresql@17`). See
-[docs/P6-POSTGRES.md](docs/P6-POSTGRES.md).
+[docs/P6-POSTGRES.md](docs/P6-POSTGRES.md). Scenario run logs replicate
+too, one chain per run. The `scenario_run_citations` view puts each
+evidence record a run cites beside the evidence table, and says whether the
+run's recorded evidence head matches. See
+[docs/P8-RUNS-POSTGRES.md](docs/P8-RUNS-POSTGRES.md).
 
 ### Running the release gate
 
