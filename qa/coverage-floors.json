@@ -2,6 +2,7 @@
   "version": 1,
   "floors": {
     "github.com/harshagv/artex-mirage/cmd/deceptiond": 14.4,
+    "github.com/harshagv/artex-mirage/cmd/mirage-artex-setup": 82.6,
     "github.com/harshagv/artex-mirage/cmd/mirage-console": 76.4,
     "github.com/harshagv/artex-mirage/cmd/mirage-correlate": 89.4,
     "github.com/harshagv/artex-mirage/cmd/mirage-lifecycle": 79.3,
@@ -13,6 +14,7 @@
     "github.com/harshagv/artex-mirage/cmd/mirage-scenario": 90.9,
     "github.com/harshagv/artex-mirage/cmd/qagate": 78.1,
     "github.com/harshagv/artex-mirage/internal/agentauth": 84.7,
+    "github.com/harshagv/artex-mirage/internal/artexsetup": 89.5,
     "github.com/harshagv/artex-mirage/internal/attack": 94.8,
     "github.com/harshagv/artex-mirage/internal/capability": 96,
     "github.com/harshagv/artex-mirage/internal/chainlog": 90,

@@ -246,6 +246,29 @@ services:
     networks:
       net-b: {ipv4_address: 172.30.3.22}
 
+  # Sets ARTEX up for the demos through its own API, as the admin
+  # (internal/artexsetup): `scripts/lab.sh configure` runs it, with the
+  # password on stdin. On net-b only; it talks to the manifest's ARTEX
+  # endpoint and nothing else.
+  artex-setup:
+    image: artex-mirage/lab:local
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "65532:65532"
+    pids_limit: 32
+    mem_limit: 64m
+    cpus: 0.25
+    profiles: ["probe"]
+    entrypoint: ["/usr/local/bin/mirage-artex-setup", "-lab-manifest=/lab/manifest.json"]
+    # Passed through from lab.sh's environment, not interpolated, so the
+    # other commands that read this file need not set it.
+    environment: [MIRAGE_MCP_TOKEN]
+    volumes:
+      - ./manifest.json:/lab/manifest.json:ro
+    networks:
+      net-b: {ipv4_address: 172.30.3.24}
+
   # The observer (internal/observer, docs/P9b-ARTEX-LAB.md part five) reads
   # ARTEX's own records; it never asks ARTEX. Two halves, because its log is
   # in C and C has no route to B:
