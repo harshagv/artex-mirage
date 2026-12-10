@@ -46,6 +46,11 @@ import (
 // ps, so a --mcp-token would hand the token to every local account.
 const tokenEnv = "MIRAGE_MCP_TOKEN"
 
+// controlTokenEnv is the only way to supply the control listener's
+// deployment token. It must differ from tokenEnv's: ARTEX holds the evidence
+// token, and must not be able to open the control plane with it.
+const controlTokenEnv = "MIRAGE_CONTROL_TOKEN"
+
 // headExportInterval is how often the chain head is copied to the head file.
 // Frequent enough that a rewrite has a narrow window, cheap enough to ignore.
 const headExportInterval = 30 * time.Second
@@ -76,9 +81,10 @@ func run() error {
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
 		acceptAfter = flag.Int("accept-after", 3, "accept authentication after this many failed attempts (0 never accepts)")
 		creds       = flag.String("accept-creds", "", "comma-separated user:password pairs accepted immediately")
-		mcpAddr     = flag.String("mcp-addr", "", "listen address for the MCP evidence server (empty disables it); the token comes from "+tokenEnv)
+		mcpAddr     = flag.String("mcp-addr", "", "listen address for the read-only MCP evidence listener, the one ARTEX reaches (empty disables it); the token comes from "+tokenEnv)
+		controlAddr = flag.String("control-addr", "", "listen address for the MCP control listener, which serves the finding lifecycle (empty disables it); needs -findings-path; the token comes from "+controlTokenEnv)
 		headFile    = flag.String("head-file", "", "path to export the evidence chain head to (empty disables it); keep it off-host to detect a rewrite")
-		findingsLog = flag.String("findings-path", "", "path to the finding log (empty disables the finding tools, leaving the MCP surface read-only)")
+		findingsLog = flag.String("findings-path", "", "path to the finding log, served on -control-addr only (empty disables the finding tools)")
 		verifyLog   = flag.String("verify", "", "verify an existing evidence log and exit")
 		checkHead   = flag.String("check-head", "", "with -verify: also check the log against this exported head")
 
@@ -297,6 +303,14 @@ func run() error {
 
 	// Built before anything listens, so a misconfigured MCP server is a
 	// startup failure rather than a surprise once traffic is arriving.
+	// Which listeners run, and with which tokens, is settled before anything
+	// is opened: a misconfiguration is a startup failure, never a listener
+	// serving more than it should.
+	plan, err := planListeners(*mcpAddr, *controlAddr, *findingsLog, os.Getenv)
+	if err != nil {
+		return err
+	}
+
 	// The finding log is opened before anything listens, so a broken chain
 	// is a startup failure rather than a tool error under load.
 	var findings *finding.Store
@@ -322,30 +336,27 @@ func run() error {
 			"path", *agentsFile, "active", agents.Active(), "roles", rolesList(agents.RolesPresent()))
 	}
 
-	var mcpSrv *http.Server
-	if *mcpAddr != "" {
-		mcpSrv, err = buildMCPServer(*mcpAddr, logPath, findings, agents, logger)
-		if err != nil {
-			return err
-		}
-		if findings == nil {
-			logger.Info("mcp surface is read-only: pass -findings-path to enable the finding tools")
-		}
-		if findings != nil {
-			switch {
-			case agents == nil:
-				logger.Warn("no -agents-file: the deployment token is the only credential and carries the operator role, "+
-					"so research, qa and remediation cannot act at all",
-					"fix", "deceptiond -agents-file <path> -add-agent research")
-			case agents.Active() == 0:
-				logger.Warn("agent registry has no usable credential: only the operator role can act",
-					"path", *agentsFile)
-			default:
-				missing := missingRoles(agents.RolesPresent())
-				if len(missing) > 0 {
-					logger.Warn("agent registry has no credential for some roles; they cannot act",
-						"missing", rolesList(missing))
-				}
+	mcpSrv, controlSrv, err := buildListeners(plan, logPath, findings, agents, logger)
+	if err != nil {
+		return err
+	}
+	if mcpSrv != nil {
+		warnIfUnreachableByArtex(plan.evidenceAddr, logger)
+	}
+	if controlSrv != nil {
+		switch {
+		case agents == nil:
+			logger.Warn("no -agents-file: the deployment token is the only credential and carries the operator role, "+
+				"so research, qa and remediation cannot act at all",
+				"fix", "deceptiond -agents-file <path> -add-agent research")
+		case agents.Active() == 0:
+			logger.Warn("agent registry has no usable credential: only the operator role can act",
+				"path", *agentsFile)
+		default:
+			missing := missingRoles(agents.RolesPresent())
+			if len(missing) > 0 {
+				logger.Warn("agent registry has no credential for some roles; they cannot act",
+					"missing", rolesList(missing))
 			}
 		}
 	}
@@ -365,7 +376,7 @@ func run() error {
 	// One slot per emulator; the MCP server reports on its own channel, so
 	// the count of emulators still running stays exact.
 	errCh := make(chan error, len(emulators))
-	mcpErr := make(chan error, 1)
+	mcpErr := make(chan error, 2)
 	for _, em := range emulators {
 		go func() { errCh <- em.Serve(ctx) }()
 	}
@@ -389,11 +400,17 @@ func run() error {
 		}
 	}
 
-	if mcpSrv != nil {
-		logger.Info("mcp evidence server listening", "addr", *mcpAddr, "paths", "/ and /mcp")
+	for _, l := range []struct {
+		srv  *http.Server
+		name string
+	}{{mcpSrv, "evidence"}, {controlSrv, "control"}} {
+		if l.srv == nil {
+			continue
+		}
+		logger.Info("mcp "+l.name+" listener listening", "addr", l.srv.Addr, "paths", "/ and /mcp")
 		go func() {
-			if err := mcpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				mcpErr <- fmt.Errorf("mcp server: %w", err)
+			if err := l.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				mcpErr <- fmt.Errorf("mcp %s listener: %w", l.name, err)
 			}
 		}()
 	}
@@ -436,10 +453,12 @@ func run() error {
 		}
 	}
 
-	if mcpSrv != nil {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = mcpSrv.Shutdown(shutCtx)
+	for _, srv := range []*http.Server{mcpSrv, controlSrv} {
+		if srv != nil {
+			shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = srv.Shutdown(shutCtx)
+			cancel()
+		}
 	}
 	// A final export so the head on disk describes the log as it was left.
 	if *headFile != "" {
@@ -450,29 +469,111 @@ func run() error {
 	return runErr
 }
 
-// buildMCPServer wires the evidence log to an MCP endpoint ARTEX can call.
-func buildMCPServer(addr, logPath string, findings *finding.Store, agents *agentauth.Registry, logger *slog.Logger) (*http.Server, error) {
-	token := os.Getenv(tokenEnv)
-	if strings.TrimSpace(token) == "" {
-		return nil, fmt.Errorf(
-			"-mcp-addr is set but %s is empty. The endpoint serves recorded "+
-				"attacker sessions, so it will not run unauthenticated. Generate a token:\n"+
-				"  export %s=\"$(openssl rand -hex 32)\"",
-			tokenEnv, tokenEnv)
-	}
+// listenerPlan is which MCP listeners run, where, and with which tokens.
+type listenerPlan struct {
+	evidenceAddr, evidenceToken string
+	controlAddr, controlToken   string
+}
 
+// planListeners settles the MCP listeners, refusing any configuration that
+// would put the finding tools where the evidence listener's callers can
+// reach them.
+//
+//   - The evidence listener (-mcp-addr) is read-only: it never gets the
+//     finding store.
+//   - The finding tools are served only on the control listener
+//     (-control-addr), so -findings-path without it is refused rather than
+//     silently unused.
+//   - The two listeners have different addresses and different deployment
+//     tokens.
+func planListeners(mcpAddr, controlAddr, findingsPath string, getenv func(string) string) (listenerPlan, error) {
+	p := listenerPlan{evidenceAddr: mcpAddr, controlAddr: controlAddr}
+	if findingsPath != "" && controlAddr == "" {
+		return p, errors.New("-findings-path needs -control-addr: the finding tools are served only on the control listener, " +
+			"never on the evidence listener ARTEX reaches (docs/P9a-MCP-SPLIT.md)")
+	}
+	if controlAddr != "" && findingsPath == "" {
+		return p, errors.New("-control-addr serves the finding lifecycle and needs -findings-path")
+	}
+	if mcpAddr != "" && controlAddr != "" && sameListenAddr(mcpAddr, controlAddr) {
+		return p, fmt.Errorf("-mcp-addr and -control-addr are both %s: the evidence and control listeners must be separate", mcpAddr)
+	}
+	need := func(env, flag string) (string, error) {
+		tok := getenv(env)
+		if strings.TrimSpace(tok) == "" {
+			return "", fmt.Errorf(
+				"%s is set but %s is empty. The listener serves recorded "+
+					"attacker sessions, so it will not run unauthenticated. Generate a token:\n"+
+					"  export %s=\"$(openssl rand -hex 32)\"",
+				flag, env, env)
+		}
+		return tok, nil
+	}
+	var err error
+	if mcpAddr != "" {
+		if p.evidenceToken, err = need(tokenEnv, "-mcp-addr"); err != nil {
+			return p, err
+		}
+	}
+	if controlAddr != "" {
+		if p.controlToken, err = need(controlTokenEnv, "-control-addr"); err != nil {
+			return p, err
+		}
+		// Compared whether or not the evidence listener runs: a token
+		// shared between them is one leak away from both.
+		if ev := getenv(tokenEnv); ev != "" && strings.TrimSpace(ev) == strings.TrimSpace(p.controlToken) {
+			return p, fmt.Errorf("%s and %s are the same token: ARTEX holds the evidence token, and must not open the control plane with it", tokenEnv, controlTokenEnv)
+		}
+	}
+	return p, nil
+}
+
+// sameListenAddr reports whether two listen addresses would collide: the
+// same port on the same host, or on any host when either is a wildcard.
+func sameListenAddr(a, b string) bool {
+	ha, pa, errA := net.SplitHostPort(a)
+	hb, pb, errB := net.SplitHostPort(b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	if pa != pb {
+		return false
+	}
+	wild := func(h string) bool { return h == "" || h == "0.0.0.0" || h == "::" }
+	return ha == hb || wild(ha) || wild(hb)
+}
+
+// buildListeners builds the listeners a plan names. The evidence listener
+// is always the evidence surface and never gets the finding store; the
+// control listener is the control surface. Either is nil when its address
+// is empty.
+func buildListeners(plan listenerPlan, logPath string, findings *finding.Store, agents *agentauth.Registry, logger *slog.Logger) (evidence, control *http.Server, err error) {
+	if plan.evidenceAddr != "" {
+		if evidence, err = buildMCPServer(plan.evidenceAddr, mcp.SurfaceEvidence, plan.evidenceToken, logPath, nil, agents, logger); err != nil {
+			return nil, nil, err
+		}
+	}
+	if plan.controlAddr != "" {
+		if control, err = buildMCPServer(plan.controlAddr, mcp.SurfaceControl, plan.controlToken, logPath, findings, agents, logger); err != nil {
+			return nil, nil, err
+		}
+	}
+	return evidence, control, nil
+}
+
+// buildMCPServer wires one MCP listener.
+func buildMCPServer(addr string, surface mcp.Surface, token, logPath string, findings *finding.Store, agents *agentauth.Registry, logger *slog.Logger) (*http.Server, error) {
 	srv, err := mcp.NewServer(mcp.Config{
 		Token:        token,
 		EvidencePath: logPath,
 		Findings:     findings,
 		Agents:       agents,
+		Surface:      surface,
 		Logger:       logger,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("mcp server: %w", err)
+		return nil, fmt.Errorf("mcp %s listener: %w", surface, err)
 	}
-
-	warnIfUnreachableByArtex(addr, logger)
 
 	return &http.Server{
 		Addr:              addr,

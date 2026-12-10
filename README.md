@@ -76,7 +76,9 @@ after three failures:
 
 ### Serving the evidence to ARTEX over MCP
 
-The MCP endpoint is off unless `-mcp-addr` is given, and it will not run
+This is the read-only evidence listener: it serves the session reads and
+nothing that writes. The finding lifecycle has its own listener, below. The
+MCP endpoint is off unless `-mcp-addr` is given, and it will not run
 without a token. The token comes only from the environment — never a flag,
 because command lines are readable through `ps`:
 
@@ -133,11 +135,18 @@ If a token leaks, rotate it. This takes effect on the running daemon:
 
 ### Driving the finding lifecycle
 
-The two write tools appear only when a finding log is configured, and only for
-the roles that may call them:
+The finding tools are served on a second listener, the control listener,
+and never on the evidence listener ARTEX reaches. It has its own token, which
+must differ from the evidence one, and `deceptiond` refuses to start
+otherwise. It also refuses `-findings-path` without `-control-addr`. See
+[docs/P9a-MCP-SPLIT.md](docs/P9a-MCP-SPLIT.md).
 
 ```bash
-./bin/deceptiond -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822 -state-dir ./.state -head-file ./.state/head.json -findings-path ./.state/findings.jsonl -agents-file ./.state/agents.json -accept-creds 'admin:Autumn2026'
+export MIRAGE_CONTROL_TOKEN="$(openssl rand -hex 32)"
+```
+
+```bash
+./bin/deceptiond -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822 -control-addr 127.0.0.1:8823 -state-dir ./.state -head-file ./.state/head.json -findings-path ./.state/findings.jsonl -agents-file ./.state/agents.json -accept-creds 'admin:Autumn2026'
 ```
 
 Team 2 files a finding with its own credential. There is no `role` argument,
@@ -145,7 +154,7 @@ and no evidence pin either — the server reads the evidence head itself, so a
 finding cannot cite a head that never existed:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $RESEARCH_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_finding","arguments":{"title":"Shell reveals /etc/shadow exists","severity":"low","component":"internal/emulator/sshpot","techniques":["T1003.008"],"session_ids":["s-1"]}}}'
+curl -s -X POST http://127.0.0.1:8823/mcp -H "Authorization: Bearer $RESEARCH_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"submit_finding","arguments":{"title":"Shell reveals /etc/shadow exists","severity":"low","component":"internal/emulator/sshpot","techniques":["T1003.008"],"session_ids":["s-1"]}}}'
 ```
 
 Then walk it with the credential that owns each step: `TEST_REQUEST` and
@@ -155,7 +164,7 @@ Now try the thing the whole design exists to stop — the remediation agent, wit
 its own credential, passing its own fix:
 
 ```bash
-curl -s -X POST http://127.0.0.1:8822/mcp -H "Authorization: Bearer $REMEDIATION_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"advance_finding","arguments":{"finding_id":"F-...","message":"VERIFICATION_PASSED"}}}'
+curl -s -X POST http://127.0.0.1:8823/mcp -H "Authorization: Bearer $REMEDIATION_TOKEN" -H "Mcp-Session-Id: $SID" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"advance_finding","arguments":{"finding_id":"F-...","message":"VERIFICATION_PASSED"}}}'
 ```
 
 > `remediation may not emit VERIFICATION_PASSED (permitted: qa)`

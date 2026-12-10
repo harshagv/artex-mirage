@@ -79,10 +79,19 @@ consumer of evidence and a participant in the finding lifecycle.
 | `map_attack` | pure | observation → ATT&CK technique IDs, touches no state |
 
 The two writers append to the finding log and nothing else — never emulator
-code, never test files. Both are advertised **only** when the operator passes
-`-findings-path`; with no finding store configured the surface is the five
-read/verify/pure tools, because advertising a tool that always errors teaches an
-agent to retry something that cannot work.
+code, never test files.
+
+**Since P9a the tools are on two listeners** (`docs/P9a-MCP-SPLIT.md`):
+
+| Listener | Flag | Token | Serves |
+|---|---|---|---|
+| evidence | `-mcp-addr` | `MIRAGE_MCP_TOKEN` | `list_sessions`, `get_session`, `verify_evidence`, `map_attack` |
+| control | `-control-addr` | `MIRAGE_CONTROL_TOKEN` | the four finding tools, `verify_evidence`, `map_attack` |
+
+ARTEX is given the evidence listener only. A finding tool called there is
+refused to every caller, the operator included, and the attempt is logged.
+The two tokens must differ, and `-findings-path` needs `-control-addr`:
+`deceptiond` refuses to start otherwise.
 
 What the writers cannot do is the part worth checking. `submit_finding` reads
 the evidence head itself rather than accepting one from the caller, so an agent
@@ -144,8 +153,10 @@ by ARTEX's own client rather than chosen for elegance:
 
 ```bash
 export MIRAGE_MCP_TOKEN="$(openssl rand -hex 32)"
+export MIRAGE_CONTROL_TOKEN="$(openssl rand -hex 32)"
 deceptiond -ssh-addr 0.0.0.0:2222 \
            -mcp-addr 10.0.0.5:8822 \
+           -control-addr 127.0.0.1:8823 \
            -state-dir /var/lib/deceptiond \
            -head-file /var/lib/deceptiond/head.json \
            -findings-path /var/lib/deceptiond/findings.jsonl \
@@ -167,7 +178,8 @@ deceptiond -verify /var/lib/deceptiond/evidence.jsonl \
 ```
 
 On the ARTEX side the row points at `http://10.0.0.5:8822/mcp` with
-`Authorization: Bearer <token>`. Both `/` and `/mcp` are mounted, because
+`Authorization: Bearer <token>`, the evidence token. ARTEX is never given
+the control listener's address or token. Both `/` and `/mcp` are mounted, because
 operators configure both.
 
 ## Untrusted data, and why the fence exists

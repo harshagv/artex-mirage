@@ -121,7 +121,7 @@ func (s *Server) toolDescriptors(role teams.Role) []toolDescriptor {
 
 	granted := out[:0]
 	for _, d := range out {
-		if capability.MayCallTool(role, d.Name) {
+		if s.cfg.Surface.Serves(d.Name) && capability.MayCallTool(role, d.Name) {
 			granted = append(granted, d)
 		}
 	}
@@ -158,6 +158,15 @@ func (s *Server) dispatch(params callToolParams, who agentauth.Principal) (toolR
 	// security event: it is logged at WARN with the agent's identity, because
 	// the interesting question after an incident is which agent tried, not
 	// that some caller did.
+	// The surface is checked before the grant: a tool this listener does not
+	// serve is refused to every caller, whatever its role. An attempt is
+	// logged, because on the evidence listener it means something on the
+	// ARTEX side reached for the control plane.
+	if slices.Contains(capability.AllTools, params.Name) && !s.cfg.Surface.Serves(params.Name) {
+		s.cfg.Logger.Warn("tool call refused: not served on this listener",
+			"tool", params.Name, "surface", s.cfg.Surface.String(), "principal", who.String(), "role", who.Role, "agent", who.AgentID)
+		return toolResult{}, fmt.Errorf("%w: %s is not served on the %s listener", errNotOnSurface, params.Name, s.cfg.Surface)
+	}
 	if !capability.MayCallTool(who.Role, params.Name) {
 		if slices.Contains(capability.AllTools, params.Name) {
 			s.cfg.Logger.Warn("tool call refused: outside the caller's grant",

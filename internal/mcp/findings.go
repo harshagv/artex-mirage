@@ -38,7 +38,7 @@ import (
 // Registry.Rotate and `deceptiond -rotate-agent`.
 
 // errNoFindingStore is returned when the server was built without one.
-var errNoFindingStore = errors.New("this server has no finding store: start deceptiond with -findings-path to enable the finding tools")
+var errNoFindingStore = errors.New("this server has no finding store: start deceptiond with -findings-path and -control-addr, and call the control listener")
 
 func (s *Server) findingDescriptors() []toolDescriptor {
 	msgEnum := make([]any, 0, len(teams.AllMessageTypes))
