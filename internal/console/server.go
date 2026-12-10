@@ -30,6 +30,7 @@ type View struct {
 var Views = []View{
 	{"/", "Overview", "overview.html"},
 	{"/honeypot", "Honeypot intelligence", "honeypot.html"},
+	{"/artex", "ARTEX security testing", "artex.html"},
 	{"/teams", "Three-team management", "teams.html"},
 	{"/investigation", "Cross-system investigation", "investigation.html"},
 }

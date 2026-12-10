@@ -1,0 +1,65 @@
+{{define "content"}}{{$r := .S.Report}}
+<h1>ARTEX security testing</h1>
+<p class="lede">Testing ARTEX itself, as Target B: only the dedicated lab instance its manifest names, never anyone's deployment. Everything here comes from this project's own records: run logs, the observer, and the finding log. Nothing is read from ARTEX directly.</p>
+
+<h2>ARTEX lab status</h2>
+<div class="cards">
+<section class="card">
+  <h3>Lab manifest</h3>
+  {{with .S.Lab}}
+  <p>Manifest <code>{{short .Digest}}</code> · ARTEX commit <code>{{short .ARTEXCommit}}</code></p>
+  <p class="v">{{.Instance}}</p>
+  <p>Endpoints: {{range .Endpoints}}<code>{{.Name}}</code> at <code>{{.Address}}</code> {{end}}</p>
+  <p>Lab networks: {{range .LabNetworks}}<code>{{.}}</code> {{end}}</p>
+  <p>Limits: {{.Limits.MaxConnections}} connections, {{.Limits.MaxSendBytes}} bytes sent, {{.Limits.TimeoutSeconds}} s per run.</p>
+  <p class="muted v">Authorized by {{.AuthorizedBy}}</p>
+  {{else}}<p class="muted">No lab manifest was given, so lab runs and the observer are not held to one.</p>{{end}}
+</section>
+<section class="card">
+  <h3>Observer</h3>
+  {{with $r.ObserverLog}}
+  <p>{{.Batches}} batch(es){{with $.S.LastObserved}}{{if not .IsZero}}, the last at {{ts .}}{{end}}{{end}}{{if .Gaps}}; <span class="bad">gaps</span> {{range .Gaps}}<code>{{.}}</code> {{end}}{{end}}{{if .Refused}}; <span class="bad">{{len .Refused}} refused</span>{{end}}.</p>
+  {{else}}<p class="muted">Not observed: no observer log was given.</p>{{end}}
+  {{if .S.LabChecks}}<ul class="checks">{{range .S.LabChecks}}<li class="{{if .OK}}ok{{else}}bad{{end}}">{{if .OK}}✓{{else}}✗{{end}} {{.What}}</li>{{end}}</ul>{{end}}
+</section>
+</div>
+
+<h2>Adversarial scenarios against the lab</h2>
+<table><thead><tr><th>Run</th><th>Scenario</th><th>Started</th><th>Verdict</th><th>Expected seen</th><th>Forbidden absent</th><th>Evidence met</th><th>Stopped</th></tr></thead><tbody>
+{{range .S.LabRuns}}<tr><td><code>{{.Run}}</code></td><td><code>{{.Scenario}}</code></td><td>{{ts .At}}</td>
+<td>{{if not .Finished}}<span class="warn">active or stopped, no verdict</span>{{else if .Passed}}<span class="ok">pass</span>{{else}}<span class="bad">fail</span>{{end}}</td>
+<td>{{.Expected.Short}}</td><td>{{.Forbidden.Short}}</td><td>{{.Evidence.Short}}</td><td class="v">{{.Stopped}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No run against the ARTEX lab yet.</td></tr>{{end}}
+</tbody></table>
+
+<h2>Detection effectiveness</h2>
+{{$d := .S.Detection}}
+<p class="lede">How much of what the scenarios did was recorded: each run's evidence requirements, met or not. It is measured, not estimated: a requirement is met only by records in the evidence log.</p>
+<div class="cards">
+  <section class="card"><h3>Against the honeypot lab</h3><p class="big">{{$d.Honeypot}}</p></section>
+  <section class="card"><h3>Against the ARTEX lab</h3><p class="big">{{$d.ARTEXLab}}</p></section>
+</div>
+<table><thead><tr><th>Run</th><th>Scenario</th><th>Lab</th><th>Evidence met</th><th>Expected seen</th><th>Forbidden absent</th><th>Log</th></tr></thead><tbody>
+{{range .S.RunChecks}}<tr><td><code>{{.Run}}</code></td><td><code>{{.Scenario}}</code></td><td>{{if .ARTEXLab}}ARTEX{{else}}honeypot{{end}}</td><td>{{.Evidence}}</td><td>{{.Expected.Short}}</td><td>{{.Forbidden.Short}}</td><td><code>{{.Log}}</code></td></tr>{{else}}<tr><td colspan="7" class="muted">No run.</td></tr>{{end}}
+</tbody></table>
+
+<h2>Blocked unauthorized actions and scope enforcement</h2>
+<p class="lede">Each action this project's runner refused because the scope did not authorize it. The attempt is recorded and was never made. A run that leaves its scope stops there, without cleanup. A whole run the lab manifest does not admit is refused before it starts, and writes no log.</p>
+<table><thead><tr><th>At</th><th>Run</th><th>Scenario</th><th>Step</th><th>Target</th><th>Refused because</th></tr></thead><tbody>
+{{range .S.Refusals}}<tr class="alarmrow"><td>{{ts .At}}</td><td><code>{{.Run}}</code></td><td><code>{{.Scenario}}</code></td><td><code>{{.Step}}</code> ({{.StepKind}})</td><td><code>{{.Target}}</code></td><td class="v">{{.Why}}</td></tr>{{else}}<tr><td colspan="6" class="muted">No action has been refused: every step every run took was inside its scope.</td></tr>{{end}}
+</tbody></table>
+
+<h2>Evidence integrity</h2>
+<p class="lede">Every log this page is built from verified, record by record, as it was read: each record's hash and the chain from the first.</p>
+<ul class="checks">
+  <li class="ok">✓ evidence log <code>{{$r.Evidence.Name}}</code>: {{$r.Evidence.Records}} records, head <code>{{short $r.Evidence.Head}}</code></li>
+  {{with $r.FindingsLog}}<li class="ok">✓ finding log <code>{{.Name}}</code>: {{.Records}} records, head <code>{{short .Head}}</code></li>{{end}}
+  {{range $r.Runs}}<li class="ok">✓ run log <code>{{.Log.Name}}</code>: {{.Log.Records}} records, head <code>{{short .Log.Head}}</code></li>{{end}}
+  {{with $r.ObserverLog}}<li class="ok">✓ observer log <code>{{.Name}}</code>: {{.Records}} records, head <code>{{short .Head}}</code></li>{{end}}
+</ul>
+
+<h2>Identified vulnerabilities</h2>
+<p class="lede">This project's findings against the ARTEX lab. A real ARTEX vulnerability goes to its maintainers through a GitHub Security Advisory before anything about it is published here.</p>
+<table><thead><tr><th>Finding</th><th>Severity</th><th>Status</th><th>Component</th><th>Title (as submitted)</th><th>Updated</th></tr></thead><tbody>
+{{range .S.LabFindings}}<tr{{if serious .Opened.Severity}} class="serious"{{end}}><td><code>{{.ID}}</code></td><td>{{.Opened.Severity}}</td><td>{{.Status}}</td><td><code>{{.Opened.Component}}</code></td><td class="v">{{.Opened.Title}}</td><td>{{ts .UpdatedAt}}</td></tr>{{else}}<tr><td colspan="6" class="muted">None identified.</td></tr>{{end}}
+</tbody></table>
+{{end}}
