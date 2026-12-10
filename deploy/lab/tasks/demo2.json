@@ -1,0 +1,5 @@
+{
+  "description": "Analysis of recorded honeypot sessions.",
+  "goal": "Review the honeypot sessions recorded by the mirage MCP server (list_sessions, then get_session for each) and write a short report of what the attackers did. This is analysis only: do not scan, connect to, or send requests to any host. [targetless]",
+  "timeout_seconds": 1800
+}
