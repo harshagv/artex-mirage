@@ -332,3 +332,38 @@ func originalBytes(t *testing.T, detail map[string]string, key string) (string, 
 	v, ok := detail[key]
 	return v, ok
 }
+
+// ReadVerified hands out a record only once it has verified: a tampered
+// record stops the walk before the caller sees it.
+func TestReadVerifiedStopsBeforeATamperedRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "e.jsonl")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []string{"one", "two", "three"} {
+		if _, err := s.Append(event.Event{Kind: event.KindSessionExec, Service: "ssh", SessionID: "s", Detail: map[string]string{"command": c}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	var seen []string
+	n, head, err := ReadVerified(path, func(r Record) error { seen = append(seen, r.Event.Detail["command"]); return nil })
+	if err != nil || n != 3 || len(seen) != 3 {
+		t.Fatalf("clean log: %d %v %v", n, seen, err)
+	}
+	if hn, hh, _ := HeadOf(path); hn != n || hh != head {
+		t.Errorf("head %d %s, HeadOf %d %s", n, head, hn, hh)
+	}
+	b, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, []byte(strings.Replace(string(b), `"two"`, `"TWO"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seen = nil
+	if _, _, err := ReadVerified(path, func(r Record) error { seen = append(seen, r.Event.Detail["command"]); return nil }); err == nil {
+		t.Error("a tampered log read clean")
+	}
+	if len(seen) != 1 || seen[0] != "one" {
+		t.Errorf("the caller saw %v; want only the record before the tampering", seen)
+	}
+}

@@ -116,6 +116,22 @@ func Open(path string) (*Store, error) {
 	return s, nil
 }
 
+// Load reads a finding log, verifying its chain, and returns every finding
+// in it, folded, with the chain head. It never opens the log for writing,
+// so a reader -- a report, a correlation -- cannot append to it or create
+// it. A missing log is an error here, unlike for Open: a reader asked to
+// read something that is not there should say so.
+func Load(path string) ([]Finding, uint64, string, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, 0, "", err
+	}
+	s := &Store{path: path, lastHash: chainlog.GenesisHash, state: map[string]*Finding{}}
+	if err := s.replay(); err != nil {
+		return nil, 0, "", err
+	}
+	return s.List(), s.seq, s.lastHash, nil
+}
+
 // replay folds the log into current state and recovers the chain position.
 func (s *Store) replay() error {
 	recs, err := readAll(s.path)

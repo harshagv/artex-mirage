@@ -1,6 +1,7 @@
 package finding
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -186,5 +187,44 @@ func TestRemediateUsesTheFindingsTarget(t *testing.T) {
 	emu := toRemediation(t, s)
 	if _, err := s.Remediate(emu, by, sampleLabRemediation, ""); err == nil {
 		t.Error("a lab patch was accepted as an emulator fix")
+	}
+}
+
+// Load reads; it never creates a log, never writes to one, and refuses a
+// tampered one.
+func TestLoadOnlyReads(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.jsonl")
+	if _, _, _, err := Load(missing); err == nil {
+		t.Error("a missing log loaded")
+	}
+	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Load created the log: %v", err)
+	}
+	path := filepath.Join(dir, "f.jsonl")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.Submit(teams.RoleResearch, Opened{Title: "t", Summary: "s", Severity: SeverityLow, Component: "internal/emulator/sshpot",
+		Evidence: EvidencePin{FirstSeq: 1, LastSeq: 1, HeadSeq: 1, Head: strings.Repeat("a", 64)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSeq, wantHead := s.Head()
+	s.Close()
+	os.Chmod(path, 0o400)
+	before, _ := os.ReadFile(path)
+	fs, seq, head, err := Load(path)
+	if err != nil || len(fs) != 1 || fs[0].ID != id || seq != wantSeq || head != wantHead {
+		t.Fatalf("load: %v %d %s %v", fs, seq, head, err)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Error("Load changed the log")
+	}
+	os.Chmod(path, 0o600)
+	os.WriteFile(path, bytes.Replace(before, []byte(`"title":"t"`), []byte(`"title":"T"`), 1), 0o600)
+	if _, _, _, err := Load(path); err == nil {
+		t.Error("a tampered log loaded")
 	}
 }

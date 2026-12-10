@@ -1,0 +1,328 @@
+package correlate
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// JSON is the report's canonical form: the same logs give the same bytes.
+func (r Report) JSON() ([]byte, error) {
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// maxQuoted bounds any one string from a log in the Markdown report.
+const maxQuoted = 160
+
+// plain is a string that needs no quoting inside a code span: an ID, a file
+// name, an address. Anything else is quoted.
+// markup escapes what could still act as markup if a renderer ignored the
+// code span: code fences, table pipes, HTML, and link brackets.
+var markup = strings.NewReplacer("`", `\x60`, "|", `\x7c`, "<", `\x3c`, ">", `\x3e`, "[", `\x5b`, "]", `\x5d`)
+
+var plain = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$`)
+
+// lit renders a string read from a log -- an attacker's command, a user
+// name, an agent's finding title, even an ID -- as an inert literal:
+// ASCII-quoted, so control characters, newlines and bidirectional overrides
+// show as escapes, with markup characters escaped too, inside a code span. Nothing in it can become a heading, a link, HTML or a table cell
+// boundary. Long strings are cut, and say so.
+func lit(s string) string {
+	if plain.MatchString(s) {
+		return "`" + s + "`"
+	}
+	cut := false
+	if utf8.RuneCountInString(s) > maxQuoted {
+		s = string([]rune(s)[:maxQuoted])
+		cut = true
+	}
+	q := strconv.QuoteToASCII(s)
+	q = markup.Replace(q)
+	if cut {
+		return "`" + q + "` (cut)"
+	}
+	return "`" + q + "`"
+}
+
+func lits(list []string) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	out := make([]string, len(list))
+	for i, s := range list {
+		out[i] = lit(s)
+	}
+	return strings.Join(out, ", ")
+}
+
+func seqs(list []uint64, max int) string {
+	parts := make([]string, 0, len(list))
+	for i, s := range list {
+		if i == max {
+			parts = append(parts, fmt.Sprintf("and %d more", len(list)-max))
+			break
+		}
+		parts = append(parts, strconv.FormatUint(s, 10))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func verdict(r Run) string {
+	switch {
+	case !r.Finished:
+		return "DID NOT FINISH"
+	case r.Passed:
+		return "PASS"
+	default:
+		return "FAIL"
+	}
+}
+
+// Markdown renders the report for a reader. Every claim in it carries the
+// evidence records it rests on, and the last section says how to check it.
+func (r Report) Markdown() []byte {
+	var b bytes.Buffer
+	p := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
+
+	p("# Correlation report")
+	p("")
+	p("Built from these logs, each verified as it was read. Record numbers below")
+	p("are positions in the evidence log.")
+	p("")
+	p("| Log | Records | Chain head |")
+	p("|---|---|---|")
+	p("| evidence: %s | %d | `%s` |", lit(r.Evidence.Name), r.Evidence.Records, r.Evidence.Head)
+	if r.FindingsLog != nil {
+		p("| findings: %s | %d | `%s` |", lit(r.FindingsLog.Name), r.FindingsLog.Records, r.FindingsLog.Head)
+	}
+	for _, run := range r.Runs {
+		p("| scenario run: %s | %d | `%s` |", lit(run.Log.Name), run.Log.Records, run.Log.Head)
+	}
+	p("")
+
+	passed := 0
+	for _, run := range r.Runs {
+		if run.Finished && run.Passed {
+			passed++
+		}
+	}
+	linked := 0
+	for _, f := range r.Findings {
+		if f.Linked() {
+			linked++
+		}
+	}
+	p("## Summary")
+	p("")
+	p("- **Scenario runs:** %d, %d passed.", len(r.Runs), passed)
+	p("- **Honeypot sessions:** %d. %d from a scenario run, %d from no run, %d matching more than one run.",
+		len(r.Sessions), len(r.Attributed()), len(r.Unattributed()), len(r.Ambiguous()))
+	p("- **ATT&CK techniques observed:** %d.", len(r.Techniques))
+	if r.FindingsLog != nil {
+		p("- **Findings:** %d linked to these runs or sessions, of %d in the log.", linked, len(r.Findings))
+	}
+	if len(r.Problems) == 0 {
+		p("- **Problems:** none. Every evidence record a run cites is in one of its own sessions, and every recorded evidence head matches this log.")
+	} else {
+		p("- **Problems: %d.** The logs disagree; see below before trusting anything else here.", len(r.Problems))
+	}
+	p("")
+
+	if len(r.Problems) > 0 {
+		p("## Problems")
+		p("")
+		for _, pr := range r.Problems {
+			p("- %s", lit(pr))
+		}
+		p("")
+	}
+
+	byID := map[string]Session{}
+	for _, s := range r.Sessions {
+		byID[s.ID] = s
+	}
+
+	p("## Scenario runs")
+	p("")
+	if len(r.Runs) == 0 {
+		p("None given.")
+		p("")
+	}
+	for _, run := range r.Runs {
+		p("### %s, run %s: %s", lit(run.ScenarioID), lit(run.RunID), verdict(run))
+		p("")
+		p("- Started %s, %s long. Scenario file SHA-256 `%s`.", run.Started.Format(time.RFC3339), run.Ended.Sub(run.Started).Round(time.Millisecond), run.ScenarioSHA256)
+		if run.ReplayOf != "" {
+			p("- A replay of run %s.", lit(run.ReplayOf))
+		}
+		if len(run.Criteria) > 0 {
+			var cs []string
+			for _, k := range []string{"expected_behaviour_holds", "no_forbidden_behaviour", "evidence_captured"} {
+				if v, ok := run.Criteria[k]; ok {
+					cs = append(cs, fmt.Sprintf("%s %t", k, v))
+				}
+			}
+			p("- Criteria: %s.", strings.Join(cs, ", "))
+		}
+		p("- Connections from %d local address(es); the honeypot recorded %d session(s) from them.", len(run.Locals), len(run.Sessions))
+		if len(run.CitedSeqs) > 0 {
+			p("- The run's own evidence checks cite records %s.", seqs(run.CitedSeqs, 20))
+		}
+		if len(run.Findings) > 0 {
+			p("- Findings: %s.", lits(run.Findings))
+		}
+		p("")
+		if len(run.Sessions) > 0 {
+			p("| Session | Service | Records | Auth | Techniques (records) |")
+			p("|---|---|---|---|---|")
+			for _, id := range run.Sessions {
+				s := byID[id]
+				p("| %s | %s | %d to %d | %s | %s |", lit(s.ID), lit(s.Service), s.FirstSeq, s.LastSeq, auth(s), techs(s))
+			}
+			p("")
+		}
+	}
+
+	p("## ATT&CK techniques")
+	p("")
+	p("Mapped by `internal/attack` from what the emulators recorded, with IDs")
+	p("checked against ARTEX's ATT&CK corpus. A technique here is what the")
+	p("records support, not a claim about intent.")
+	p("")
+	p("HTTP requests are not mapped. Which requests are exploitation attempts")
+	p("(T1190) is left to the research team rather than guessed by heuristic")
+	p("(`docs/P7-SERVICES.md`), so a web attack shows here as sessions and")
+	p("records, not as a technique.")
+	if n := unmapped(r.Sessions); n > 0 {
+		p("%d session(s) recorded activity that maps to no technique.", n)
+	}
+	p("")
+	if len(r.Techniques) == 0 {
+		p("None.")
+	} else {
+		p("| Technique | Name | Sessions | Runs | Evidence records |")
+		p("|---|---|---|---|---|")
+		for _, t := range r.Techniques {
+			p("| %s | %s | %d | %d | %s |", t.ID, t.Name, len(t.Sessions), len(t.Runs), seqs(t.Seqs, 12))
+		}
+	}
+	p("")
+
+	if r.FindingsLog != nil {
+		p("## Findings")
+		p("")
+		if linked == 0 {
+			p("None of the %d findings in the log links to these runs or sessions.", len(r.Findings))
+		} else {
+			p("Titles are written by agents and quoted as data.")
+			p("")
+			p("| Finding | Status | Target | Title | Linked by |")
+			p("|---|---|---|---|---|")
+			for _, f := range r.Findings {
+				if !f.Linked() {
+					continue
+				}
+				var basis []string
+				for _, l := range f.Runs {
+					whys := make([]string, len(l.Basis))
+					for i, why := range l.Basis {
+						whys[i] = lit(why)
+					}
+					basis = append(basis, "run "+lit(l.Run)+": "+strings.Join(whys, ", "))
+				}
+				for _, id := range f.Sessions {
+					if s := byID[id]; s.Run == "" {
+						basis = append(basis, "cites session "+lit(id)+", from no run")
+					}
+				}
+				p("| %s | %s | %s | %s | %s |", lit(f.ID), lit(f.Status), lit(f.Target), lit(f.Title), strings.Join(basis, "; "))
+			}
+		}
+		p("")
+	}
+
+	if other := r.Unattributed(); len(other) > 0 {
+		p("## Sessions from no scenario run")
+		p("")
+		p("Traffic that no run given here made. In the lab, look at it; on a")
+		p("deployed honeypot, it is the point. Users and commands are quoted")
+		p("exactly as the client sent them; passwords are never included.")
+		p("")
+		p("| Session | Service | From | Records | Auth | Users | Commands | Techniques (records) |")
+		p("|---|---|---|---|---|---|---|---|")
+		for _, s := range other {
+			p("| %s | %s | %s | %d to %d | %s | %s | %s | %s |", lit(s.ID), lit(s.Service), lit(s.RemoteAddr), s.FirstSeq, s.LastSeq, auth(s), lits(s.Users), lits(s.Commands), techs(s))
+		}
+		p("")
+	}
+	if amb := r.Ambiguous(); len(amb) > 0 {
+		p("## Sessions matching more than one run")
+		p("")
+		p("Attributed to none of them: overlapping runs reused a local address.")
+		p("")
+		for _, s := range amb {
+			p("- %s, records %d to %d: runs %s", lit(s.ID), s.FirstSeq, s.LastSeq, lits(s.Candidates))
+		}
+		p("")
+	}
+
+	p("## How to check this report")
+	p("")
+	p("Every log verifies on its own:")
+	p("")
+	p("```")
+	p("deceptiond -verify <evidence log>")
+	if r.FindingsLog != nil {
+		p("deceptiond -verify <evidence log> -findings-path <finding log>")
+	}
+	p("mirage-scenario verify-log <run log>")
+	p("```")
+	p("")
+	p("And the correlation is a pure function of the logs: given the same logs,")
+	p("`mirage-correlate -check <report.json>` rebuilds it and fails unless")
+	p("it is identical, byte for byte.")
+	return b.Bytes()
+}
+
+// unmapped counts sessions that did more than connect and close, yet map to
+// no technique.
+func unmapped(ss []Session) int {
+	n := 0
+	for _, s := range ss {
+		if len(s.Techniques) == 0 && s.Events > 2 {
+			n++
+		}
+	}
+	return n
+}
+
+func auth(s Session) string {
+	switch {
+	case s.AuthAttempts == 0:
+		return "none"
+	case s.Authenticated:
+		return fmt.Sprintf("%d attempts, accepted", s.AuthAttempts)
+	default:
+		return fmt.Sprintf("%d attempts, refused", s.AuthAttempts)
+	}
+}
+
+func techs(s Session) string {
+	if len(s.Techniques) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(s.Techniques))
+	for i, t := range s.Techniques {
+		parts[i] = fmt.Sprintf("%s (%s)", t.ID, seqs(t.Seqs, 6))
+	}
+	return strings.Join(parts, "; ")
+}
