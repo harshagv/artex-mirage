@@ -124,6 +124,7 @@ build:
 	$(GO) build -trimpath -o bin/mirage-scenario ./cmd/mirage-scenario
 	$(GO) build -trimpath -o bin/mirage-correlate ./cmd/mirage-correlate
 	$(GO) build -trimpath -o bin/mirage-netcheck ./cmd/mirage-netcheck
+	$(GO) build -trimpath -o bin/mirage-relay ./cmd/mirage-relay
 
 ## Team 1's release gate: run the suite, then judge it. Exits 0 READY,
 ## 1 NOT_READY, 2 if the gate itself could not run -- that is qagate's status.

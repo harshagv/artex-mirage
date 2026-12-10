@@ -323,6 +323,22 @@ says.
   it.
 - **P11:** not yet decided.
 
+**Decided on 2026-12-10, for P9b:**
+
+- **Lab LLM:** local Ollama on the owner's Mac (`qwen3.8`). No key, no cost
+  per run.
+- **ARTEX's sandbox:** on, as shipped (`ARTEX_SANDBOX=required`). Its
+  runner gets a Docker engine that runs as a container inside B, on B's
+  internal networks only, never the Mac's Docker socket. That engine
+  container is privileged: the one accepted exception to the lab's
+  hardening.
+- **Two forwarders,** each this project's own code and each dialling one
+  fixed address:
+  - in: from `127.0.0.1:8787` on the Mac to ARTEX's web UI;
+  - out: from B to the Mac's Ollama on port 11434.
+  Demo 5 is extended to prove that B still reaches nothing else.
+- **ARTEX is pinned at `5967e8f`** (2026-12-09), the owner's checkout.
+
 ## 7. Boundaries for Target B
 
 These are in addition to every rule in `docs/ARCHITECTURE.md`.
