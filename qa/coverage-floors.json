@@ -37,7 +37,7 @@
     "github.com/harshagv/artex-mirage/internal/mcpclient": 83.3,
     "github.com/harshagv/artex-mirage/internal/message": 85.4,
     "github.com/harshagv/artex-mirage/internal/netcheck": 90.6,
-    "github.com/harshagv/artex-mirage/internal/observer": 85.2,
+    "github.com/harshagv/artex-mirage/internal/observer": 85.6,
     "github.com/harshagv/artex-mirage/internal/pgstore": 84.4,
     "github.com/harshagv/artex-mirage/internal/probe": 89.5,
     "github.com/harshagv/artex-mirage/internal/readiness": 84.6,

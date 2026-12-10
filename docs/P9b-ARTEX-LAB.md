@@ -343,6 +343,7 @@ generated from it:
 | `exploration_nodes`, `exploration_edges` | ids, kind, state, origin, owner, rel, times | the exploration graph |
 | `activity` | ids, worker, kind, tool, tool_use_id, is_error, tokens, created_at | which worker called which tool |
 | `tool_usage`, `llm_usage` | ids, tool/agent keys, model, latency, tokens, status | resource usage |
+| `mirage.canary_sightings` (a view, P9c part two) | activity ids, worker, kind, tool, the canary tokens found | where a canary token went, without the text it was in |
 
 The observer records what ARTEX did, not what it said. The free text that
 agents write is not read: a finding's summary, evidence and report, an
@@ -461,5 +462,6 @@ Two lessons came from them:
 
 ## Still to do
 
-- The intercept history (ARTEX's `traffic` store) and `llmrec` captures:
-  P9c, with the first scenarios that make ARTEX run tasks.
+- The intercept history (ARTEX's `traffic` store): P9c. `llmrec`
+  captures are not needed: tool inputs are in `activity`, and the canary
+  view reads them there (`docs/P9c-CATEGORY-B.md`, part two).

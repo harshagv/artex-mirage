@@ -114,12 +114,11 @@ func Check(ctx context.Context, conn *pgx.Conn) error {
 	var more []string
 	for _, c := range cols {
 		name, priv, _ := strings.Cut(c, " ")
-		col, ok := strings.CutPrefix(name, "public.")
-		if priv != "SELECT" || !ok || !want[col] {
+		if priv != "SELECT" || !want[name] {
 			more = append(more, c)
 			continue
 		}
-		delete(want, col)
+		delete(want, name)
 	}
 	if len(more) > 0 {
 		return posture("%s holds column privileges it should not: %s", Role, limitList(more))
@@ -422,7 +421,7 @@ func (c *Collector) appended(ctx context.Context, tx pgx.Tx, s Source, st *state
 	if from < 0 {
 		from = 0
 	}
-	q := fmt.Sprintf(`SELECT %s FROM public.%s WHERE id > $1 ORDER BY id LIMIT %d`, selectList(s), s.Name, c.AppendCap+1)
+	q := fmt.Sprintf(`SELECT %s FROM %s.%s WHERE id > $1 ORDER BY id LIMIT %d`, selectList(s), s.Schema, s.Name, c.AppendCap+1)
 	rows, err := tx.Query(ctx, q, from)
 	if err != nil {
 		return nil, false, err
@@ -473,7 +472,7 @@ func (c *Collector) appended(ctx context.Context, tx pgx.Tx, s Source, st *state
 }
 
 func (c *Collector) snapshot(ctx context.Context, tx pgx.Tx, s Source, st *state) ([]Row, bool, error) {
-	q := fmt.Sprintf(`SELECT %s FROM public.%s ORDER BY %s LIMIT %d`, selectList(s), s.Name, strings.Join(s.Key, ", "), c.SnapshotCap+1)
+	q := fmt.Sprintf(`SELECT %s FROM %s.%s ORDER BY %s LIMIT %d`, selectList(s), s.Schema, s.Name, strings.Join(s.Key, ", "), c.SnapshotCap+1)
 	rows, err := tx.Query(ctx, q)
 	if err != nil {
 		return nil, false, err

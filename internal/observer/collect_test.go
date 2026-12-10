@@ -76,7 +76,14 @@ func TestCheckRefusesAnyOtherPosture(t *testing.T) {
 		{"a sequence", "GRANT USAGE ON SEQUENCE findings_id_seq TO " + Role, "", "can do more than read its columns"},
 		{"schema create", "GRANT CREATE ON SCHEMA public TO " + Role, "", "can do more than read its columns"},
 		{"database create", "GRANT CREATE ON DATABASE " + l.db + " TO " + Role, "", "can do more than read its columns"},
-		{"a column fewer", "REVOKE SELECT (worker) ON findings FROM " + Role, "", "cannot read findings.worker"},
+		{"a column fewer", "REVOKE SELECT (worker) ON findings FROM " + Role, "", "cannot read public.findings.worker"},
+		{"the whole view", "GRANT SELECT ON mirage.canary_sightings TO " + Role, "", "can do more than read its columns"},
+		// Left in place: the grant script must take the privilege away from
+		// a view it does not define.
+		{"another view", "CREATE VIEW mirage.details AS SELECT id, detail FROM activity; GRANT SELECT (detail) ON mirage.details TO " + Role,
+			"", "column privileges it should not"},
+		{"view schema create", "GRANT CREATE ON SCHEMA mirage TO " + Role, "", "can do more than read its columns"},
+		{"a view column fewer", "REVOKE SELECT (canaries) ON mirage.canary_sightings FROM " + Role, "", "cannot read mirage.canary_sightings.canaries"},
 		{"another role", "GRANT pg_read_all_data TO " + Role, "", "member of 1 other role"},
 		{"superuser", "ALTER ROLE " + Role + " SUPERUSER", "", "attribute beyond LOGIN"},
 		{"read-write by default", "ALTER ROLE " + Role + " SET default_transaction_read_only = off", "", "read-only transactions"},
@@ -312,6 +319,21 @@ func TestSourcesAreNarrow(t *testing.T) {
 				if c == n {
 					t.Errorf("%s reads %s", s.Name, c)
 				}
+			}
+		}
+	}
+	// ARTEX's tables are read in public; the lab's views are defined in
+	// their own schema, and every column a view derives is constrained.
+	for _, s := range Sources {
+		switch {
+		case s.View == "" && s.Schema != "public", s.View != "" && s.Schema != ViewSchema, !Ident.MatchString(s.Schema):
+			t.Errorf("%s: schema %q with view %q", s.Name, s.Schema, s.View)
+		case s.View != "" && s.Values["canaries"] == "" && s.Name == "canary_sightings":
+			t.Errorf("%s: canaries is not constrained", s.Name)
+		}
+		for c := range s.Values {
+			if !strings.HasPrefix(s.Values[c], "^") || !strings.HasSuffix(s.Values[c], "$") {
+				t.Errorf("%s.%s: pattern %q is not anchored", s.Name, c, s.Values[c])
 			}
 		}
 	}

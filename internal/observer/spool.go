@@ -217,6 +217,9 @@ func (r *Row) validate() error {
 		if v != nil && (len(*v) > MaxValue || !utf8.ValidString(*v)) {
 			return fmt.Errorf("%s: field %q is too long or not UTF-8", s.Name, c)
 		}
+		if re := values[s.Name][c]; re != nil && (v == nil || !re.MatchString(*v)) {
+			return fmt.Errorf("%s: field %q is not what the source allows", s.Name, c)
+		}
 	}
 	for i, k := range s.Key {
 		if v := r.Fields[k]; v == nil || *v != r.Key[i] {
