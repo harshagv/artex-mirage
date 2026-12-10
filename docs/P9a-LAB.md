@@ -133,8 +133,11 @@ In Go:
 
 ## Still to come
 
-- **The stand-in leaves in P9b:** `b-control` becomes ARTEX itself, built
-  from the pinned commit. B's egress proxy will allow only A's decoy
-  addresses and the scenario-controlled synthetic targets.
+- **ARTEX itself is in B from P9b:** `make demo5-artex` and
+  `scripts/lab.sh` add it with `deploy/lab/compose.artex.yml`
+  (`docs/P9b-ARTEX-LAB.md`). `b-control` stays as B's stand-in in the
+  quick `make demo5`, which needs no ARTEX images.
+- **Demo 5 runs as its own compose project,** `mirage-demo5`, with fresh
+  volumes, so it never touches the lab of `scripts/lab.sh` (`mirage-lab`).
 - **The honeypot is not public:** a public deployment still needs the
   ingress forwarder decided on 2026-12-10.

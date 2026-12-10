@@ -243,11 +243,15 @@ logs, and views that put a run's cited evidence beside the evidence table.
   surface, and to reach any public address are each refused, and each
   refusal is recorded. The test is that the attempt fails at the network
   layer, not at a check in our code. **Done:** `make demo5`, see
-  `docs/P9a-LAB.md`. B is a stand-in until P9b.
+  `docs/P9a-LAB.md`. B is a stand-in until P9b. **With ARTEX in B:**
+  `make demo5-artex`, see `docs/P9b-ARTEX-LAB.md`.
 
 **P9b. The ARTEX lab.**
 - ARTEX from a pinned commit, built locally (arm64), with a generated
-  `.env`, synthetic accounts and synthetic credentials.
+  `.env`, synthetic accounts and synthetic credentials. **Done:** built by
+  `scripts/build-artex-lab.sh` and run in B by
+  `deploy/lab/compose.artex.yml`, with its sandbox in a nested engine whose
+  only network is the A-B interface; see `docs/P9b-ARTEX-LAB.md`.
 - A lab manifest that the harness refuses to run without.
 - The observer's ARTEX adapters: the intercept history, read-only database
   views of the graphs and findings, activity, and resource usage.

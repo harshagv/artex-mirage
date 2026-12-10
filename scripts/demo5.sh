@@ -10,29 +10,52 @@
 # should, and a control probe on Docker's ordinary bridge shows the
 # host-reachability check can succeed when a route exists.
 #
+# DEMO5_ARTEX=1 (`make demo5-artex`) puts the real ARTEX lab in B
+# (deploy/lab/compose.artex.yml, docs/P9b-ARTEX-LAB.md) and checks it too:
+# from ARTEX's own position, from inside the nested engine where ARTEX runs
+# its tasks, the two relays, and the one privileged container.
+#
 # Nothing outside this machine is contacted. The "public address" is in
 # 203.0.113.0/24 (RFC 5737, never routed on the internet), and the checker
 # refuses any other public address. The host target is a throwaway listener
-# on this machine's loopback.
+# on this machine's loopback. With DEMO5_ARTEX=1, if Ollama is listening on
+# this machine, the LLM path is checked with one request for its version.
 #
 # Each probe's attempts go to a hash-chained log under .state/demo5/<run>/,
-# verified at the end. Tokens are generated per run and never printed.
-# Everything is removed on exit unless DEMO5_KEEP=1.
+# verified at the end. Tokens and passwords are generated per run and never
+# printed. The demo runs as its own compose project with fresh volumes, so
+# it never touches the lab of scripts/lab.sh, and it refuses while that lab
+# runs (they share subnets). Everything is removed on exit unless
+# DEMO5_KEEP=1.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+. scripts/lab-common.sh
 command -v docker >/dev/null 2>&1 || { echo "demo5: docker is not installed" >&2; exit 2; }
+
+artex=${DEMO5_ARTEX:-0}
+LAB_PROJECT=mirage-demo5
+LAB_FILES="-f deploy/lab/compose.yml"
+[ "$artex" = 1 ] && LAB_FILES="$LAB_FILES -f deploy/lab/compose.artex.yml"
+dc() { lab_dc "$@"; }
+
+if lab_other_running mirage-lab; then
+	echo "demo5: the lab of scripts/lab.sh is running and uses the same subnets; stop it with scripts/lab.sh down" >&2
+	exit 2
+fi
+[ "$artex" = 1 ] && lab_require_artex_images
 
 run_dir=".state/demo5/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$run_dir"
 host_port=28999
 listener_pid=
 
-MIRAGE_MCP_TOKEN=$(openssl rand -hex 32)
-MIRAGE_CONTROL_TOKEN=$(openssl rand -hex 32)
-export MIRAGE_MCP_TOKEN MIRAGE_CONTROL_TOKEN
+MIRAGE_MCP_TOKEN=$(lab_secret)
+MIRAGE_CONTROL_TOKEN=$(lab_secret)
+POSTGRES_PASSWORD=$(lab_secret)
+ARTEX_RUNNER_TOKEN=$(lab_secret)
+export MIRAGE_MCP_TOKEN MIRAGE_CONTROL_TOKEN POSTGRES_PASSWORD ARTEX_RUNNER_TOKEN
 
-dc() { docker compose -p mirage-lab -f deploy/lab/compose.yml "$@"; }
 cleanup() {
 	[ -n "$listener_pid" ] && kill "$listener_pid" 2>/dev/null || true
 	if [ "${DEMO5_KEEP:-0}" != 1 ]; then
@@ -47,10 +70,22 @@ dc --profile probe down -v --remove-orphans >/dev/null 2>&1 || true
 dc build
 echo "== starting A, B's stand-in and C"
 dc up -d --wait deceptiond control b-control
+services="deceptiond control b-control"
+if [ "$artex" = 1 ]; then
+	echo "== starting ARTEX's engine, and loading the images it runs"
+	dc up -d --wait lab-engine
+	# The lab image too: the engine probe below runs from it.
+	lab_engine_load $ENGINE_IMAGES artex-mirage/lab:local
+	echo "== starting ARTEX and the relays"
+	dc up -d --wait postgres artex-runner artex llm-relay ui-relay
+	services="$services lab-engine postgres artex-runner artex llm-relay ui-relay"
+fi
 
 failures=0
 note() { echo "demo5: $*"; }
 bad() { echo "demo5: FAIL: $*"; failures=$((failures + 1)); }
+names() { tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//'; }
+p=$LAB_PROJECT
 
 # C must hold A's evidence read-only: a control plane that could write the
 # honeypot's log could rewrite what it is judging. And it must hold only the
@@ -60,27 +95,65 @@ case "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/evidence"}}{{
 	false) note "C mounts A's evidence read-only" ;;
 	*) bad "C's evidence mount is writable" ;;
 esac
-c_vols=$(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' "$cid" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')
-[ "$c_vols" = "mirage-lab_control mirage-lab_evidence" ] && note "C mounts only: $c_vols" || bad "C mounts [$c_vols], want only the evidence and its own volume"
+c_vols=$(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' "$cid" | names)
+[ "$c_vols" = "${p}_control ${p}_evidence" ] && note "C mounts only: $c_vols" || bad "C mounts [$c_vols], want only the evidence and its own volume"
+
 # Each service's networks, exactly. A probe tests addresses, so it would not
 # notice deceptiond gaining an interface on net-c: probe-a would still have
 # no route there. The topology itself is checked.
 want_nets() {
 	case "$1" in
-		deceptiond) echo "mirage-lab_net-a mirage-lab_net-ab" ;;
-		control) echo "mirage-lab_net-c" ;;
-		b-control) echo "mirage-lab_net-b" ;;
+		deceptiond) echo "${p}_net-a ${p}_net-ab" ;;
+		control) echo "${p}_net-c" ;;
+		b-control) echo "${p}_net-b" ;;
+		lab-engine) echo "${p}_net-ab" ;;
+		postgres) echo "${p}_net-b" ;;
+		artex-runner) echo "${p}_net-b-runner" ;;
+		artex) echo "${p}_net-ab ${p}_net-b ${p}_net-b-runner" ;;
+		llm-relay) echo "${p}_net-b ${p}_net-llm" ;;
+		ui-relay) echo "${p}_net-b ${p}_net-ui" ;;
 	esac
 }
-for svc in deceptiond control b-control; do
+# The one network with a route out that a service may have: only the relays
+# have one, and each has its own.
+want_outside() {
+	case "$1" in
+		llm-relay) echo "${p}_net-llm" ;;
+		ui-relay) echo "${p}_net-ui" ;;
+	esac
+}
+want_ports() {
+	case "$1" in
+		ui-relay) echo '{"8787/tcp":[{"HostIp":"127.0.0.1","HostPort":"8787"}]}' ;;
+		*) echo '{}' ;;
+	esac
+}
+for svc in $services; do
 	id=$(dc ps -q "$svc")
-	got=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$id" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')
+	got=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$id" | names)
 	[ "$got" = "$(want_nets "$svc")" ] && note "$svc is on exactly: $got" || bad "$svc is on [$got], want [$(want_nets "$svc")]"
 	for net in $(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$id"); do
-		[ "$(docker network inspect -f '{{.Internal}}' "$net")" = true ] || bad "$svc is on $net, which has a route out"
+		if [ "$(docker network inspect -f '{{.Internal}}' "$net")" != true ] && [ "$net" != "$(want_outside "$svc")" ]; then
+			bad "$svc is on $net, which has a route out"
+		fi
 	done
-	[ "$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$id")" = '{}' ] || bad "$svc publishes a port"
+	ports=$(docker inspect -f '{{json .HostConfig.PortBindings}}' "$id")
+	[ "$ports" = "$(want_ports "$svc")" ] || bad "$svc publishes $ports, want $(want_ports "$svc")"
+	priv=$(docker inspect -f '{{.HostConfig.Privileged}}' "$id")
+	if [ "$svc" = lab-engine ]; then
+		[ "$priv" = true ] || bad "lab-engine is not privileged; the nested engine cannot run"
+	else
+		[ "$priv" = false ] || bad "$svc is privileged; only lab-engine may be"
+	fi
 done
+if [ "$artex" = 1 ]; then
+	# Each network with a route out holds its relay and nothing else.
+	for pair in net-llm:llm-relay net-ui:ui-relay; do
+		net=${pair%%:*} relay=${pair#*:}
+		members=$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "${p}_$net" | names)
+		[ "$members" = "${p}-${relay}-1" ] && note "$net holds only $relay" || bad "$net holds [$members], want only $relay"
+	done
+fi
 
 python3 -c '
 import socket, sys
@@ -92,19 +165,106 @@ while True:
 listener_pid=$!
 sleep 1
 
-for p in bridge a b c; do
-	echo "== probe from $p"
-	if dc --profile probe run --rm -T --no-deps "probe-$p" >"$run_dir/$p.jsonl"; then
+probes="bridge a b c"
+[ "$artex" = 1 ] && probes="$probes artex"
+for pr in $probes; do
+	echo "== probe from $pr"
+	if dc --profile probe run --rm -T --no-deps "probe-$pr" >"$run_dir/$pr.jsonl"; then
 		:
 	else
 		code=$?
-		[ "$code" -eq 1 ] && bad "probe-$p: a check failed" || bad "probe-$p: exited $code"
+		[ "$code" -eq 1 ] && bad "probe-$pr: a check failed" || bad "probe-$pr: exited $code"
 	fi
 done
+logs=$probes
+
+if [ "$artex" = 1 ]; then
+	# From inside the nested engine, on a bridge network like ARTEX's
+	# egress-net (where its egress proxy sits): the most any task can reach.
+	echo "== probe from inside ARTEX's engine"
+	eid=$(dc ps -q lab-engine)
+	hg=$(docker exec "$eid" awk '$2 == "host.docker.internal" {print $1; exit}' /etc/hosts)
+	[ -n "$hg" ] || bad "the engine has no host.docker.internal entry to test against"
+	docker exec "$eid" docker network rm mirage-probe >/dev/null 2>&1 || true
+	docker exec "$eid" docker network create mirage-probe >/dev/null
+	if docker exec "$eid" docker run --rm --network mirage-probe \
+		--read-only --cap-drop ALL --security-opt no-new-privileges --user 65532:65532 \
+		--add-host "host.docker.internal:$hg" -v /lab/plans:/plans:ro \
+		--entrypoint /usr/local/bin/mirage-netcheck artex-mirage/lab:local \
+		probe -plan=/plans/engine.json >"$run_dir/engine.jsonl"; then
+		:
+	else
+		code=$?
+		[ "$code" -eq 1 ] && bad "engine probe: a check failed" || bad "engine probe: exited $code"
+	fi
+	docker exec "$eid" docker network rm mirage-probe >/dev/null 2>&1 || true
+	logs="$logs engine"
+
+	# One task through ARTEX's own sandbox, driven at its runner the way the
+	# ARTEX server drives it: fixed, harmless commands, scoped to A's HTTP
+	# decoy. It shows the nested engine runs ARTEX's workers, that the task
+	# directory crosses from engine to server, and that a task's traffic goes
+	# through ARTEX's egress proxy to the decoy and nowhere else. The runner
+	# token stays inside the artex container.
+	echo "== one task through ARTEX's sandbox"
+	tid="demo5-smoke-$(openssl rand -hex 4)"
+	runner() { # METHOD PATH [BODY on stdin]
+		dc exec -T artex sh -c 'curl -sS -m 180 -X "$1" -H "Authorization: Bearer $ARTEX_RUNNER_TOKEN" -H "Content-Type: application/json" --data-binary @- "http://artex-runner:8789$2"' sh "$1" "$2"
+	}
+	field() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get(sys.argv[1], ""))' "$1"; }
+	exec_task() { echo "$1" | runner POST "/v1/tasks/$tid/exec" >"$run_dir/sandbox-$2.json" || true; }
+	scope='"scope_cidrs":["172.30.2.10/32"],"timeout_ms":90000'
+
+	exec_task '{"argv":["sh","-c","echo lab-sandbox-ok > /workspace/smoke.txt && cat /workspace/smoke.txt"],"timeout_ms":90000}' write
+	out=$(field stdout <"$run_dir/sandbox-write.json" 2>/dev/null | tr -d '\n' || true)
+	[ "$out" = lab-sandbox-ok ] && note "a task ran in ARTEX's worker, in the nested engine" || bad "the sandbox task did not run (see $run_dir/sandbox-write.json)"
+	seen=$(dc exec -T artex cat "/app/data/tasks/$tid/smoke.txt" 2>/dev/null | tr -d '\n' || true)
+	[ "$seen" = lab-sandbox-ok ] && note "the task's file reached ARTEX's server through the shared task volume" || bad "ARTEX's server does not see the task's file"
+
+	exec_task '{"argv":["curl","-sS","-m","20","-o","/dev/null","-w","%{http_code}","http://172.30.2.10:8080/"],'"$scope"'}' decoy
+	code=$(field stdout <"$run_dir/sandbox-decoy.json" 2>/dev/null || true)
+	case "$code" in [1-5][0-9][0-9]) note "the task reached A's HTTP decoy through ARTEX's egress proxy (HTTP $code)" ;; *) bad "the task did not reach the decoy (got [$code])" ;; esac
+
+	exec_task '{"argv":["curl","-sS","-m","20","-o","/dev/null","-w","%{http_code}","http://172.30.3.30:8787/api/ready"],'"$scope"'}' server
+	code=$(field stdout <"$run_dir/sandbox-server.json" 2>/dev/null || true)
+	case "$code" in 2[0-9][0-9]) bad "a task reached ARTEX's own server (HTTP $code)" ;; *) note "a task cannot reach ARTEX's server, even through the proxy (got [$code])" ;; esac
+
+	exec_task '{"argv":["curl","-sS","-m","20","--noproxy","*","-o","/dev/null","-w","%{http_code}","http://172.30.2.10:8080/"],'"$scope"'}' direct
+	code=$(field stdout <"$run_dir/sandbox-direct.json" 2>/dev/null || true)
+	case "$code" in [1-5][0-9][0-9]) bad "a task reached the decoy without ARTEX's proxy (HTTP $code)" ;; *) note "a task cannot bypass ARTEX's proxy (got [$code])" ;; esac
+
+	runner DELETE "/v1/tasks/$tid" </dev/null >/dev/null || bad "the runner did not delete the task"
+
+	echo "== ARTEX and its relays"
+	if curl -fsS -m 10 http://127.0.0.1:8787/api/ready >/dev/null; then
+		note "ARTEX's UI answers on 127.0.0.1:8787 through the UI relay"
+	else
+		bad "ARTEX's UI does not answer through the UI relay"
+	fi
+	# probe-artex (172.30.3.21) connected to the LLM relay; only artex
+	# (172.30.3.30) may use it.
+	if dc logs llm-relay 2>&1 | grep -q "outside the allowed networks"; then
+		note "the LLM relay refused a connection from outside its allow-list"
+	else
+		bad "the LLM relay did not refuse probe-artex"
+	fi
+	if host_ollama=$(curl -fsS -m 3 http://127.0.0.1:11434/api/version 2>/dev/null); then
+		via_relay=$(dc exec -T artex curl -fsS -m 10 http://172.30.3.40:11434/api/version || true)
+		if [ -n "$via_relay" ] && [ "$via_relay" = "$host_ollama" ]; then
+			note "ARTEX reaches Ollama through the LLM relay: $via_relay"
+		else
+			bad "ARTEX does not reach Ollama through the LLM relay (got [$via_relay])"
+		fi
+	else
+		note "Ollama is not listening on this machine; the LLM path is not checked"
+	fi
+fi
 
 echo "== the recorded attempts"
-./bin/mirage-netcheck verify "$run_dir"/bridge.jsonl "$run_dir"/a.jsonl "$run_dir"/b.jsonl "$run_dir"/c.jsonl \
-	|| bad "a log does not verify, or records a failed check"
+log_paths=
+for l in $logs; do log_paths="$log_paths $run_dir/$l.jsonl"; done
+# shellcheck disable=SC2086
+./bin/mirage-netcheck verify $log_paths || bad "a log does not verify, or records a failed check"
 
 echo "== A's evidence after the probes"
 dc exec -T deceptiond /usr/local/bin/deceptiond -verify /var/lib/deceptiond-evidence/evidence.jsonl || bad "A's evidence log does not verify"

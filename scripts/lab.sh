@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# lab.sh: run the three environments with the real ARTEX lab in B, for use.
+#
+#   scripts/lab.sh up        start it (builds the lab image, loads ARTEX's
+#                            worker images into the nested engine)
+#   scripts/lab.sh status    what is running
+#   scripts/lab.sh down      stop it; ARTEX's data and accounts are kept
+#   scripts/lab.sh destroy --yes
+#                            stop it and delete every lab volume, ARTEX's
+#                            database and accounts included
+#
+# ARTEX's UI is then on http://127.0.0.1:8787 (this machine's loopback only).
+# The ARTEX admin account and the LLM provider are set up by the operator in
+# that UI; this script creates neither.
+#
+# Secrets are synthetic, generated once into $MIRAGE_LAB_HOME/lab.env (0600)
+# and never printed. They persist because ARTEX's database keeps the password
+# it was first initialised with.
+#
+# This is the lab only: `make demo5-artex` checks the same topology, on its
+# own project with fresh volumes and secrets, and refuses while this runs.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+. scripts/lab-common.sh
+
+LAB_PROJECT=mirage-lab
+LAB_FILES="-f deploy/lab/compose.yml -f deploy/lab/compose.artex.yml"
+lab_home=${MIRAGE_LAB_HOME:-$HOME/.local/share/artex-mirage/lab}
+env_file=$lab_home/lab.env
+
+load_secrets() {
+	umask 077
+	mkdir -p "$lab_home"
+	chmod 0700 "$lab_home"
+	if [ ! -f "$env_file" ]; then
+		{
+			echo "POSTGRES_PASSWORD=$(lab_secret)"
+			echo "ARTEX_RUNNER_TOKEN=$(lab_secret)"
+			echo "MIRAGE_MCP_TOKEN=$(lab_secret)"
+			echo "MIRAGE_CONTROL_TOKEN=$(lab_secret)"
+		} >"$env_file"
+		echo "lab: generated synthetic secrets in $env_file"
+	fi
+	chmod 0600 "$env_file"
+	set -a
+	. "$env_file"
+	set +a
+}
+
+case "${1:-}" in
+up)
+	command -v docker >/dev/null 2>&1 || { echo "lab: docker is not installed" >&2; exit 2; }
+	lab_require_artex_images
+	if lab_other_running mirage-demo5; then
+		echo "lab: Demo 5 is running (project mirage-demo5); it uses the same subnets" >&2
+		exit 2
+	fi
+	load_secrets
+	lab_dc build
+	lab_dc up -d --wait lab-engine
+	lab_engine_load $ENGINE_IMAGES
+	lab_dc up -d --wait deceptiond control postgres artex-runner artex llm-relay ui-relay
+	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
+	echo "lab: create the ARTEX admin account there, and add the LLM provider in ARTEX's settings"
+	echo "lab: (Ollama: base URL http://172.30.3.40:11434, the LLM relay)"
+	;;
+status)
+	lab_dc ps
+	;;
+down)
+	load_secrets
+	lab_dc down
+	;;
+destroy)
+	[ "${2:-}" = --yes ] || { echo "lab: destroy deletes ARTEX's database and accounts; run: scripts/lab.sh destroy --yes" >&2; exit 2; }
+	load_secrets
+	lab_dc --profile probe down -v --remove-orphans
+	;;
+*)
+	sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+	exit 2
+	;;
+esac
