@@ -43,3 +43,6 @@ tr.alarmrow td:last-child { color: var(--bad); }
 .case p { margin: .3rem 0; }
 ul.checks { list-style: none; padding-left: 0; margin: .3rem 0; }
 ul.checks li { margin: .2rem 0; font-weight: normal; }
+.unverified { border: 2px dashed var(--warn); border-radius: 8px; padding: .3rem 1rem 1rem; }
+ul.tests { list-style: none; padding-left: 0; margin: .3rem 0; }
+details summary { cursor: pointer; }

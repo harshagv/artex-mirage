@@ -2,7 +2,7 @@
   "version": 1,
   "floors": {
     "github.com/harshagv/artex-mirage/cmd/deceptiond": 10.5,
-    "github.com/harshagv/artex-mirage/cmd/mirage-console": 76,
+    "github.com/harshagv/artex-mirage/cmd/mirage-console": 76.4,
     "github.com/harshagv/artex-mirage/cmd/mirage-correlate": 89.4,
     "github.com/harshagv/artex-mirage/cmd/mirage-lifecycle": 79.3,
     "github.com/harshagv/artex-mirage/cmd/mirage-netcheck": 70.7,
@@ -16,7 +16,7 @@
     "github.com/harshagv/artex-mirage/internal/attack": 94.8,
     "github.com/harshagv/artex-mirage/internal/capability": 96,
     "github.com/harshagv/artex-mirage/internal/chainlog": 90,
-    "github.com/harshagv/artex-mirage/internal/console": 93,
+    "github.com/harshagv/artex-mirage/internal/console": 93.8,
     "github.com/harshagv/artex-mirage/internal/correlate": 93.5,
     "github.com/harshagv/artex-mirage/internal/coverage": 87.1,
     "github.com/harshagv/artex-mirage/internal/emulator/ftppot": 83.7,

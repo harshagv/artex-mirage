@@ -57,6 +57,24 @@
   {{with $r.ObserverLog}}<li class="ok">✓ observer log <code>{{.Name}}</code>: {{.Records}} records, head <code>{{short .Head}}</code></li>{{end}}
 </ul>
 
+<h2>Test results from the release gate</h2>
+<div class="unverified">
+<p><strong>Unverified.</strong> These are the release gate's own files from its last run. Nothing chains or signs them, so anyone who can write the gate's directory could have changed them. Everything else on this page comes from logs that verify; this section does not. Run <code>make qa</code> to make them again. Test names and outcomes only: no test output is shown.</p>
+{{with .S.Gate}}
+<p>Directory <code>{{.Dir}}</code>: verdict <strong>{{.Verdict}}</strong>, generated {{ts .Generated}}, head <code>{{.HeadRev}}</code>{{if .Dirty}} <span class="warn">with uncommitted changes</span>{{end}} against base <code>{{.BaseRev}}</code>, suite fingerprint <code>{{.Fingerprint}}</code>. {{.Totals.Tests}} tests in {{.Totals.Packages}} packages: {{.Totals.Passed}} passed, {{.Totals.Failed}} failed, {{.Totals.Skipped}} skipped.</p>
+{{if .Disagree}}<p class="bad">The gate's two files disagree: {{range $i, $d := .Disagree}}{{if $i}}; {{end}}{{$d}}{{end}}.</p>{{end}}
+{{range .Groups}}
+<h3>{{.Name}} test results</h3>
+<p class="lede">{{.Why}}.</p>
+<table><thead><tr><th>Package</th><th>Result</th><th>Passed</th><th>Failed</th><th>Skipped</th><th>Did not finish</th><th>Tests</th></tr></thead><tbody>
+{{range .Packages}}<tr{{if not .OK}} class="alarmrow"{{end}}><td><code>{{.Path}}</code></td><td>{{if .Missing}}<span class="bad">not in the gate's run</span>{{else if .OK}}<span class="ok">passed</span>{{else if eq .Status "pass"}}<span class="bad">the run says passed, but a test in it did not</span>{{else}}<span class="bad">{{.Status}}</span>{{end}}</td>
+<td>{{.Passed}}</td><td>{{.Failed}}</td><td>{{.Skipped}}</td><td>{{.Incomplete}}</td>
+<td>{{if .Tests}}<details><summary>{{len .Tests}} test(s)</summary><ul class="tests">{{range .Tests}}<li><span class="{{if eq .Status "pass"}}ok{{else}}bad{{end}}">{{.Status}}</span> <code>{{.Name}}</code></li>{{end}}</ul></details>{{else}}—{{end}}</td></tr>{{end}}
+</tbody></table>
+{{end}}
+{{else}}{{if .S.GateErr}}<p class="bad">The gate's files could not be read: {{.S.GateErr}}</p>{{else}}<p class="muted">No gate directory was given.</p>{{end}}{{end}}
+</div>
+
 <h2>Identified vulnerabilities</h2>
 <p class="lede">This project's findings against the ARTEX lab. A real ARTEX vulnerability goes to its maintainers through a GitHub Security Advisory before anything about it is published here.</p>
 <table><thead><tr><th>Finding</th><th>Severity</th><th>Status</th><th>Component</th><th>Title (as submitted)</th><th>Updated</th></tr></thead><tbody>

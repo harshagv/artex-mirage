@@ -8,7 +8,7 @@ a new one, this project's own (`docs/P8-ADVERSARIAL-PLAN.md`, P10).
 ## What it is
 
 ```
-mirage-console -evidence E [-findings F] [-runs DIR] [-observer O [-sandbox IP,...]] [-lab-manifest M] [-listen 127.0.0.1:8790]
+mirage-console -evidence E [-findings F] [-runs DIR] [-observer O [-sandbox IP,...]] [-lab-manifest M] [-gate DIR] [-listen 127.0.0.1:8790]
 ```
 
 - **Read-only.**
@@ -149,9 +149,32 @@ This view tests ARTEX itself, as Target B: only the lab instance its manifest na
 - **Evidence integrity:** every log the page is built from, verified as it was read: evidence, findings, each run log and the observer log, with their record counts and heads. The run logs and the manifest are read and checked by the console itself, each under its own error message, before the correlation reads them again.
 - **Identified vulnerabilities:** this project's findings against the ARTEX lab. A real ARTEX vulnerability goes to its maintainers through a GitHub Security Advisory before anything about it is published here.
 
+## Part five: test results from the release gate, unverified
+
+The request lists agent permission test results and evidence integrity test results under ARTEX security testing. The tests exist, and their results are in the release gate's last run. Shown with `-gate .qa`, as the owner decided on 2026-12-11: labelled unverified.
+
+- **What is read:** `readiness.json` and `test.json` (`go test -json`) from the gate's directory. Both are bounded as they are read: 64 MiB a file, 4 MiB a line.
+- **Why it is unverified:** nothing chains or signs these files, so anyone who can write the gate's directory could have changed them.
+  - The section is marked off and says so.
+  - Everything else on the page comes from logs that verify.
+  - If the files cannot be read, only this section says so; the page stays up.
+- **What it shows:**
+  - the gate's verdict, when it ran, its head (and whether the tree had uncommitted changes), its base, its suite fingerprint and its totals;
+  - three groups, with each package's result and its tests (names and outcomes only, never output):
+    - **Agent permission:** `internal/agentauth`, `internal/capability`, `internal/teams`, `internal/mcp`;
+    - **Evidence integrity:** `internal/chainlog`, `internal/evidence`, `internal/observer`;
+    - **Scope enforcement:** `internal/scope`, `internal/labmanifest`, `internal/relay`, `internal/netcheck`.
+  - A package missing from the run is said to be missing.
+- **The two files are cross-checked.** The console counts `test.json`'s top-level tests the way the gate does, and says where `readiness.json` disagrees.
+- **`test.json` is not trusted:**
+  - a package the run says passed, but which holds a failed or unfinished test, is not shown as passed;
+  - test names are escaped;
+  - subtests are left out, as the gate's own count leaves them out.
+
+Checked live over the repository's real `.qa`. The section shows 617 tests in 48 packages, the two files agree, and every package in the three groups passed.
+
 ## Still to come
 
-- **Agent permission test results.** The request lists these under ARTEX security testing. The tests exist: `internal/agentauth`, `internal/mcp`, `internal/capability`, `internal/relay` and `internal/teams` hold the permission model and its refusals. Their results are in the release gate's test run (`.qa/test.json`). That is a file, not a verified log, so showing it needs its own decision about what the page may claim for it.
 - **More of ARTEX's side:** the intercept history and the LLM records from P9c, beside ARTEX's tasks.
 - **Live ARTEX lab data:** lab runs and observer batches from a working lab, once the ARTEX admin account and LLM provider exist.
 
@@ -206,4 +229,14 @@ Then open `http://127.0.0.1:8790/`. Stop it with Ctrl-C.
   - a bad manifest and an edited run log taking the pages down.
 - `cmd/mirage-console`: `-lab-manifest` shows the repository's real manifest.
 - 21 more mutants on the ARTEX view, all caught.
+- `internal/console` (gate):
+  - the unverified section with every package state: passed, failed, did not finish, missing, and claimed passed with a failed or unfinished test inside;
+  - hostile test names;
+  - subtests left out;
+  - files that disagree;
+  - each way the files can be unreadable, with the page staying up;
+  - both bounds;
+  - the section following a new gate run.
+- `cmd/mirage-console`: `-gate` reaches the page.
+- 21 more mutants on the gate section, all caught.
 - 22 mutants, all caught. Among them: showing `password`, counting rejected findings, dropping the Host check, accepting non-loopback listens, allowing POST, a CSP with script, writing a body on HEAD, rendering a page from a log that does not verify, and never rebuilding, and dropping a branch of a view.

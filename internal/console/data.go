@@ -41,6 +41,9 @@ type Config struct {
 	// LabManifest is the ARTEX lab manifest to hold lab runs and the
 	// observer to; optional.
 	LabManifest string
+	// Gate is the release gate's directory (readiness.json, test.json);
+	// optional, and unverified: see gate.go.
+	Gate string
 }
 
 // shownDetail is every event detail key a page may show. Anything else,
@@ -96,6 +99,9 @@ type Snapshot struct {
 	Lab       *labmanifest.Manifest
 	RunChecks []RunCheck
 	Refusals  []Refusal
+
+	Gate    *Gate  // unverified
+	GateErr string // why the gate's files could not be read
 
 	Decoys   []Decoy
 	Timeline []Event // newest first
@@ -222,6 +228,15 @@ func Build(cfg Config, now time.Time) (*Snapshot, error) {
 		s.Actions, s.Tasks, s.Verifications = Actions(fs), Ownership(fs), Verifications(fs)
 	}
 	s.Moments, s.Cases = Timeline(s), Cases(s)
+	// The gate's files are not verified, and a problem with them takes down
+	// only their own section.
+	if cfg.Gate != "" {
+		if g, err := readGate(cfg.Gate); err != nil {
+			s.GateErr = clipText(err.Error())
+		} else {
+			s.Gate = g
+		}
+	}
 
 	s.Events = n
 	for i := len(ring) - 1; i >= 0; i-- {
@@ -285,6 +300,9 @@ type cache struct {
 func (c *cache) stamp() string {
 	var b strings.Builder
 	paths := []string{c.cfg.Evidence, c.cfg.Findings, c.cfg.Observer, c.cfg.LabManifest}
+	if c.cfg.Gate != "" {
+		paths = append(paths, filepath.Join(c.cfg.Gate, "readiness.json"), filepath.Join(c.cfg.Gate, "test.json"))
+	}
 	if runs, err := runLogs(c.cfg.Runs); err == nil {
 		paths = append(paths, runs...)
 	} else {
