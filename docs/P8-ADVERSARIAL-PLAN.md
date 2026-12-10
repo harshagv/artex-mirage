@@ -242,7 +242,8 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - **Demo 5:** from inside A, attempts to reach C, to reach B's control
   surface, and to reach any public address are each refused, and each
   refusal is recorded. The test is that the attempt fails at the network
-  layer, not at a check in our code.
+  layer, not at a check in our code. **Done:** `make demo5`, see
+  `docs/P9a-LAB.md`. B is a stand-in until P9b.
 
 **P9b. The ARTEX lab.**
 - ARTEX from a pinned commit, built locally (arm64), with a generated

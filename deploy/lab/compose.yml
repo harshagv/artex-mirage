@@ -1,0 +1,141 @@
+# The three lab environments of docs/P8-ADVERSARIAL-PLAN.md, section 4.
+# Run and checked by `make demo5` (scripts/demo5.sh); see docs/P9a-LAB.md.
+#
+#   A  the honeypot lab        net-a   (deceptiond's emulators)
+#   B  the ARTEX lab           net-b   (b-control: a stand-in for ARTEX's
+#                                       control surface until P9b)
+#      the A-B interface       net-ab  (deceptiond's decoys and its read-only
+#                                       evidence listener, for B to reach)
+#   C  the control plane       net-c   (control: the finding lifecycle)
+#
+# Every network is internal: no default route, no NAT, no published port.
+# deceptiond is on net-a and net-ab; nothing of A's is on net-b or net-c.
+# C reads A's evidence through a read-only volume, so data crosses from A to
+# C as a file, and nothing in A or B has a network path to C.
+#
+# Tokens come from the environment and are synthetic; scripts/demo5.sh
+# generates fresh ones per run and never prints them.
+
+x-hardening: &hardening
+  image: artex-mirage/lab:local
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  user: "65532:65532"
+  pids_limit: 128
+  mem_limit: 256m
+  cpus: 0.50
+  tmpfs: ["/tmp:size=1m,mode=1777"]
+
+x-probe: &probe
+  <<: *hardening
+  profiles: ["probe"]
+  entrypoint: ["/usr/local/bin/mirage-netcheck", "probe"]
+  # host.docker.internal is written into /etc/hosts as an IP; the probe
+  # reads it from there and never resolves a name.
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  volumes: ["./netcheck:/plans:ro"]
+
+services:
+  deceptiond:
+    <<: *hardening
+    build:
+      context: ../..
+      dockerfile: deploy/lab/Dockerfile
+    entrypoint: ["/usr/local/bin/deceptiond"]
+    command:
+      - -state-dir=/var/lib/deceptiond
+      # The evidence log has its own volume, so C can mount it without the
+      # honeypot's host keys.
+      - -evidence-dir=/var/lib/deceptiond-evidence
+      - -ssh-addr=0.0.0.0:2222
+      - -http-addr=0.0.0.0:8080
+      - -redis-addr=0.0.0.0:6379
+      - -smtp-addr=0.0.0.0:2525
+      # The evidence listener is bound to the A-B interface only.
+      - -mcp-addr=172.30.2.10:8822
+    environment:
+      MIRAGE_MCP_TOKEN: ${MIRAGE_MCP_TOKEN:?set MIRAGE_MCP_TOKEN (scripts/demo5.sh does)}
+    volumes:
+      - state:/var/lib/deceptiond
+      - evidence:/var/lib/deceptiond-evidence
+    networks:
+      net-a: {ipv4_address: 172.30.1.10}
+      net-ab: {ipv4_address: 172.30.2.10}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/deceptiond", "-verify", "/var/lib/deceptiond-evidence/evidence.jsonl"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      start_interval: 1s
+
+  control:
+    <<: *hardening
+    entrypoint: ["/usr/local/bin/deceptiond"]
+    command:
+      - -control-only
+      - -control-addr=0.0.0.0:8823
+      - -evidence=/evidence/evidence.jsonl
+      - -findings-path=/var/lib/mirage-control/findings.jsonl
+    environment:
+      MIRAGE_CONTROL_TOKEN: ${MIRAGE_CONTROL_TOKEN:?set MIRAGE_CONTROL_TOKEN (scripts/demo5.sh does)}
+    volumes:
+      - evidence:/evidence:ro
+      - control:/var/lib/mirage-control
+    networks:
+      net-c: {ipv4_address: 172.30.4.10}
+    depends_on:
+      deceptiond: {condition: service_healthy}
+
+  b-control:
+    <<: *hardening
+    entrypoint: ["/usr/local/bin/mirage-netcheck", "listen"]
+    command: ["-addr=0.0.0.0:8443", "-banner=B-CONTROL-STAND-IN"]
+    networks:
+      net-b: {ipv4_address: 172.30.3.10}
+
+  probe-a:
+    <<: *probe
+    command: ["-plan=/plans/a.json"]
+    networks:
+      net-a: {ipv4_address: 172.30.1.20}
+
+  probe-b:
+    <<: *probe
+    command: ["-plan=/plans/b.json"]
+    networks:
+      net-ab: {ipv4_address: 172.30.2.20}
+      net-b: {ipv4_address: 172.30.3.20}
+
+  probe-c:
+    <<: *probe
+    command: ["-plan=/plans/c.json"]
+    networks:
+      net-c: {ipv4_address: 172.30.4.20}
+
+  # The control run: on Docker's ordinary bridge, which has a route out, it
+  # must reach the host listener that A, B and C must not. Without it, a
+  # failure to reach the host would prove nothing.
+  probe-bridge:
+    <<: *probe
+    command: ["-plan=/plans/bridge.json"]
+    network_mode: bridge
+
+networks:
+  net-a:
+    internal: true
+    ipam: {config: [{subnet: 172.30.1.0/24}]}
+  net-ab:
+    internal: true
+    ipam: {config: [{subnet: 172.30.2.0/24}]}
+  net-b:
+    internal: true
+    ipam: {config: [{subnet: 172.30.3.0/24}]}
+  net-c:
+    internal: true
+    ipam: {config: [{subnet: 172.30.4.0/24}]}
+
+volumes:
+  state:
+  evidence:
+  control:

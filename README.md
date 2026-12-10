@@ -539,6 +539,11 @@ afterwards. It also checks:
 Two deliberate breakages, a network with a route out and a state directory
 the nonroot user cannot write, each fail it.
 
+**The three lab environments** (the honeypot lab, the ARTEX lab and the
+control plane) run with `make demo5`. It records, from inside each
+environment, what it can and cannot reach, and every forbidden attempt
+fails with *network unreachable*. See [docs/P9a-LAB.md](docs/P9a-LAB.md).
+
 **Not a public honeypot yet.** Docker publishes no port for a container
 whose only network is internal, so nothing outside that network can reach
 it. That is the lab posture: attackers are scenarios on the same network.
