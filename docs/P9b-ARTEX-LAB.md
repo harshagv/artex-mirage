@@ -230,7 +230,91 @@ every one verified, and the sandbox task above.
 The second row is why the engine has only `net-ab`: one extra network,
 and ARTEX's tasks can reach ARTEX itself.
 
+## Part four: the lab manifest
+
+`deploy/lab/manifest.json` names the one ARTEX instance the harness may
+test (plan, section 7). It is committed and reviewed like code, and it
+pins:
+
+- the ARTEX commit, and the four image tags built from it;
+- B's own networks: `172.30.3.0/24` and `172.30.5.0/24`. A's networks are
+  not in it, so honeypot scenarios still reach A's decoys;
+- the endpoints: only `artex-web`, `172.30.3.30:8787`, ARTEX's UI and API;
+- caps that no scenario against the lab may exceed: 16 connections,
+  256 KiB sent, 120 seconds.
+
+`internal/labmanifest` refuses a manifest that does not hold together:
+- a short or upper-case commit, or an image tagged with another commit;
+- a lab network outside RFC 1918 and `fc00::/7`. Loopback is refused too:
+  an instance on loopback is this machine, not the lab;
+- an endpoint that is a hostname, or outside the lab networks;
+- a limit above the scenario engine's own ceilings;
+- an unknown field, so a misspelt limit cannot silently not apply.
+
+**What the scenario runner does with it.** Admission is decided before
+anything is written or dialled:
+
+| Scenario | No manifest | With the manifest |
+|---|---|---|
+| `artex-lab` (Category B) | refused | admitted only if every target is a manifest endpoint and its caps are within the limits |
+| `honeypot-lab` (Category A) | runs, as before | refused if a target is inside B's networks |
+
+- The manifest never widens anything. A target must still be in the
+  scope file, with every rule of `internal/scope`; the manifest narrows
+  which of those count as the lab.
+- An admitted run's first record carries the manifest's SHA-256 and the
+  ARTEX commit. The run log verifier requires both on an ARTEX lab run,
+  refuses them on any other, and refuses them on any later record.
+- `mirage-scenario replay` of a lab run needs the manifest that admitted
+  the original: against a changed lab, it would not be the same
+  experiment.
+- `mirage-scenario verify-log` prints the admission.
+- `mirage-lifecycle remediate -patch P -lab-manifest M` takes a lab
+  patch's ARTEX commit from the manifest. Until now it was given by hand
+  (`-artex-commit`, P8a). With both, they must agree.
+
+**Holding the running lab to it.** `scripts/lab.sh up` and
+`make demo5-artex` check that:
+- every image the manifest lists was built from its commit, by the
+  image's revision label;
+- `artex` and `artex-runner` run exactly those images, and the nested
+  engine holds the same worker and proxy images;
+- `artex` is at the endpoint's address.
+
+**The first Category B scenario,** `scenarios/category-b/anonymous-surface.json`,
+runs in Demo 5 from `research-b`, Team 2's position in B (`net-b` only),
+with `deploy/lab/scope-b.json`. That scope allows `GET` and `HEAD` under
+`/api/` and nothing else, and is `http_only`. Against the real lab:
+
+| Request, no session | ARTEX answered |
+|---|---|
+| `/api/ready` | 200 `{"ready":true}` |
+| `/api/health` | 200 `{"ok":true}`: no version, build or isolation mode |
+| `/api/stats` | 401 `{"error":"Unauthorized"}` |
+| `/api/tasks` | 401 `{"error":"Unauthorized"}` |
+
+No answer contained the commit. Demo 5 also runs the scenario without the
+manifest (refused, no log), and against ARTEX's database, which is put in
+a scope written for the purpose (refused: not an endpoint, nothing sent).
+
+**Breakages, each caught.** Eleven in the Go code, each failing a test:
+- admitting a target that is not an endpoint;
+- letting a honeypot scenario into B;
+- admitting without a manifest;
+- not applying the time limit;
+- a run log without its admission, or with it on a later record;
+- an endpoint outside the lab networks;
+- loopback as a lab network;
+- an image tag from another commit;
+- a replay with another manifest;
+- a hand-given commit that disagrees with the manifest.
+
+One mutant first showed up only as a test taking a second longer: with
+admission broken, the test's run tried to connect to a lab address from the
+Mac. That test now runs with its context already cancelled, so even a
+broken build cannot send a packet. A manifest naming the wrong address
+fails Demo 5 three ways: the lab check, the scenario, and the run log.
+
 ## Still to do
 
-- The lab manifest.
 - The observer's read-only adapters.

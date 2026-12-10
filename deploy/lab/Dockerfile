@@ -9,7 +9,8 @@ COPY cmd/ cmd/
 COPY internal/ internal/
 RUN go build -trimpath -ldflags="-s -w" -o /out/deceptiond ./cmd/deceptiond \
  && go build -trimpath -ldflags="-s -w" -o /out/mirage-netcheck ./cmd/mirage-netcheck \
- && go build -trimpath -ldflags="-s -w" -o /out/mirage-relay ./cmd/mirage-relay
+ && go build -trimpath -ldflags="-s -w" -o /out/mirage-relay ./cmd/mirage-relay \
+ && go build -trimpath -ldflags="-s -w" -o /out/mirage-scenario ./cmd/mirage-scenario
 # State directories exist in the image, owned by the runtime user, so an
 # empty named volume mounted on them takes that ownership (deploy/Dockerfile
 # explains the restart loop this prevents).
@@ -17,7 +18,7 @@ RUN mkdir -p /out/state/deceptiond /out/state/evidence /out/state/control \
  && chmod 0700 /out/state/deceptiond /out/state/evidence /out/state/control
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
-COPY --from=build /out/deceptiond /out/mirage-netcheck /out/mirage-relay /usr/local/bin/
+COPY --from=build /out/deceptiond /out/mirage-netcheck /out/mirage-relay /out/mirage-scenario /usr/local/bin/
 COPY --from=build --chown=65532:65532 /out/state/deceptiond /var/lib/deceptiond
 COPY --from=build --chown=65532:65532 /out/state/evidence /var/lib/deceptiond-evidence
 COPY --from=build --chown=65532:65532 /out/state/control /var/lib/mirage-control

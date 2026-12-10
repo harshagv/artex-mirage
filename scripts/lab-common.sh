@@ -49,3 +49,50 @@ lab_engine_load() {
 # lab_other_running PROJECT: true if that compose project has containers.
 # The lab and the demo use the same subnets, so only one runs at a time.
 lab_other_running() { [ -n "$(docker compose -p "$1" ps -q 2>/dev/null)" ]; }
+
+LAB_MANIFEST=deploy/lab/manifest.json
+
+# manifest_get EXPR: a value from the lab manifest, read by a Python
+# expression over m (the parsed file).
+manifest_get() { python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$LAB_MANIFEST" "$1"; }
+
+# lab_check_manifest: the running lab is the instance the manifest names.
+# Every image it lists exists here, built from its commit; artex and the
+# runner run exactly those images, and the engine holds the same worker and
+# proxy images; artex is at the manifest's endpoint. Prints each finding,
+# returns the number of mismatches.
+lab_check_manifest() {
+	local commit bad=0 key ref rev svc id got eid ip want_ip
+	commit=$(manifest_get 'm["artex_commit"]')
+	for key in $(manifest_get '" ".join(sorted(m["images"]))'); do
+		ref=$(manifest_get "m['images']['$key']")
+		rev=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref" 2>/dev/null || true)
+		if [ "$rev" = "$commit" ]; then
+			echo "lab: $ref was built from the manifest's commit"
+		else
+			echo "lab: MISMATCH: $ref was built from [$rev], the manifest pins $commit"
+			bad=$((bad + 1))
+		fi
+	done
+	for svc in artex artex-runner; do
+		id=$(lab_dc ps -q "$svc")
+		got=$(docker inspect -f '{{.Config.Image}}' "$id" 2>/dev/null || true)
+		ref=$(manifest_get "m['images']['$svc']")
+		[ "$got" = "$ref" ] || { echo "lab: MISMATCH: $svc runs [$got], the manifest names $ref"; bad=$((bad + 1)); }
+	done
+	eid=$(lab_dc ps -q lab-engine)
+	for key in artex-worker artex-egress-proxy; do
+		ref=$(manifest_get "m['images']['$key']")
+		[ "$(docker exec "$eid" docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null)" = "$(docker image inspect -f '{{.Id}}' "$ref")" ] ||
+			{ echo "lab: MISMATCH: the engine's $ref is not this machine's"; bad=$((bad + 1)); }
+	done
+	want_ip=$(manifest_get '[e["address"] for e in m["endpoints"] if e["name"] == "artex-web"][0].rsplit(":", 1)[0]')
+	ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"${LAB_PROJECT}_net-b\").IPAddress}}" "$(lab_dc ps -q artex)" 2>/dev/null || true)
+	if [ "$ip" = "$want_ip" ]; then
+		echo "lab: artex is at the manifest's endpoint address, $ip"
+	else
+		echo "lab: MISMATCH: artex is at [$ip], the manifest's endpoint is $want_ip"
+		bad=$((bad + 1))
+	fi
+	return "$bad"
+}

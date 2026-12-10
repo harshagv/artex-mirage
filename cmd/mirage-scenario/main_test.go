@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/harshagv/artex-mirage/internal/scenario"
 )
 
 const scenarioJSON = `{
@@ -129,5 +131,77 @@ func TestRefusals(t *testing.T) {
 		if _, err := os.Stat(e.path(f)); err == nil {
 			t.Errorf("%s was created by a refused command", f)
 		}
+	}
+}
+
+const manifestJSON = `{"version":1,"environment":"artex-lab","instance":"test lab","authorized_by":"test",
+ "artex_commit":"5967e8f081cbcbf94bda2bba83df7dab3eea044c","images":{"artex":"artex-lab/artex:5967e8f"},
+ "lab_networks":["172.30.3.0/24"],"endpoints":[{"name":"artex-web","address":"172.30.3.30:8787"}],
+ "limits":{"max_connections":4,"max_send_bytes":1024,"timeout_seconds":30}}`
+
+// The CLI's side of the lab manifest. Every case is refused before anything
+// is dialled: the lab's addresses are not reachable from a test.
+func TestTheLabManifest(t *testing.T) {
+	e := newEnv(t)
+	manifest := e.write(t, "manifest.json", manifestJSON)
+	// A Category B scenario naming the scope's web target, which is on
+	// loopback and so is never one of the manifest's endpoints.
+	lab := e.write(t, "lab.json", strings.NewReplacer(`"A-cli", "category": "A"`, `"B-cli", "category": "B"`,
+		`"honeypot-lab"`, `"artex-lab"`).Replace(fmt.Sprintf(scenarioJSON, 200)))
+	for name, args := range map[string][]string{
+		"no manifest":         {"run", "-scope", e.scope, "-scenario", lab, "-log", e.path("f.jsonl")},
+		"not an endpoint":     {"run", "-scope", e.scope, "-scenario", lab, "-log", e.path("g.jsonl"), "-lab-manifest", manifest},
+		"a missing manifest":  {"run", "-scope", e.scope, "-scenario", lab, "-log", e.path("h.jsonl"), "-lab-manifest", e.path("none.json")},
+		"an invalid manifest": {"run", "-scope", e.scope, "-scenario", lab, "-log", e.path("i.jsonl"), "-lab-manifest", e.write(t, "bad.json", `{"version":1}`)},
+	} {
+		code, _, stderr := mirage(args...)
+		if code != exitError {
+			t.Errorf("%s: exit %d", name, code)
+		}
+		if name == "no manifest" && !strings.Contains(stderr, "no lab manifest") {
+			t.Errorf("%s: %s", name, stderr)
+		}
+		if name == "not an endpoint" && !strings.Contains(stderr, "not an endpoint") {
+			t.Errorf("%s: %s", name, stderr)
+		}
+	}
+	for _, f := range []string{"f.jsonl", "g.jsonl", "h.jsonl", "i.jsonl"} {
+		if _, err := os.Stat(e.path(f)); err == nil {
+			t.Errorf("%s was left by a refused run", f)
+		}
+	}
+
+	// A honeypot run still needs no manifest, and runs with one.
+	pass := e.write(t, "pass.json", fmt.Sprintf(scenarioJSON, 200))
+	if code, out, stderr := mirage("run", "-scope", e.scope, "-scenario", pass, "-log", e.path("j.jsonl"), "-lab-manifest", manifest); code != exitOK {
+		t.Errorf("a honeypot run with the manifest: exit %d\n%s%s", code, out, stderr)
+	}
+}
+
+// A replay of a lab run must use the manifest that admitted the original.
+func TestALabReplayNeedsTheSameManifest(t *testing.T) {
+	e := newEnv(t)
+	manifest := e.write(t, "manifest.json", manifestJSON)
+	file := []byte(strings.NewReplacer(`"A-cli", "category": "A"`, `"B-cli", "category": "B"`,
+		`"honeypot-lab"`, `"artex-lab"`).Replace(fmt.Sprintf(scenarioJSON, 200)))
+	orig := e.path("orig.jsonl")
+	log, err := scenario.Create(orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Append(scenario.Entry{Kind: scenario.RecRunStart, RunID: "R-1", ScenarioID: "B-cli",
+		ScenarioFile: file, ScenarioSHA256: scenario.Digest(file),
+		LabManifestSHA256: strings.Repeat("0", 64), LabCommit: "5967e8f081cbcbf94bda2bba83df7dab3eea044c"}); err != nil {
+		t.Fatal(err)
+	}
+	log.Close()
+	for name, extra := range map[string][]string{"without a manifest": nil, "with another manifest": {"-lab-manifest", manifest}} {
+		args := append([]string{"replay", "-scope", e.scope, "-original", orig, "-log", e.path("r-" + strings.ReplaceAll(name, " ", "-") + ".jsonl")}, extra...)
+		if code, _, stderr := mirage(args...); code != exitError || !strings.Contains(stderr, "replay it with that manifest") {
+			t.Errorf("%s: exit %d %s", name, code, stderr)
+		}
+	}
+	if code, out, _ := mirage("verify-log", orig); code != exitOK || !strings.Contains(out, "admitted by lab manifest") {
+		t.Errorf("verify-log: %d %s", code, out)
 	}
 }

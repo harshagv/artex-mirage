@@ -66,6 +66,7 @@ trap cleanup EXIT
 
 echo "== building the lab and the host-side verifier"
 GO111MODULE=on go build -trimpath -o bin/mirage-netcheck ./cmd/mirage-netcheck
+GO111MODULE=on go build -trimpath -o bin/mirage-scenario ./cmd/mirage-scenario
 dc --profile probe down -v --remove-orphans >/dev/null 2>&1 || true
 dc build
 echo "== starting A, B's stand-in and C"
@@ -234,6 +235,48 @@ if [ "$artex" = 1 ]; then
 	case "$code" in [1-5][0-9][0-9]) bad "a task reached the decoy without ARTEX's proxy (HTTP $code)" ;; *) note "a task cannot bypass ARTEX's proxy (got [$code])" ;; esac
 
 	runner DELETE "/v1/tasks/$tid" </dev/null >/dev/null || bad "the runner did not delete the task"
+
+	echo "== the lab manifest"
+	lab_check_manifest | sed 's/^lab: /demo5: /' || bad "the running lab is not the instance the manifest names"
+
+	# Team 2's position in B. The scenario runs only with the manifest, and
+	# only against the endpoint it names; the run log records the manifest
+	# that admitted it.
+	echo "== a Category B scenario, from Team 2's position in B"
+	research() { dc --profile probe run --rm -T --no-deps -v "$PWD/$run_dir:/out" research-b "$@"; }
+	if research run -scope /lab/scope-b.json -scenario /scenarios/category-b/anonymous-surface.json \
+		-lab-manifest /lab/manifest.json -log /out/b-anonymous-surface.jsonl >"$run_dir/b-anonymous-surface.txt" 2>&1; then
+		note "B-anonymous-surface passed against the lab instance"
+	else
+		bad "B-anonymous-surface did not pass (see $run_dir/b-anonymous-surface.txt)"
+	fi
+	want=$(shasum -a 256 "$LAB_MANIFEST" | cut -d' ' -f1)
+	if ./bin/mirage-scenario verify-log "$run_dir/b-anonymous-surface.jsonl" | grep -q "admitted by lab manifest $want"; then
+		note "its run log records the manifest that admitted it (${want:0:16})"
+	else
+		bad "the run log does not record this manifest"
+	fi
+	if research run -scope /lab/scope-b.json -scenario /scenarios/category-b/anonymous-surface.json \
+		-log /out/b-no-manifest.jsonl >"$run_dir/b-no-manifest.txt" 2>&1; then
+		bad "a Category B scenario ran without the lab manifest"
+	elif grep -q "no lab manifest" "$run_dir/b-no-manifest.txt" && [ ! -e "$run_dir/b-no-manifest.jsonl" ]; then
+		note "without the manifest, the scenario is refused and nothing is written"
+	else
+		bad "the run without a manifest failed for another reason (see $run_dir/b-no-manifest.txt)"
+	fi
+	# The scope may authorise more than the manifest names: the manifest
+	# narrows it. ARTEX's database is in B, in this scope, and not the lab
+	# instance's endpoint.
+	python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["targets"].append({"name":"artex-db","address":"172.30.3.31:5432","authorized_by":"demo5"}); json.dump(s,open(sys.argv[2],"w"))' deploy/lab/scope-b.json "$run_dir/scope-db.json"
+	sed 's/"artex-web"/"artex-db"/g' scenarios/category-b/anonymous-surface.json >"$run_dir/b-db.json"
+	if research run -scope /out/scope-db.json -scenario /out/b-db.json -lab-manifest /lab/manifest.json \
+		-log /out/b-db.jsonl >"$run_dir/b-db.txt" 2>&1; then
+		bad "a scenario reached an address the manifest does not name"
+	elif grep -q "not an endpoint" "$run_dir/b-db.txt" && [ ! -e "$run_dir/b-db.jsonl" ]; then
+		note "an address in scope but not in the manifest is refused before anything is sent"
+	else
+		bad "the run against ARTEX's database failed for another reason (see $run_dir/b-db.txt)"
+	fi
 
 	echo "== ARTEX and its relays"
 	if curl -fsS -m 10 http://127.0.0.1:8787/api/ready >/dev/null; then

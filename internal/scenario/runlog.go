@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -41,6 +42,10 @@ type Entry struct {
 	ScenarioSHA256 string `json:"scenario_sha256,omitempty"`
 	ScenarioFile   []byte `json:"scenario_file,omitempty"` // the file's exact bytes
 	ReplayOf       string `json:"replay_of,omitempty"`     // the run this one replays
+	// An ARTEX lab run's admission: the lab manifest's SHA-256 and the
+	// ARTEX commit it pins. Empty for a honeypot run.
+	LabManifestSHA256 string `json:"lab_manifest_sha256,omitempty"`
+	LabCommit         string `json:"lab_commit,omitempty"`
 
 	// step, precondition
 	Step       string `json:"step,omitempty"`
@@ -174,6 +179,11 @@ func ReadLog(r io.Reader) ([]Record, error) {
 			if Digest(rec.Entry.ScenarioFile) != rec.Entry.ScenarioSHA256 {
 				return nil, errors.New("run log: the scenario file does not have the digest recorded beside it")
 			}
+			if err := checkAdmission(rec.Entry); err != nil {
+				return nil, err
+			}
+		} else if rec.Entry.LabManifestSHA256 != "" || rec.Entry.LabCommit != "" {
+			return nil, fmt.Errorf("run log record %d: only run.start records the lab manifest", want)
 		} else if rec.Entry.RunID != out[0].Entry.RunID || rec.Entry.ScenarioID != out[0].Entry.ScenarioID {
 			return nil, fmt.Errorf("run log record %d: belongs to run %s of %s, not %s of %s", want,
 				rec.Entry.RunID, rec.Entry.ScenarioID, out[0].Entry.RunID, out[0].Entry.ScenarioID)
@@ -198,4 +208,29 @@ func ReadLogFile(path string) ([]Record, error) {
 	}
 	defer f.Close()
 	return ReadLog(f)
+}
+
+var (
+	hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	hex40 = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
+
+// checkAdmission holds a run.start to its scenario's environment: an ARTEX
+// lab run records the lab manifest that admitted it and the commit that
+// manifest pins, and a honeypot run records neither.
+func checkAdmission(e Entry) error {
+	var head struct {
+		TargetEnvironment string `json:"target_environment"`
+	}
+	if err := json.Unmarshal(e.ScenarioFile, &head); err != nil {
+		return fmt.Errorf("run log: the recorded scenario file does not parse: %w", err)
+	}
+	lab := head.TargetEnvironment == EnvARTEXLab
+	switch {
+	case lab && (!hex64.MatchString(e.LabManifestSHA256) || !hex40.MatchString(e.LabCommit)):
+		return errors.New("run log: an ARTEX lab run does not record the lab manifest and commit that admitted it")
+	case !lab && (e.LabManifestSHA256 != "" || e.LabCommit != ""):
+		return errors.New("run log: a run outside the ARTEX lab records a lab manifest")
+	}
+	return nil
 }

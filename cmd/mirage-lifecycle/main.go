@@ -6,7 +6,7 @@
 //	show       -finding ID                   any role
 //	reproduce  -finding IDs -probe-run R | -scenario-run S
 //	                                         qa: TEST_REQUEST, then FINDING_VALIDATED or TEST_RESULT
-//	remediate  -finding IDs -commit-msg M -commit-files F [-patch P -artex-commit H]
+//	remediate  -finding IDs -commit-msg M -commit-files F [-patch P -lab-manifest M | -artex-commit H]
 //	                                         remediation: REMEDIATION_SUBMITTED from the commit itself
 //	verify     -finding IDs -commit-msg M -commit-files F -probe-run R | -scenario-run S | -patch P
 //	                                         qa: VERIFICATION_PASSED or VERIFICATION_FAILED
@@ -19,8 +19,10 @@
 // come from a probe run, a commit and a gate report, and say which.
 //
 // A finding against the ARTEX lab is fixed by a patch file under
-// lab/patches/, against a pinned ARTEX commit. remediate with -patch and
-// -artex-commit records the patch and its hash; verify with -patch checks
+// lab/patches/, against a pinned ARTEX commit: the one the lab manifest
+// pins (-lab-manifest, deploy/lab/manifest.json), or given by hand
+// (-artex-commit); with both, they must agree. remediate with -patch
+// records the patch and its hash; verify with -patch checks
 // that the record, the commit and the file agree. It never passes a lab
 // fix on that alone: whether the patch fixes the lab needs a run against
 // the lab, which does not exist yet (P9), so a consistent trace leaves the
@@ -40,6 +42,7 @@ import (
 	"time"
 
 	"github.com/harshagv/artex-mirage/internal/finding"
+	"github.com/harshagv/artex-mirage/internal/labmanifest"
 	"github.com/harshagv/artex-mirage/internal/mcpclient"
 	"github.com/harshagv/artex-mirage/internal/readiness"
 	"github.com/harshagv/artex-mirage/internal/teams"
@@ -86,6 +89,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		gateReport  = fl.String("gate-report", "", "qagate -report-json output")
 		patchPath   = fl.String("patch", "", "lab patch, as its path under lab/patches/ from the repository root (ARTEX lab findings)")
 		artexCommit = fl.String("artex-commit", "", "the pinned ARTEX commit the lab patch applies to, in full")
+		labManifest = fl.String("lab-manifest", "", "the ARTEX lab manifest, whose pinned commit the lab patch applies to")
 		message     = fl.String("message", "", "message type, for advance")
 		text        = fl.String("text", "", "reason or note, for advance")
 	)
@@ -132,8 +136,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if err = needs(len(findingIDs) > 0 && *commitMsg != "" && *commitFiles != "", "-finding, -commit-msg and -commit-files"); err == nil {
 			commit, err = trace.LoadCommit(*commitMsg, *commitFiles)
 		}
+		if err == nil && *labManifest != "" {
+			var m *labmanifest.Manifest
+			if m, err = labmanifest.Load(*labManifest); err == nil {
+				switch {
+				case *artexCommit == "":
+					*artexCommit = m.ARTEXCommit
+				case *artexCommit != m.ARTEXCommit:
+					err = fmt.Errorf("-artex-commit %s is not the commit the lab manifest pins (%s)", *artexCommit, m.ARTEXCommit)
+				}
+			}
+		}
 		if err == nil && (*patchPath != "") != (*artexCommit != "") {
-			err = errors.New("remediate needs -patch and -artex-commit together, for an ARTEX lab finding, or neither")
+			err = errors.New("remediate needs -patch and the ARTEX commit together (-lab-manifest or -artex-commit), for an ARTEX lab finding, or neither")
 		}
 		if err == nil && *patchPath != "" {
 			patch, err = trace.LoadPatch(*patchPath)

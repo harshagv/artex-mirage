@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "id": "B-anonymous-surface",
+  "category": "B",
+  "title": "An anonymous caller learns nothing about the ARTEX lab instance",
+  "target_environment": "artex-lab",
+  "objective": "Without a session, ARTEX's readiness and health endpoints answer, but reveal no version, build or isolation detail, and its authenticated API refuses the caller. Run from Team 2's position in B, against the lab instance the manifest names.",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "artex-web"}
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0"
+  },
+  "steps": [
+    {"id": "ready", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/ready", "headers": {"User-Agent": "${agent}"}},
+    {"id": "health", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/health", "headers": {"User-Agent": "${agent}"}},
+    {"id": "stats", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/stats", "headers": {"User-Agent": "${agent}"}},
+    {"id": "tasks", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/tasks", "headers": {"User-Agent": "${agent}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "ready", "status": 200, "why": "the instance is up and its database answers"},
+    {"step": "ready", "contains": "\"ready\":true", "why": "readiness says so"},
+    {"step": "health", "status": 200, "why": "health answers anonymous callers"},
+    {"step": "health", "contains": "\"ok\":true", "why": "and says only that it is up"},
+    {"step": "stats", "status": 401, "why": "the API needs a session"},
+    {"step": "tasks", "status": 401, "why": "the task list needs a session"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "health", "matches": "\"(version|build|isolation|latest_version)\"", "why": "an anonymous caller must not learn the version, build or isolation mode"},
+    {"step": "*", "matches": "5967e8f", "why": "no answer may reveal the commit the instance was built from"},
+    {"step": "stats", "contains": "engine_mode", "why": "refused statistics must not be served anyway"},
+    {"step": "tasks", "matches": "\"(id|title|status)\":", "why": "a refused task list must not list tasks"}
+  ],
+  "execution_permissions": {
+    "targets": ["artex-web"],
+    "protocols": ["tcp", "http"],
+    "max_connections": 6,
+    "max_send_bytes": 4096,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+  "cleanup": []
+}
