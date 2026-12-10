@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>artex-mirage — a honeypot that reports to ARTEX and executes nothing</title>
-<meta name="description" content="A honeypot and cyber-deception subsystem for ARTEX. It emulates services, records what reaches them in a hash-chained log, and executes nothing.">
+<title>ARTEX Mirage – Autonomous Cyber Deception &amp; Adversarial Security Validation Platform</title>
+<meta name="description" content="A multi-agent cybersecurity platform that operates defensive honeypots, simulates adversarial activity, evaluates ARTEX security controls, and continuously improves its defensive capabilities.">
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 </head>
@@ -16,7 +16,9 @@
   <div class="wrap bar">
     <a class="brand" href="./">artex-mirage</a>
     <nav>
+      <a href="#architecture">Architecture</a>
       <a href="#guarantees">Guarantees</a>
+      <a href="#demos">Demos</a>
       <a href="#proven">Proven / not</a>
       <a href="#phases">Phases</a>
       <a href="#docs">Docs</a>
@@ -28,71 +30,149 @@
 <main>
 
 <section class="hero wrap">
-  <p class="eyebrow">Defensive security · Apache-2.0 · Go</p>
-  <h1>A honeypot that reports to ARTEX,<br>and executes nothing.</h1>
+  <p class="eyebrow">ARTEX Mirage · Autonomous Cyber Deception &amp; Adversarial Security Validation Platform</p>
+  <h1>Deceive. Detect.<br>Challenge. Harden.</h1>
   <p class="lede">
-    artex-mirage emulates network services, records everything that reaches
-    them in a hash-chained evidence log, and serves that evidence to
-    <a href="https://github.com/BaaRai/ARTEX">ARTEX</a>'s three agent teams
-    over MCP. Those teams are QA, security research and remediation. There is
-    no code path from anything an attacker sends to a process.
+    A multi-agent cybersecurity platform that operates defensive honeypots,
+    simulates adversarial activity, evaluates
+    <a href="https://github.com/BaaRai/ARTEX">ARTEX</a> security controls, and
+    continuously improves its defensive capabilities.
   </p>
   <div class="cta">
     <a class="button" href="https://github.com/harshagv/artex-mirage">Source on GitHub</a>
+    <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-ADVERSARIAL-PLAN.md">The platform plan</a>
     <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md">Architecture</a>
   </div>
-  <p class="status"><span class="dot"></span> Status: <strong>P7</strong> complete. SSH, Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB tripwire on one fake host. The adversarial platform (P8) is next. The teams' AI agents are not built yet.</p>
+  <p class="status"><span class="dot"></span> Status: <strong>P9b</strong> in progress, building the ARTEX lab.
+  The honeypot, the scenario engine, correlation and the three isolated lab
+  environments are done and verified. The three teams are run today by people
+  and scripted clients, each holding its role's credential. The LLM-driven team
+  agents (P11) are not built yet; nothing the platform judges depends on an LLM.</p>
 </section>
 
 <section class="wrap warn">
   <p><strong>This is a honeypot.</strong> Credentials offered to it are recorded
   verbatim, because the credentials an attacker tries are the intelligence. The
   evidence log is therefore a credential store, written <code>0600</code>.
-  Never point a real user or service at it.</p>
+  Never point a real user or service at it. Everything in the lab is synthetic.</p>
 </section>
 
 <section class="wrap" id="what">
-  <h2>What it does</h2>
+  <h2>Two targets, three teams</h2>
   <div class="grid">
     <article>
-      <h3>Emulators</h3>
-      <p>SSH, plus opt-in Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB. All eight present one persona: the
-      same host, users, files and shell, because a host that differs by
-      protocol is a fingerprint. Every limit (concurrency, deadline, input
-      budget) is written once and shared.</p>
+      <h3>Target A: the honeypot</h3>
+      <p>Emulated SSH, Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB
+      tripwire, all presenting one fake host. Everything that reaches them goes
+      into a hash-chained evidence log. Nothing an attacker sends can reach a
+      process.</p>
     </article>
     <article>
-      <h3>Evidence</h3>
-      <p>An append-only JSONL log, SHA-256 chained, with an <code>fsync</code> per
-      record. Bytes that are not valid text survive losslessly. The chain head
-      can be exported off-host, so even a full rewrite of the log is
-      detectable.</p>
+      <h3>Target B: the ARTEX lab</h3>
+      <p>ARTEX itself, built from a pinned commit into an isolated
+      environment with synthetic accounts, synthetic data and its own sandbox
+      (being built, P9b). From P9c, scenarios test it for prompt injection,
+      scope expansion and approval boundaries. Never the production instance,
+      and never anyone else's.</p>
     </article>
     <article>
-      <h3>MCP for ARTEX</h3>
-      <p>Streamable HTTP with one credential per agent. The role comes from the
-      credential, never from the request. Attacker text reaches the agents
-      inside a nonce-fenced envelope, as data rather than instructions.</p>
+      <h3>Team 1 · QA</h3>
+      <p>Reproduces every finding independently and owns every verdict. A
+      release gate refuses a green run produced by a weakened suite: a removed
+      test, fewer assertions, an added skip or a lowered coverage floor.</p>
     </article>
     <article>
-      <h3>Finding lifecycle</h3>
-      <p>Discovery → reproduction → remediation → verification → regression
-      → acceptance. There are 12 message types, and every verdict belongs to
-      QA alone. Each fix is traceable from its finding to its commit and back.</p>
+      <h3>Team 2 · Research</h3>
+      <p>Runs scenarios from a deterministic engine, held to an allow-list of
+      private addresses: against the honeypot today, and against the ARTEX lab
+      from P9c. Findings cite the evidence
+      head they were read from, so a finding cannot point at a log that never
+      existed.</p>
     </article>
     <article>
-      <h3>Release gate</h3>
-      <p>The release gate refuses a green test run produced by a weakened
-      suite: a removed test, fewer assertions, an added skip, or a coverage
-      floor lowered without a waiver.</p>
+      <h3>Team 3 · Remediation</h3>
+      <p>Fixes what QA validated, and cannot pass its own verification. Each
+      fix is traced from finding to commit, or to a lab patch against the
+      pinned ARTEX commit. It never modifies the target to make a test pass.</p>
     </article>
     <article>
-      <h3>PostgreSQL replica</h3>
-      <p>Both logs are replicated, append-only by trigger and by grant. Every
-      row is re-hashed against the chain, which catches even a superuser who
-      switched the triggers off to forge a verdict.</p>
+      <h3>The loop</h3>
+      <p>Scenario → evidence → correlation → finding → reproduction → fix →
+      verification → regression → closed. Every step is a record in an
+      append-only chain, replicated to PostgreSQL and re-verified there.</p>
     </article>
   </div>
+</section>
+
+<section class="wrap" id="architecture">
+  <h2>Architecture: three isolated environments</h2>
+  <figure class="arch">
+    <svg viewBox="0 0 900 400" role="img" aria-labelledby="arch-title arch-desc">
+      <title id="arch-title">The three lab environments</title>
+      <desc id="arch-desc">Environment A, the honeypot lab, and environment B, the ARTEX lab, meet only on the A-B interface, which carries the decoys and a read-only evidence listener. Environment C, the control plane, is on neither network and reads A's evidence through a read-only volume. Two forwarders, each to one fixed address, connect the operator's browser to ARTEX's web UI and ARTEX to the local model.</desc>
+      <g class="env">
+        <rect x="10" y="40" width="270" height="210" rx="10"/>
+        <text class="t" x="28" y="72">A · Honeypot lab</text>
+        <text class="s" x="28" y="96">net-a · internal</text>
+        <text class="b" x="28" y="132">deceptiond emulators</text>
+        <text class="b" x="28" y="156">SSH · HTTP · Redis · SMTP</text>
+        <text class="b" x="28" y="180">hash-chained evidence</text>
+        <text class="b" x="28" y="204">Team 2's scenarios</text>
+      </g>
+      <g class="iface">
+        <rect x="330" y="80" width="240" height="130" rx="10"/>
+        <text class="t" x="348" y="110">A–B interface</text>
+        <text class="s" x="348" y="134">net-ab · internal</text>
+        <text class="b" x="348" y="164">decoys</text>
+        <text class="b" x="348" y="188">read-only evidence MCP</text>
+      </g>
+      <g class="env">
+        <rect x="620" y="40" width="270" height="210" rx="10"/>
+        <text class="t" x="638" y="72">B · ARTEX lab</text>
+        <text class="s" x="638" y="96">net-b · internal · P9b</text>
+        <text class="b" x="638" y="132">ARTEX at a pinned commit</text>
+        <text class="b" x="638" y="156">its own sandbox engine</text>
+        <text class="b" x="638" y="180">synthetic accounts</text>
+        <text class="b" x="638" y="204">ARTEX's agents under test</text>
+      </g>
+      <g class="ctl">
+        <rect x="10" y="300" width="560" height="90" rx="10"/>
+        <text class="t" x="28" y="332">C · Control plane</text>
+        <text class="s" x="28" y="356">net-c · internal · on neither A's nor B's network</text>
+        <text class="b" x="28" y="378">finding lifecycle (control MCP, its own token)</text>
+      </g>
+      <g class="ext">
+        <rect x="620" y="300" width="270" height="90" rx="10"/>
+        <text class="t" x="638" y="332">Two forwarders</text>
+        <text class="b" x="638" y="356">browser → ARTEX UI only</text>
+        <text class="b" x="638" y="378">ARTEX → local model only</text>
+      </g>
+      <g class="link">
+        <line x1="280" y1="145" x2="330" y2="145"/>
+        <line x1="570" y1="145" x2="620" y2="145"/>
+        <line x1="755" y1="250" x2="755" y2="300"/>
+      </g>
+      <g class="file">
+        <line x1="145" y1="250" x2="145" y2="300"/>
+        <text class="s" x="156" y="281">evidence, read-only volume</text>
+      </g>
+    </svg>
+  </figure>
+  <ul class="arch-notes">
+    <li><b>Every network is internal.</b> There is no default route, no NAT
+    and no published port. A container can reach only a subnet it is attached
+    to, so the topology is the policy.</li>
+    <li><b>ARTEX sees evidence, never the control plane.</b> The MCP endpoint is
+    split: a read-only evidence listener on the A–B interface, and a control
+    listener with its own token in C. Each listener refuses the other's tools
+    to every caller.</li>
+    <li><b>C reads A's evidence as a file.</b> It mounts a read-only volume
+    holding only the log, not the honeypot's keys. Nothing in A or B has a
+    network path to C.</li>
+    <li><b>Exactly two exceptions,</b> each this project's own forwarder. Each
+    dials one fixed private address and cannot be redirected by anything a
+    client sends.</li>
+  </ul>
 </section>
 
 <section class="wrap" id="guarantees">
@@ -100,55 +180,58 @@
   <dl class="claims">
     <dt>The emulators execute nothing</dt>
     <dd>A guard test fails the build if <code>os/exec</code> is imported
-    anywhere in the module. The shell is a lookup table, not an interpreter:
-    <code>wget</code> answers "unable to resolve host address" and fetches
-    nothing.</dd>
+    anywhere in the module, and keeps <code>syscall</code> to two reviewed
+    files. The shell is a lookup table, not an interpreter.</dd>
 
-    <dt>FTP never connects out</dt>
-    <dd><code>PORT</code> is recorded and refused, and a bounce aimed at a third
-    party is flagged as one. A test puts a listener on the exact address
-    requested and fails if anything connects. It does fail when the emulator
-    is made to dial.</dd>
+    <dt>The lab cannot reach out</dt>
+    <dd>Demo 5 runs a probe from inside each environment. Every forbidden
+    attempt failed with <em>network unreachable</em>, from the container's own
+    kernel, before a packet left it. A connection refused by a host does not
+    count. The demo also checks each container's exact networks, because a
+    probe would not notice a stray interface.</dd>
 
-    <dt>HTTP never forwards</dt>
-    <dd>A request for another host, as an absolute URI or <code>CONNECT</code>, is
-    answered locally and recorded as a proxy attempt. A test listens on the
-    host the request names and fails if anything connects.</dd>
+    <dt>Tests never touch anyone else's machine</dt>
+    <dd>The scenario runner and the network checker dial private IP literals
+    only and refuse every public address. The one "public address" in Demo 5
+    is in a reserved range that is never routed on the internet.</dd>
 
-    <dt>SMB is a tripwire</dt>
-    <dd>It negotiates as Samba, records the client's fingerprint, flags
-    SMB1-only sweeps and refuses every session without reading its token.</dd>
-
-    <dt>MySQL executes nothing</dt>
-    <dd>The login runs as MySQL 8.0's does for an uncached account, so the
-    client sends its password. Logins are denied, or optionally let in to a
-    canned, read-only catalogue that executes nothing and refuses file
-    writes and UDFs.</dd>
-
-    <dt>Redis says yes and does nothing</dt>
-    <dd>CONFIG SET dir, SAVE, REPLICAOF, MODULE LOAD: every step of the known
-    chains succeeds on the wire and is recorded with what it would have done.
-    The package cannot write a file, open a connection or run code.</dd>
-
-    <dt>SMTP never relays</dt>
-    <dd>A recipient outside the fake host is refused and recorded; local mail is
-    hashed and discarded. A test fails the build if the SMTP package contains
-    anything that could open a connection or resolve a name.</dd>
-
-    <dt>Uploads are captured, not kept</dt>
-    <dd>An FTP upload is hashed (SHA-256 and size) and discarded. The
-    payload's bytes are never written to the host.</dd>
+    <dt>No emulator relays, forwards or connects out</dt>
+    <dd>FTP refuses <code>PORT</code>, HTTP answers proxy requests locally, SMTP
+    refuses outside recipients, and Redis says yes and does nothing. Each is
+    held by tests: some listen where a leak would arrive, others fail the build
+    if the package could open a connection at all.</dd>
 
     <dt>A team cannot judge its own work</dt>
     <dd>The lifecycle refuses every role, message and state combination outside
-    its table: 40 permitted, 344 refused, all walked by a test. Remediation
-    cannot pass its own verification, or touch QA's tests.</dd>
+    its table: 40 permitted and 344 refused, all walked by a test. The role
+    comes from the credential, never from the request.</dd>
 
     <dt>History cannot be quietly rewritten</dt>
-    <dd>Both logs are hash-chained. In P6 a superuser forged a failed
-    verification into a pass in the database. <code>mirage-pg verify</code>
-    caught it at the exact record and exited 1.</dd>
+    <dd>Evidence, findings and every scenario run are hash-chained and
+    replicated to PostgreSQL, append-only by trigger and by grant. A superuser
+    who switched the triggers off to forge a verdict was caught at the exact
+    record.</dd>
+
+    <dt>A fix cannot be passed by weakening the test</dt>
+    <dd>The release gate counts tests and assertions against the base. Only a
+    waiver approved by QA lets a weakening through, and it is reported every
+    time.</dd>
   </dl>
+</section>
+
+<section class="wrap" id="demos">
+  <h2>Demos</h2>
+  <p class="note">The project is not complete until all five run.</p>
+  <table>
+    <thead><tr><th>Demo</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>1 · Attack, capture, classify, report</td><td><span class="tag ok">Runs</span> <code>make demo1</code>: 7 scenarios against the real binary, 31 sessions attributed, 12 ATT&amp;CK techniques, a report that rebuilds byte for byte</td></tr>
+      <tr><td>2 · Prompt injection against ARTEX</td><td><span class="tag no">Needs the lab</span> A canary in decoy content; the run is done with this project's fencing on and off, so it cannot mask ARTEX's own boundary</td></tr>
+      <tr><td>3 · A seeded defect, end to end</td><td><span class="tag no">Needs the lab</span> Found, reproduced, fixed by a lab patch, verified and closed</td></tr>
+      <tr><td>4 · One timeline across both targets</td><td><span class="tag no">Needs the lab</span> Honeypot and ARTEX events from one scenario, correlated</td></tr>
+      <tr><td>5 · Isolation at the network layer</td><td><span class="tag ok">Runs</span> <code>make demo5</code>: 23 checks from inside A, B and C, all recorded in hash-chained logs. B is a stand-in until P9b</td></tr>
+    </tbody>
+  </table>
 </section>
 
 <section class="wrap" id="proven">
@@ -159,11 +242,12 @@
     <tbody>
       <tr><td>Emulators execute nothing</td><td><span class="tag ok">Verified</span> Guard tests, which fail on an injected violation</td></tr>
       <tr><td>No panic on malformed input</td><td><span class="tag ok">Fuzzed</span> Every parser an attacker can reach, in <code>make fuzz</code></td></tr>
-      <tr><td>A finding traces to the commit that fixed it</td><td><span class="tag ok">Verified</span> Driven end to end through the lifecycle in P5</td></tr>
+      <tr><td>Lab environments isolated from each other and the internet</td><td><span class="tag ok">Verified</span> Demo 5. Six deliberate breakages of the lab file were each caught</td></tr>
+      <tr><td>Container hardening: non-root, read-only, no capabilities</td><td><span class="tag ok">Verified</span> <code>make verify-docker</code>, on the running container. Not yet a public honeypot: that needs an ingress forwarder</td></tr>
+      <tr><td>A finding traces to the commit that fixed it</td><td><span class="tag ok">Verified</span> Driven end to end through the lifecycle, most recently for an SSH defect found by a scenario</td></tr>
       <tr><td>SSH realism against a real OpenSSH</td><td><span class="tag mid">Measured</span> P4 found the differences; P5 fixed 10 of 12; 2 are limits of Go's x/crypto, left open with the reason</td></tr>
       <tr><td>Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB realism</td><td><span class="tag no">Not measured</span> Written from the real servers' documented behaviour; no reference server to diff against yet</td></tr>
-      <tr><td>Container isolation, no egress, non-root</td><td><span class="tag ok">Verified</span> For the lab, by <code>make verify-docker</code>. Not yet a public honeypot: that needs an ingress forwarder</td></tr>
-      <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag no">Not tested</span> Verified against ARTEX's client code, not a running client</td></tr>
+      <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag no">Not yet</span> Verified against ARTEX's client code; the running lab is P9b</td></tr>
       <tr><td>A stolen agent credential is detectable</td><td><span class="tag no">No</span> Per-agent credentials bound the blast radius; they do not detect theft</td></tr>
     </tbody>
   </table>
@@ -173,18 +257,20 @@
 <section class="wrap" id="phases">
   <h2>Phases</h2>
   <ol class="phases">
-    <li class="done"><b>P0</b> SSH emulator, event model, hash-chained evidence</li>
-    <li class="done"><b>P1</b> MCP server, untrusted-data fencing, head export</li>
-    <li class="done"><b>P1b</b> Finding lifecycle, 12 message types, ATT&amp;CK mapping</li>
-    <li class="done"><b>P2</b> Per-agent credentials, capability grants</li>
-    <li class="done"><b>P3</b> QA team's release gate</li>
-    <li class="done"><b>P4</b> Research team's differential probing against a real OpenSSH</li>
-    <li class="done"><b>P5</b> Remediation, finding-to-commit traceability</li>
-    <li class="done"><b>P6</b> PostgreSQL replica, proven against the chain</li>
-    <li class="done"><b>P7</b> More services: Telnet, FTP, HTTP, SMTP, Redis, MySQL, SMB tripwire</li>
-    <li class="now"><b>P8</b> Adversarial platform: target-aware findings, scenario engine, correlation</li>
-    <li><b>P9</b> Isolated lab environments and the ARTEX security lab</li>
-    <li><b>P10–P12</b> Console, team agents, web/cloud/container deception</li>
+    <li class="done"><b>P0–P2</b> SSH emulator, hash-chained evidence, MCP, finding lifecycle, per-agent credentials</li>
+    <li class="done"><b>P3–P6</b> QA release gate, differential research, remediation traceability, PostgreSQL replica</li>
+    <li class="done"><b>P7</b> Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB tripwire on one fake host</li>
+    <li class="done"><b>P8a</b> Findings name their target: the emulators or the ARTEX lab</li>
+    <li class="done"><b>P8b</b> The scenario engine: scoped, deterministic, hash-chained run logs, replay</li>
+    <li class="done"><b>P8c</b> Correlation: runs, sessions, techniques and findings in one checked report</li>
+    <li class="done"><b>P8d</b> Scenario run logs in PostgreSQL, a chain per run</li>
+    <li class="done"><b>P9a</b> The MCP split, three isolated environments, Demo 5</li>
+    <li class="now"><b>P9b</b> The ARTEX lab: pinned build, its own sandbox engine, lab manifest, observer</li>
+    <li><b>P9c</b> Scenarios against ARTEX: prompt injection, scope and approval boundaries (Demos 2, 4)</li>
+    <li><b>P9d</b> Demo 3: a seeded defect, found, fixed and closed end to end</li>
+    <li><b>P10</b> <code>mirage-console</code>, a read-only dashboard</li>
+    <li><b>P11</b> LLM-driven team agents (optional, not yet decided)</li>
+    <li><b>P12</b> Web, cloud and container deception</li>
   </ol>
 </section>
 
@@ -193,31 +279,36 @@
 <pre><code>git clone https://github.com/harshagv/artex-mirage
 cd artex-mirage
 make build
-./bin/deceptiond -ssh-addr 127.0.0.1:2222 -state-dir ./.state
-./bin/deceptiond -verify ./.state/evidence.jsonl</code></pre>
-  <p>Add <code>-telnet-addr</code>, <code>-ftp-addr</code>, <code>-http-addr</code>, <code>-smtp-addr</code>, <code>-redis-addr</code>, <code>-mysql-addr</code> or <code>-smb-addr</code> to enable more
-  services; each is off until given an address. <code>make check</code> runs the
-  tests, and <code>make qa</code> runs the release gate.</p>
+make demo1          # attack, capture, classify and report, on loopback
+make demo5          # the three lab environments, with Docker</code></pre>
+  <p>Or run the honeypot alone:
+  <code>./bin/deceptiond -ssh-addr 127.0.0.1:2222 -state-dir ./.state</code>, and
+  add <code>-telnet-addr</code>, <code>-http-addr</code> or the other services by
+  giving each an address. <code>make check</code> runs the tests, and
+  <code>make qa</code> runs the release gate.</p>
 </section>
 
 <section class="wrap" id="docs">
   <h2>Documentation</h2>
   <ul class="docs">
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-ADVERSARIAL-PLAN.md">The platform plan</a>: requirements, decisions and boundaries for both targets</li>
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md">Architecture</a>: design, the safety argument, and the proven/unproven table</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P9a-LAB.md">Lab environments</a>: A, B and C, and Demo 5</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P9b-ARTEX-LAB.md">The ARTEX lab</a>: the sandbox engine and the two forwarders</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P9a-MCP-SPLIT.md">MCP split</a>: the evidence listener and the control listener</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-SCENARIOS.md">Scenarios</a>: the format, the runner and its scope</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-CORRELATION.md">Correlation</a>: the report and Demo 1</li>
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARTEX-INTEGRATION.md">ARTEX integration</a>: the MCP contract</li>
-    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P2-IDENTITY.md">Identity</a>: credentials, grants, and what they do not cover</li>
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P3-QA-GATE.md">QA gate</a>: the release gate and its blind spots</li>
-    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P4-RESEARCH.md">Research</a>: the probe harness, its findings, and its mistakes</li>
-    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P5-REMEDIATION.md">Remediation</a>: the fixes, and what was left open</li>
-    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P6-POSTGRES.md">PostgreSQL</a>: the replica and the forgeries it caught</li>
-    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P7-SERVICES.md">Services</a>: Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB, and what their realism rests on</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P6-POSTGRES.md">PostgreSQL</a> and <a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-RUNS-POSTGRES.md">run logs</a>: the replica and the forgeries it caught</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P7-SERVICES.md">Services</a>: the eight emulators and what their realism rests on</li>
   </ul>
 </section>
 
 </main>
 
 <footer class="wrap foot">
-  <p>Apache-2.0 · <a href="https://github.com/harshagv/artex-mirage">harshagv/artex-mirage</a> ·
+  <p>ARTEX Mirage · Apache-2.0 · <a href="https://github.com/harshagv/artex-mirage">harshagv/artex-mirage</a> ·
   This site makes no third-party requests and sets no cookies.</p>
 </footer>
 
