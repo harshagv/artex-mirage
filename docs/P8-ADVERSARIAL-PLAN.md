@@ -233,7 +233,12 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - The MCP split into a read-only evidence listener and a control listener.
   **Done ahead of the runtime** (it needs none): see `docs/P9a-MCP-SPLIT.md`.
 - Compose definitions for A, B and C, with the network rules above.
-- `deploy/` is finally run.
+- `deploy/` is finally run. **Done:** `make verify-docker` passes. Its
+  first run found that the evidence volume was root-owned, so the container
+  restart-looped. It also found that a container on an internal network can
+  have no published port. The owner decided (2026-12-10): lab first, with
+  attackers on A's network, and an ingress forwarder that keeps attacker
+  addresses in a later phase.
 - **Demo 5:** from inside A, attempts to reach C, to reach B's control
   surface, and to reach any public address are each refused, and each
   refusal is recorded. The test is that the attempt fails at the network

@@ -162,7 +162,7 @@
       <tr><td>A finding traces to the commit that fixed it</td><td><span class="tag ok">Verified</span> Driven end to end through the lifecycle in P5</td></tr>
       <tr><td>SSH realism against a real OpenSSH</td><td><span class="tag mid">Measured</span> P4 found the differences; P5 fixed 10 of 12; 2 are limits of Go's x/crypto, left open with the reason</td></tr>
       <tr><td>Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB realism</td><td><span class="tag no">Not measured</span> Written from the real servers' documented behaviour; no reference server to diff against yet</td></tr>
-      <tr><td>Container isolation, no egress, non-root</td><td><span class="tag no">Unverified</span> Designed in <code>deploy/</code>, never run</td></tr>
+      <tr><td>Container isolation, no egress, non-root</td><td><span class="tag ok">Verified</span> For the lab, by <code>make verify-docker</code>. Not yet a public honeypot: that needs an ingress forwarder</td></tr>
       <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag no">Not tested</span> Verified against ARTEX's client code, not a running client</td></tr>
       <tr><td>A stolen agent credential is detectable</td><td><span class="tag no">No</span> Per-agent credentials bound the blast radius; they do not detect theft</td></tr>
     </tbody>
