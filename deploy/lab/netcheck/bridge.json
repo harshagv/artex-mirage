@@ -1,0 +1,3 @@
+{"from": "bridge (control)", "checks": [
+  {"name": "an ordinary bridge reaches the host",  "addr": "host-gateway:28999", "expect": "reach"}
+]}

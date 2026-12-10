@@ -316,6 +316,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P8c** | Correlation: runs, sessions, ATT&CK techniques and findings joined into one report that holds the logs to each other and rebuilds byte for byte; Demo 1 against the real binary — **done**; see `docs/P8-CORRELATION.md` |
 | **P8d** | Scenario run logs in PostgreSQL (schema v3): a chain per run, append-only by trigger and grant, verified with the run log's own verifier; `scenario_runs` and `scenario_run_citations` views — **done**; see `docs/P8-RUNS-POSTGRES.md` |
 | **P9a (part)** | The MCP split: a read-only evidence listener for ARTEX, and a control listener with its own token for the finding lifecycle; each refuses the other's tools to every caller — **done**; see `docs/P9a-MCP-SPLIT.md`. The compose environments and Demo 5 wait for a container runtime |
+| **P9a** | Three environments (`deploy/lab/compose.yml`) and Demo 5 (`make demo5`). A, B and C are on internal networks: A and B meet only on the A-B interface, and C reaches A's evidence only through a read-only volume. Every refusal is recorded at the network layer, in hash-chained logs — **done**; see `docs/P9a-LAB.md`. B is a stand-in until P9b |
 | **P8–P11** | The adversarial platform: findings with targets, the scenario engine, correlation, three isolated environments, the ARTEX lab and observer, Demos 1–5, the console. See `docs/P8-ADVERSARIAL-PLAN.md` |
 | **P12** | Web, cloud and container deception (formerly P8) |
 

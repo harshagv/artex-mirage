@@ -78,6 +78,7 @@ func run() error {
 		smbAddr     = flag.String("smb-addr", "", "listen address for the SMB tripwire (empty disables it), e.g. 0.0.0.0:445; it negotiates as Samba 4.15 and refuses every session")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
+		evidenceDir = flag.String("evidence-dir", "", "directory for the evidence log alone (default: -state-dir); lets the log be shared, read only, without the host keys")
 		hostname    = flag.String("hostname", "srv-prod-01", "hostname the synthetic shell presents")
 		acceptAfter = flag.Int("accept-after", 3, "accept authentication after this many failed attempts (0 never accepts)")
 		creds       = flag.String("accept-creds", "", "comma-separated user:password pairs accepted immediately")
@@ -86,6 +87,8 @@ func run() error {
 		headFile    = flag.String("head-file", "", "path to export the evidence chain head to (empty disables it); keep it off-host to detect a rewrite")
 		findingsLog = flag.String("findings-path", "", "path to the finding log, served on -control-addr only (empty disables the finding tools)")
 		verifyLog   = flag.String("verify", "", "verify an existing evidence log and exit")
+		controlOnly = flag.Bool("control-only", false, "run the MCP control listener alone: no emulator, no evidence listener, the evidence log read only; takes only -control-addr, -evidence, -findings-path and -agents-file")
+		evidenceIn  = flag.String("evidence", "", "with -control-only: the evidence log to read (never written)")
 		checkHead   = flag.String("check-head", "", "with -verify: also check the log against this exported head")
 
 		agentsFile  = flag.String("agents-file", "", "path to the per-agent credential registry; without it only the deployment token exists, and it carries the operator role alone")
@@ -114,6 +117,21 @@ func run() error {
 	// serving traffic is not something to do by accident.
 	if *addAgent != "" || *listAgents || *rotateAgent != "" || *revokeAgent != "" {
 		return manageAgents(*agentsFile, *addAgent, *agentNote, *listAgents, *rotateAgent, *revokeAgent)
+	}
+
+	var set []string
+	flag.Visit(func(f *flag.Flag) { set = append(set, f.Name) })
+	if *controlOnly {
+		c := controlOnlyConfig{controlAddr: *controlAddr, evidencePath: *evidenceIn, findingsPath: *findingsLog, agentsFile: *agentsFile}
+		if err := checkControlOnly(set, c); err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runControlOnly(ctx, c, logger)
+	}
+	if *evidenceIn != "" {
+		return errors.New("-evidence only applies with -control-only; the emulators write to -state-dir")
 	}
 
 	// Verification is a separate mode so an operator can check a log without
@@ -147,7 +165,14 @@ func run() error {
 		return fmt.Errorf("create state dir: %w", err)
 	}
 
-	logPath := filepath.Join(*stateDir, "evidence.jsonl")
+	logDir := *stateDir
+	if *evidenceDir != "" {
+		if err := os.MkdirAll(*evidenceDir, 0o700); err != nil {
+			return fmt.Errorf("create evidence dir: %w", err)
+		}
+		logDir = *evidenceDir
+	}
+	logPath := filepath.Join(logDir, "evidence.jsonl")
 	store, err := evidence.Open(logPath)
 	if err != nil {
 		return err

@@ -159,3 +159,29 @@ func TestTheListenersDeceptiondBuilds(t *testing.T) {
 		t.Errorf("an empty plan: %v %v %v", e, c, err)
 	}
 }
+
+func TestControlOnlyTakesOnlyItsFlags(t *testing.T) {
+	full := controlOnlyConfig{controlAddr: "0.0.0.0:8823", evidencePath: "/e/evidence.jsonl", findingsPath: "/f/findings.jsonl"}
+	ok := []string{"control-only", "control-addr", "evidence", "findings-path"}
+	if err := checkControlOnly(ok, full); err != nil {
+		t.Errorf("a full control-only invocation: %v", err)
+	}
+	if err := checkControlOnly(append(ok, "agents-file"), full); err != nil {
+		t.Errorf("with an agents file: %v", err)
+	}
+	for _, extra := range []string{"ssh-addr", "mcp-addr", "state-dir", "http-addr", "accept-creds", "head-file"} {
+		err := checkControlOnly(append(ok, extra), full)
+		if err == nil || !strings.Contains(err.Error(), "-"+extra) {
+			t.Errorf("-control-only with -%s: %v", extra, err)
+		}
+	}
+	for name, c := range map[string]controlOnlyConfig{
+		"no control address": {evidencePath: "e", findingsPath: "f"},
+		"no evidence":        {controlAddr: "a", findingsPath: "f"},
+		"no findings":        {controlAddr: "a", evidencePath: "e"},
+	} {
+		if err := checkControlOnly(ok, c); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

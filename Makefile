@@ -29,7 +29,7 @@ QA_OUT  ?= .qa
 # or operator agent, or human:<name>.
 QA_AGENTS ?=
 
-.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit demo1
+.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit demo1 demo5
 
 ## fmt, vet and test: the pre-commit gate
 check: fmt vet test
@@ -123,6 +123,7 @@ build:
 	$(GO) build -trimpath -o bin/mirage-pg ./cmd/mirage-pg
 	$(GO) build -trimpath -o bin/mirage-scenario ./cmd/mirage-scenario
 	$(GO) build -trimpath -o bin/mirage-correlate ./cmd/mirage-correlate
+	$(GO) build -trimpath -o bin/mirage-netcheck ./cmd/mirage-netcheck
 
 ## Team 1's release gate: run the suite, then judge it. Exits 0 READY,
 ## 1 NOT_READY, 2 if the gate itself could not run -- that is qagate's status.
@@ -184,3 +185,9 @@ verify-docker:
 ## against the real deceptiond on loopback (scripts/demo1.sh).
 demo1: build
 	scripts/demo1.sh $(DEMO1_DIR)
+
+## Demo 5: the three lab environments (deploy/lab/compose.yml) and what each
+## can and cannot reach, recorded from inside each (scripts/demo5.sh).
+## Needs Docker. DEMO5_KEEP=1 leaves the lab running afterwards.
+demo5:
+	scripts/demo5.sh
