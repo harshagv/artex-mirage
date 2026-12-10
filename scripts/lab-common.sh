@@ -96,3 +96,13 @@ lab_check_manifest() {
 	fi
 	return "$bad"
 }
+
+# lab_observer_grants: create or reset the observer's role in ARTEX's
+# database, with SELECT on the observed columns only. The script comes from
+# the lab image (`mirage-observer grants`); the password goes to psql through
+# the environment (docker exec -e NAME copies it from this one), never on a
+# command line. Run after artex is healthy: ARTEX creates its tables.
+lab_observer_grants() {
+	docker run --rm --network none --entrypoint /usr/local/bin/mirage-observer artex-mirage/lab:local grants |
+		docker exec -i -e MIRAGE_OBSERVER_DB_PASSWORD "$(lab_dc ps -q postgres)" psql -X -q -U artex -d artex -f - >/dev/null
+}

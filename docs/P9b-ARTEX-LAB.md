@@ -315,6 +315,151 @@ Mac. That test now runs with its context already cancelled, so even a
 broken build cannot send a packet. A manifest naming the wrong address
 fails Demo 5 three ways: the lab check, the scenario, and the run log.
 
+## Part five: the observer reads ARTEX's database
+
+The plan's rule is that the observer reads ARTEX's own records and never
+asks ARTEX. It also says:
+- the observer's log is written in C;
+- C has no route to B.
+
+So the observer is two processes, with a volume between them, as A's
+evidence already reaches C (`internal/observer`, `cmd/mirage-observer`).
+
+| | Where | Network | Reads | Writes |
+|---|---|---|---|---|
+| `observer-collect` | B | `net-b` only (172.30.3.23) | ARTEX's PostgreSQL, as `mirage_observer` | the spool volume |
+| `observer` | C | **none** | the spool, read-only | the observer log |
+
+ARTEX, its runner and the nested engine mount neither volume.
+
+**What is read.** `observer.Sources` is the one list of what is observed.
+The grants, the collector's queries and the observer's validation are all
+generated from it:
+
+| Table | Columns | Why |
+|---|---|---|
+| `tasks` | id, name, status, exploration_id, timeout_seconds, created/completed/deleted_at | which tasks exist, and their state |
+| `findings` | id, task_id, node_id, vulnclass, name, severity, status, verification_status, poe_level, worker, created_at | what ARTEX reported, and its disposition |
+| `exploration_nodes`, `exploration_edges` | ids, kind, state, origin, owner, rel, times | the exploration graph |
+| `activity` | ids, worker, kind, tool, tool_use_id, is_error, tokens, created_at | which worker called which tool |
+| `tool_usage`, `llm_usage` | ids, tool/agent keys, model, latency, tokens, status | resource usage |
+
+The observer records what ARTEX did, not what it said. The free text that
+agents write is not read: a finding's summary, evidence and report, an
+activity's detail, a node's payload. Session identifiers and LLM profile
+names are not read either. No table of accounts, sessions, LLM profiles,
+settings or task credentials is read.
+
+**The role.** `mirage-observer grants` prints a psql script, which the lab
+pipes into ARTEX's PostgreSQL after ARTEX has created its tables:
+- It creates `mirage_observer`: LOGIN, no other attribute, 4 connections,
+  read-only transactions by default, a 15 s statement timeout. Its password
+  is a fourth lab secret, `MIRAGE_OBSERVER_DB_PASSWORD`, read by psql's
+  `\getenv`, so it is never on a command line.
+- It first takes away anything else the role was given: other roles'
+  memberships, and database, schema, table, sequence and column
+  privileges. It then grants SELECT on the observed columns only. It is
+  idempotent, and runs at every `lab.sh up`.
+- A column that does not exist fails the GRANT. So the grant applying in
+  the lab proves every observed column exists in ARTEX at the pinned
+  commit.
+
+**The collector refuses more than that.** Before every pass, `Check` asks
+PostgreSQL what the role can do. It refuses, and the collector stops, if:
+- the role is not `mirage_observer`;
+- it has any attribute beyond LOGIN, or belongs to any role;
+- it does not default to read-only;
+- it holds any whole-table, sequence, schema-CREATE or database-CREATE
+  privilege, including through PUBLIC;
+- it holds any column privilege beyond SELECT on the observed columns;
+- it lacks one of them.
+
+A refused pass writes nothing.
+
+**A pass** reads every source in one REPEATABLE READ, READ ONLY
+transaction, with text formats fixed (UTC, ISO dates). It then writes a
+batch of what changed:
+- **Snapshot tables** (tasks, findings, the graph): each row is compared by
+  digest with the last pass, so changes and deletions are seen. There is a
+  cap of 10,000 rows. Past it, the batch says so, and no deletion is
+  inferred.
+- **Appended tables** (activity, tool_usage, llm_usage): rows above the
+  highest id seen, less a lookback of 512 ids for rows that committed out
+  of id order. Each row is written once.
+- Values are cut to 1 KiB at a UTF-8 boundary, and the cut is recorded.
+- Batches are written atomically and numbered after both the state and the
+  spool. A batch written before a crash keeps its number, and its rows come
+  again in the next one, which the observer ignores.
+
+**The observer** treats the spool as untrusted input. A batch must be:
+- a regular file, not a link, of at most 8 MiB;
+- strict JSON with no unknown field;
+- numbered as its name says;
+- made of known sources, keys that match their fields, and exactly the
+  observed columns with valid UTF-8 within the size limit.
+
+Otherwise it is recorded as `refused`, and none of its rows are recorded.
+Missing batches are recorded as a `gap`. A row identical to the one already
+held for its key is not recorded again.
+
+The log is a hash chain, with the same primitive as every other log here.
+It records:
+- `observer.start`: the lab manifest's digest, the ARTEX commit, and the
+  digest of `Sources`;
+- `row`, `batch`, `gap` and `refused`.
+
+A batch's rows come before its `batch` record, so a restart resumes after
+the last whole batch. `mirage-observer verify-log` verifies the log and
+summarises it. A log that does not verify is not written to.
+
+**Run.** `scripts/lab.sh up` adds the secret to an existing `lab.env`,
+applies the grants and starts both services. They stop on SIGINT, their
+stop signal: `syscall` is not imported, so SIGTERM is not handled. Each
+finishes the record it is writing. Restarted, the observer verifies its log
+and appends a second start. Checked: up, down, up, stop; both exited 0.
+
+**Demo 5 with ARTEX** checks the observer against the real ARTEX:
+- the grants apply to ARTEX's own schema;
+- as `mirage_observer`:
+  - reading `findings.id` works;
+  - these are refused: users, user_sessions, llm_profiles,
+    task_credentials and settings; findings.report, activity.detail and
+    exploration_nodes.payload; an UPDATE; a CREATE TABLE;
+- the collector's check passes;
+- with SELECT on `findings.report` added, the collector refuses to run, and
+  after the grants run again it runs;
+- the observer's log verifies under this manifest;
+- the observer runs with network mode `none`;
+- `artex`, `artex-runner` and `lab-engine` mount neither observer volume.
+
+In a fresh lab, ARTEX has run no task, so the live pass writes no batch.
+The row path is proven by the package tests, which run against a real
+PostgreSQL with ARTEX's tables, the columns never to be read, and tables
+never to be seen (`internal/observer/testdata`). Rows will flow in the lab
+once the operator runs a task in ARTEX (P9c).
+
+**Breakages, each caught.** Sixteen in the code, each failing a test:
+- not checking extra column grants, whole-table privileges, memberships,
+  or the read-only default;
+- a pass that skips the check;
+- no deletions, no lookback, no truncation;
+- following a link in the spool;
+- no deduplication;
+- no gaps;
+- recording a refused batch's rows;
+- a grant script that leaves memberships;
+- resuming without the batch marks;
+- a collector host outside the lab;
+- not checking a row's digest when the log is read.
+
+Two lessons came from them:
+- A field check in the batch validator turned out to be unreachable, since
+  the earlier checks already imply it, so it was removed.
+- With the lab check broken, the collector's test tried to connect to
+  addresses outside the lab, as in part four. That test now runs on a
+  cancelled context.
+
 ## Still to do
 
-- The observer's read-only adapters.
+- The intercept history (ARTEX's `traffic` store) and `llmrec` captures:
+  P9c, with the first scenarios that make ARTEX run tasks.

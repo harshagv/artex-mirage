@@ -257,7 +257,11 @@ logs, and views that put a run's cited evidence beside the evidence table.
   Category B scenario runs against the lab through it in Demo 5. See
   `docs/P9b-ARTEX-LAB.md`, part four.
 - The observer's ARTEX adapters: the intercept history, read-only database
-  views of the graphs and findings, activity, and resource usage.
+  views of the graphs and findings, activity, and resource usage. **Done
+  for the database:** `internal/observer`, a collector in B and an
+  observer in C with no network (`docs/P9b-ARTEX-LAB.md`, part five). The
+  intercept history and `llmrec` captures move to P9c, with the scenarios
+  that make ARTEX run tasks.
 
 ### Stage 3: needs the lab and an LLM provider for ARTEX's agents
 
