@@ -271,6 +271,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | `cmd/deceptiond` is covered by tests | **No** — 0 of 211 statements under `go test`. It is verified end-to-end against the running binary in every phase, which the gate cannot see |
 | A stolen agent credential is detectable | **No** — it is indistinguishable from the agent it was issued to. Per-agent credentials bound the blast radius; they do not detect theft. Mitigation is rotation |
 | The ATT&CK mapping resolves against ARTEX's corpus | **Verified when `ARTEX_ATTACK_JSON` is set** — ID *and* technique name, because an ID resolving to the wrong technique is the failure that survives silently. The test skips loudly without the corpus |
+| Scenario run logs persist in PostgreSQL | **Verified against a real PostgreSQL 17** — the accept-after fix's three runs (54 records) replicated and verified with the run log's own verifier; a run synced against a different evidence log has every citation flagged by `scenario_run_citations`. 16 mutants, all caught. See `docs/P8-RUNS-POSTGRES.md` |
 | Findings and evidence persist in PostgreSQL | **Verified against a real PostgreSQL 17** — the P5 audit trail replicated and verified (1,145 + 80 records); status and finding-to-commit answered in SQL. See `docs/P6-POSTGRES.md` |
 | The database cannot rewrite a finding's history | **Verified, in two layers** — writer and reader roles are denied UPDATE/DELETE by privilege; the owner is refused by triggers; a superuser who disables the triggers and forges QA's failed verification into a pass is caught by `mirage-pg verify` (exit 1), and `status` refuses to print. Not caught: a reader who queries without running `verify` |
 | The database is current | **No** — it lags the files until the next `mirage-pg sync`, and no scheduler is shipped. `verify` reports the lag |
@@ -310,6 +311,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P8a** | Findings gain a target (emulator or ARTEX lab), lab fixes traced as patches against a pinned ARTEX commit, PostgreSQL schema v2 — **done** |
 | **P8b** | The scenario engine: an 11-field scenario format, a runner held to the scope, an HTTP allow-list, hash-chained run logs, replay, and seven Category A scenarios — **done**; see `docs/P8-SCENARIOS.md` |
 | **P8c** | Correlation: runs, sessions, ATT&CK techniques and findings joined into one report that holds the logs to each other and rebuilds byte for byte; Demo 1 against the real binary — **done**; see `docs/P8-CORRELATION.md` |
+| **P8d** | Scenario run logs in PostgreSQL (schema v3): a chain per run, append-only by trigger and grant, verified with the run log's own verifier; `scenario_runs` and `scenario_run_citations` views — **done**; see `docs/P8-RUNS-POSTGRES.md` |
 | **P8–P11** | The adversarial platform: findings with targets, the scenario engine, correlation, three isolated environments, the ARTEX lab and observer, Demos 1–5, the console. See `docs/P8-ADVERSARIAL-PLAN.md` |
 | **P12** | Web, cloud and container deception (formerly P8) |
 

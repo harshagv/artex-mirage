@@ -156,11 +156,10 @@ and the duplication stays until QA rules on it.
   address to the honeypot's view of the remote address. That holds on
   loopback and on one host. Once A, B and C are separate container networks
   (P9a), it has to be rechecked, and may need the observer's records.
-- **Run logs are not in PostgreSQL.** Design decision 2 in
-  `docs/P8-ADVERSARIAL-PLAN.md` says scenario-run logs get additive tables,
-  replicated and re-verified like the evidence and finding logs. No phase
-  claimed that work, and it is not done. The report is built from the logs
-  directly.
+- **The report is built from the files, not the database.** Since P8d the
+  run logs are in PostgreSQL too, and `scenario_run_citations` makes the
+  core cross-check in SQL (`docs/P8-RUNS-POSTGRES.md`). The full correlation
+  (attribution, classification, finding links) still runs over the files.
 - **Mapping gaps.** Reading a synthetic credentials file maps to Unix Shell
   and nothing more: `internal/attack` has no Unsecured Credentials
   technique. Adding one means checking its ID against ARTEX's corpus first,
