@@ -298,10 +298,11 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - The dashboard's five views (request section 8), over the logs and the
   PostgreSQL replica.
 - Read-only, on loopback, in Environment C.
-- **Parts one to three done:** `mirage-console` serves four of the five
-  views over the verified logs: Overview, Honeypot intelligence, Three-team
-  management and Cross-system investigation (`docs/P10-CONSOLE.md`).
-  ARTEX security testing follows, as the lab gains the records it shows.
+- **Parts one to four done:** `mirage-console` serves all five views over
+  the verified logs: Overview, Honeypot intelligence, ARTEX security
+  testing, Three-team management and Cross-system investigation
+  (`docs/P10-CONSOLE.md`). Still open: agent permission test results from
+  the release gate, and live ARTEX lab data.
 
 **P11. Team agents (optional, separately decided).**
 - LLM-driven agents for the three teams, each holding its existing role

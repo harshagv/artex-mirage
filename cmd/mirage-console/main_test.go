@@ -61,7 +61,10 @@ func TestServesAndStops(t *testing.T) {
 	ready := make(chan string, 1)
 	done := make(chan int, 1)
 	var out, errb bytes.Buffer
-	go func() { done <- run(ctx, []string{"-evidence", ev, "-listen", addr}, &out, &errb, ready) }()
+	manifest, _ := filepath.Abs("../../deploy/lab/manifest.json")
+	go func() {
+		done <- run(ctx, []string{"-evidence", ev, "-lab-manifest", manifest, "-listen", addr}, &out, &errb, ready)
+	}()
 	select {
 	case got := <-ready:
 		if got != addr {
@@ -80,6 +83,15 @@ func TestServesAndStops(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 200 || !strings.Contains(string(body), "Honeypot intelligence") {
 		t.Errorf("GET /honeypot: %d", res.StatusCode)
+	}
+	res, err = http.Get("http://" + addr + "/artex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(body), "<code>artex-web</code> at <code>172.30.3.30:8787</code>") {
+		t.Errorf("GET /artex: %d, the lab manifest is not shown", res.StatusCode)
 	}
 	cancel()
 	select {

@@ -1,14 +1,14 @@
 # P10: `mirage-console`
 
 The request (section 8) asks for the dashboard to be extended with five
-views. This repository has no dashboard of its own to extend, and ARTEX's is
+views. All five now exist. This repository has no dashboard of its own to extend, and ARTEX's is
 part of Target B, which this project must not change. So `mirage-console` is
 a new one, this project's own (`docs/P8-ADVERSARIAL-PLAN.md`, P10).
 
 ## What it is
 
 ```
-mirage-console -evidence E [-findings F] [-runs DIR] [-observer O [-sandbox IP,...]] [-listen 127.0.0.1:8790]
+mirage-console -evidence E [-findings F] [-runs DIR] [-observer O [-sandbox IP,...]] [-lab-manifest M] [-listen 127.0.0.1:8790]
 ```
 
 - **Read-only.**
@@ -126,13 +126,34 @@ Checked live over a copy of the P8 lifecycle run's logs. The timeline tells the 
 
 The case joins the finding to all three runs.
 
+## Part four: ARTEX security testing
+
+This view tests ARTEX itself, as Target B: only the lab instance its manifest names. Everything on it comes from this project's own records. Nothing is read from ARTEX directly, and nothing here probes ARTEX's authentication.
+
+- **ARTEX lab status:**
+  - the lab manifest given with `-lab-manifest`, validated by `internal/labmanifest`: its digest, ARTEX commit, instance, endpoints, networks, limits and who authorized it;
+  - the observer: its batches, when it last wrote one (by its own clock), gaps and refusals;
+  - a check of every ARTEX lab run, and of the observer, against that manifest. Each must name its digest and its ARTEX commit, and anything that does not is marked.
+- **Adversarial scenarios against the lab:** each ARTEX lab run, with:
+  - its verdict, or that it has none (active or stopped);
+  - its own checks: expected behaviour seen, forbidden behaviour absent, evidence requirements met;
+  - why it stopped early, if it did.
+- **Detection effectiveness:** how much of what the scenarios did was recorded.
+  - It counts each run's evidence requirements, which are met only by records in the evidence log, so it is a measurement, not an estimate.
+  - Totals are given by lab, and every run is listed.
+  - An unmet requirement can be the defect a finding is about. In the P8 lifecycle, the two runs before the fix met 2 of 4 requirements and the verify run met 4 of 4.
+- **Blocked unauthorized actions and scope enforcement:** each step this project's runner refused because its scope did not authorize it.
+  - The attempt is recorded in the run log; the connection was never made.
+  - A run that leaves its scope stops there, without cleanup.
+  - A whole run the lab manifest does not admit is refused before it starts and writes no log, and the page says so.
+- **Evidence integrity:** every log the page is built from, verified as it was read: evidence, findings, each run log and the observer log, with their record counts and heads. The run logs and the manifest are read and checked by the console itself, each under its own error message, before the correlation reads them again.
+- **Identified vulnerabilities:** this project's findings against the ARTEX lab. A real ARTEX vulnerability goes to its maintainers through a GitHub Security Advisory before anything about it is published here.
+
 ## Still to come
 
-These need records the lab does not produce yet:
-- **ARTEX security testing:** Category B scenario results, scope enforcement and agent permission tests. This needs the rest of P9c.
-- **Cross-system investigation, more of ARTEX's side:** the intercept history and the LLM records from P9c, beside ARTEX's tasks. ARTEX's tasks are shown already.
-
-The plan also names the PostgreSQL replica as a source. The logs are the record and the replica is a copy of them, so part one reads the logs, which verify. A view that needs a query the logs cannot answer cheaply will read the replica when one does.
+- **Agent permission test results.** The request lists these under ARTEX security testing. The tests exist: `internal/agentauth`, `internal/mcp`, `internal/capability`, `internal/relay` and `internal/teams` hold the permission model and its refusals. Their results are in the release gate's test run (`.qa/test.json`). That is a file, not a verified log, so showing it needs its own decision about what the page may claim for it.
+- **More of ARTEX's side:** the intercept history and the LLM records from P9c, beside ARTEX's tasks.
+- **Live ARTEX lab data:** lab runs and observer batches from a working lab, once the ARTEX admin account and LLM provider exist.
 
 ## Running it
 
@@ -172,4 +193,17 @@ Then open `http://127.0.0.1:8790/`. Stop it with Ctrl-C.
   - the bound;
   - each way a session can be attributed.
 - 24 more mutants on the investigation view, all caught.
+- `internal/console` (ARTEX):
+  - a validated manifest, with lab runs under it, under another manifest, and under it but with another ARTEX commit;
+  - an unfinished run;
+  - a refused step;
+  - checks and evidence counted;
+  - detection by lab;
+  - the observer held to the manifest;
+  - the page following a changed manifest;
+  - lab findings only;
+  - with no lab;
+  - a bad manifest and an edited run log taking the pages down.
+- `cmd/mirage-console`: `-lab-manifest` shows the repository's real manifest.
+- 21 more mutants on the ARTEX view, all caught.
 - 22 mutants, all caught. Among them: showing `password`, counting rejected findings, dropping the Host check, accepting non-loopback listens, allowing POST, a CSP with script, writing a body on HEAD, rendering a page from a log that does not verify, and never rebuilding, and dropping a branch of a view.

@@ -26,6 +26,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/correlate"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/finding"
+	"github.com/harshagv/artex-mirage/internal/labmanifest"
 	"github.com/harshagv/artex-mirage/internal/observer"
 	"github.com/harshagv/artex-mirage/internal/teams"
 )
@@ -37,6 +38,9 @@ type Config struct {
 	Runs     string   // a directory of scenario run logs (*.jsonl); optional
 	Observer string   // the ARTEX observer's log; optional
 	Sandbox  []string // ARTEX's sandbox sources, with Observer
+	// LabManifest is the ARTEX lab manifest to hold lab runs and the
+	// observer to; optional.
+	LabManifest string
 }
 
 // shownDetail is every event detail key a page may show. Anything else,
@@ -88,6 +92,10 @@ type Snapshot struct {
 	Observer []ObserverEvent // oldest first
 	Moments  []Moment        // newest first
 	Cases    []Case
+
+	Lab       *labmanifest.Manifest
+	RunChecks []RunCheck
+	Refusals  []Refusal
 
 	Decoys   []Decoy
 	Timeline []Event // newest first
@@ -179,6 +187,15 @@ func Build(cfg Config, now time.Time) (*Snapshot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the evidence log %s does not verify: %w", filepath.Base(cfg.Evidence), err)
 	}
+	// So are the run logs, read here for each run's checks and refusals.
+	if s.RunChecks, s.Refusals, err = readRuns(runs); err != nil {
+		return nil, err
+	}
+	if cfg.LabManifest != "" {
+		if s.Lab, err = labmanifest.Load(cfg.LabManifest); err != nil {
+			return nil, fmt.Errorf("the lab manifest %s: %w", filepath.Base(cfg.LabManifest), err)
+		}
+	}
 	// So is the observer log, under its own name for the same reason.
 	if cfg.Observer != "" {
 		recs, err := observer.ReadLogFile(cfg.Observer)
@@ -267,7 +284,7 @@ type cache struct {
 
 func (c *cache) stamp() string {
 	var b strings.Builder
-	paths := []string{c.cfg.Evidence, c.cfg.Findings, c.cfg.Observer}
+	paths := []string{c.cfg.Evidence, c.cfg.Findings, c.cfg.Observer, c.cfg.LabManifest}
 	if runs, err := runLogs(c.cfg.Runs); err == nil {
 		paths = append(paths, runs...)
 	} else {

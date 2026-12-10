@@ -41,3 +41,5 @@ tr.alarmrow td:last-child { color: var(--bad); }
 .case { margin-bottom: 1rem; }
 .case h3 { font-size: 1rem; }
 .case p { margin: .3rem 0; }
+ul.checks { list-style: none; padding-left: 0; margin: .3rem 0; }
+ul.checks li { margin: .2rem 0; font-weight: normal; }
