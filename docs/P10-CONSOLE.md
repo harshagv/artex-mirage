@@ -84,11 +84,53 @@ Checked live over the P8 lifecycle run's real finding log (a copy):
 - verification and regression testing both passed against that fix;
 - no open finding.
 
+## Part three: Cross-system investigation
+
+This view joins every source into one investigation.
+
+- **Attack scenario timeline:** one timeline across every source, newest first, at most 400 moments. It holds:
+  - scenario runs starting, passing or failing;
+  - each honeypot session, with what made it and how its logins went;
+  - every team action;
+  - the observer's own events;
+  - ARTEX's tasks starting and ending, with their tool and model calls.
+
+  These rows are marked:
+  - failed runs;
+  - fixes that failed a ruling;
+  - observer gaps, refused batches and batches over their cap;
+  - every session nothing here explains: no run, ambiguous between runs or between ARTEX tasks, or from ARTEX's sandbox during no task.
+
+  On a real honeypot, the last of these is the traffic worth reading first.
+- **ARTEX agent decisions:**
+  - ARTEX's tasks as the observer read them: status, window, the tools used, tool and model calls, tokens, errors, and the honeypot sessions each task made;
+  - ARTEX's own findings.
+  - Without an observer log, it says "Not observed".
+- **Security observer events:** the observer log's start, batch, gap and refused records. Rows are left out here; they are ARTEX's records, shown as its tasks and findings.
+  - The observer log is verified when the console reads it, under its own error message. A log that does not verify takes the pages down, like the evidence log.
+- **Evidence correlations and remediation history:** one case per finding. Each shows:
+  - the sessions it cites, and any the evidence log does not hold;
+  - the ARTEX tasks behind those sessions;
+  - the runs the correlation joined to it, and on what basis;
+  - every fix, with each ruling made on that fix.
+
+  Rulings are paired with fixes by one function, `fixesOf`, which the teams view's verification results also use, so the two views cannot disagree.
+
+Checked live over a copy of the P8 lifecycle run's logs. The timeline tells the whole story in order:
+- the scenario that found the defect, failing;
+- the finding submitted;
+- QA's reproduction run failing too;
+- fix `6994b05`;
+- the verification run passing;
+- both rulings passed, then the operator closing the finding.
+
+The case joins the finding to all three runs.
+
 ## Still to come
 
 These need records the lab does not produce yet:
 - **ARTEX security testing:** Category B scenario results, scope enforcement and agent permission tests. This needs the rest of P9c.
-- **Cross-system investigation:** ARTEX's agent decisions beside the honeypot's observations. This needs the intercept history and LLM records from P9c.
+- **Cross-system investigation, more of ARTEX's side:** the intercept history and the LLM records from P9c, beside ARTEX's tasks. ARTEX's tasks are shown already.
 
 The plan also names the PostgreSQL replica as a source. The logs are the record and the replica is a copy of them, so part one reads the logs, which verify. A view that needs a query the logs cannot answer cheaply will read the replica when one does.
 
@@ -118,4 +160,16 @@ Then open `http://127.0.0.1:8790/`. Stop it with Ctrl-C.
 - Every optional branch of both views, rendered from a built snapshot: problems, an incomplete and a complete observer log, ARTEX lab, failed and unfinished runs, and each way a session can be attributed.
 - `internal/console` (teams): owners for every status; a full lifecycle through the real store (including a failed verification and a fix redone) with a finding left waiting; each team's section; the rulings paired with their fixes; same-moment ordering; status times; bounds and clipping.
 - 19 more mutants on the teams view, all caught.
+- `internal/console` (investigation):
+  - a real observer log, with a sandbox session during an ARTEX task, a gap, a batch over its cap and a refused batch;
+  - each timeline line, and whether it is marked;
+  - newest first across every source;
+  - ARTEX's tasks and findings, escaped;
+  - the observer's events without rows;
+  - a case whose rulings pair with the right fix;
+  - with no observer log;
+  - an edited observer log;
+  - the bound;
+  - each way a session can be attributed.
+- 24 more mutants on the investigation view, all caught.
 - 22 mutants, all caught. Among them: showing `password`, counting rejected findings, dropping the Host check, accepting non-loopback listens, allowing POST, a CSP with script, writing a body on HEAD, rendering a page from a log that does not verify, and never rebuilding, and dropping a branch of a view.

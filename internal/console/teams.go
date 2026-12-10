@@ -170,32 +170,13 @@ type Verification struct {
 	ARTEXCommit    string
 }
 
-// Verifications lists every ruling, newest first. A ruling is any
-// transition out of VERIFICATION or REGRESSION_TESTING; it passed unless it
-// sent the finding back to remediation.
+// Verifications lists every ruling on a fix, newest first (see fixesOf).
 func Verifications(fs []finding.Finding) []Verification {
 	var out []Verification
 	for _, f := range fs {
-		var fix *finding.Remediation
-		for _, h := range f.History {
-			if h.Remediation != nil {
-				fix = h.Remediation
-			}
-			var stage string
-			switch h.From {
-			case finding.StatusVerification:
-				stage = "verification"
-			case finding.StatusRegressionTesting:
-				stage = "regression testing"
-			default:
-				continue
-			}
-			v := Verification{At: h.At.UTC(), Finding: f.ID, Title: f.Opened.Title, Agent: who(h.Actor, h.AgentID), Stage: stage,
-				Passed: h.To != finding.StatusRemediation, Driver: h.Driver}
-			if fix != nil {
-				v.Commit, v.ARTEXCommit = fix.Commit, fix.ARTEXCommit
-			}
-			out = append(out, v)
+		fixes, _ := fixesOf(f)
+		for _, fx := range fixes {
+			out = append(out, fx.Rulings...)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })

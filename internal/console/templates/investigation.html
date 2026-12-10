@@ -1,0 +1,47 @@
+{{define "content"}}{{$r := .S.Report}}
+<h1>Cross-system investigation</h1>
+<p class="lede">Scenarios, the honeypot, the three teams, the ARTEX observer and ARTEX itself, joined by <code>internal/correlate</code> and read from logs that verify. Names and text from attackers, agents and ARTEX are shown as data.</p>
+
+<h2>Attack scenario timeline</h2>
+<p class="lede">The latest {{len .S.Moments}} moments from every source, newest first. Marked rows are failures, refusals, gaps, and traffic nothing here explains.</p>
+<table><thead><tr><th>At</th><th>Source</th><th>About</th><th>What happened</th></tr></thead><tbody>
+{{range .S.Moments}}<tr{{if .Alarm}} class="alarmrow"{{end}}><td>{{ts .At}}</td><td>{{.Source}}</td><td><code>{{.Ref}}</code></td><td class="v">{{.What}}</td></tr>{{else}}<tr><td colspan="4" class="muted">Nothing recorded.</td></tr>{{end}}
+</tbody></table>
+
+<h2>ARTEX agent decisions</h2>
+{{with $r.ARTEX}}
+<p class="lede">ARTEX's own tasks and findings, as the observer read them from ARTEX's database. Each honeypot session from ARTEX's sandbox is given to the task running when it began.</p>
+<table><thead><tr><th>Task</th><th>Name (ARTEX's)</th><th>Status</th><th>Created</th><th>Ended</th><th>Tools</th><th>Tool calls</th><th>Model calls</th><th>Tokens in / out</th><th>Errors</th><th>Honeypot sessions</th></tr></thead><tbody>
+{{range .Tasks}}<tr><td><code>{{.ID}}</code></td><td class="v">{{.Name}}</td><td>{{.Status}}{{if .Open}} (open){{end}}{{if .Removed}} (row deleted){{end}}</td><td>{{ts .Created}}</td><td>{{if .Ended}}{{ts .Ended}}{{else}}—{{end}}</td>
+<td class="v">{{range .Usage.Tools}}<code>{{.}}</code> {{end}}</td><td>{{.Usage.ToolCalls}}</td><td>{{.Usage.ModelCalls}}</td><td>{{.Usage.InputTokens}} / {{.Usage.OutputTokens}}</td><td>{{.Usage.Errors}}</td><td>{{len .Sessions}}</td></tr>{{else}}<tr><td colspan="11" class="muted">The observer has seen no ARTEX task.</td></tr>{{end}}
+</tbody></table>
+{{if .Findings}}<h3>ARTEX's own findings</h3>
+<table><thead><tr><th>Finding</th><th>Task</th><th>Name (ARTEX's)</th><th>Class</th><th>Severity</th><th>Status</th><th>Verification</th></tr></thead><tbody>
+{{range .Findings}}<tr><td><code>{{.ID}}</code></td><td>{{.Task}}</td><td class="v">{{.Name}}</td><td>{{.Vulnclass}}</td><td>{{.Severity}}</td><td>{{.Status}}{{if .Removed}} (row deleted){{end}}</td><td>{{.Verification}}</td></tr>{{end}}
+</tbody></table>{{end}}
+{{else}}<p class="muted">Not observed: no observer log was given, so nothing here comes from ARTEX's own records.</p>{{end}}
+
+<h2>Security observer events</h2>
+{{if .S.Observer}}{{with $r.ObserverLog}}<p class="lede">Observer log <code>{{.Name}}</code>: {{.Records}} records, chain intact, head <code>{{short .Head}}</code>. Rows are left out here; they are ARTEX's records, shown above.</p>{{end}}
+<table><thead><tr><th>Record</th><th>At</th><th>Kind</th><th>What</th></tr></thead><tbody>
+{{range .S.Observer}}<tr{{if .Alarm}} class="alarmrow"{{end}}><td>{{.Seq}}</td><td>{{ts .At}}</td><td><code>{{.Kind}}</code></td><td class="v">{{.What}}</td></tr>{{end}}
+</tbody></table>
+{{else}}<p class="muted">No observer log was given.</p>{{end}}
+
+<h2>Evidence correlations and remediation history</h2>
+<p class="lede">Each finding, the runs and sessions its evidence joins it to, and every fix with the rulings made on it.</p>
+{{range .S.Cases}}
+<section class="card case">
+  <h3><code>{{.ID}}</code> <span class="v">{{.Title}}</span></h3>
+  <p>{{.Severity}} · {{.Target}} · {{.Status}}{{if not .Closed.IsZero}}, since {{ts .Closed}}{{end}}{{if .Techniques}} · techniques {{range .Techniques}}<code>{{.}}</code> {{end}}{{end}}</p>
+  <p>Sessions cited: {{range .Sessions}}<code>{{.}}</code> {{else}}none{{end}}</p>
+  {{if .MissingSessions}}<p class="bad">Cited but not in this evidence log: {{range .MissingSessions}}<code>{{.}}</code> {{end}}</p>{{end}}
+  {{if .ARTEXTasks}}<p>ARTEX tasks behind those sessions: {{range .ARTEXTasks}}<code>{{.}}</code> {{end}}</p>{{end}}
+  <p>Runs: {{range .Runs}}<code>{{.Run}}</code> ({{range $i, $b := .Basis}}{{if $i}}; {{end}}{{$b}}{{end}}) {{else}}no run is joined to it{{end}}</p>
+  <table><thead><tr><th>Fix</th><th>Submitted</th><th>By</th><th>Files</th><th>Rulings</th></tr></thead><tbody>
+  {{range .Fixes}}<tr><td><code>{{short .Commit}}</code>{{if .ARTEXCommit}} on ARTEX <code>{{short .ARTEXCommit}}</code>{{end}}</td><td>{{ts .At}}</td><td>{{.Agent}}</td><td>{{.Files}}</td>
+  <td>{{range .Rulings}}{{.Stage}}: {{if .Passed}}<span class="ok">passed</span>{{else}}<span class="bad">failed</span>{{end}} {{ts .At}} by {{.Agent}}<br>{{else}}<span class="muted">not ruled on yet</span>{{end}}</td></tr>{{else}}<tr><td colspan="5" class="muted">No fix yet.</td></tr>{{end}}
+  </tbody></table>
+</section>
+{{else}}<p class="muted">No finding: {{if .S.Report.FindingsLog}}the finding log holds none{{else}}no finding log was given{{end}}.</p>{{end}}
+{{end}}

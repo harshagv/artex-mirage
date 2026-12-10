@@ -36,3 +36,8 @@ code { font: .85rem ui-monospace, SFMono-Regular, Menlo, monospace; white-space:
 .kv { margin-right: .4rem; }
 section > table, h2 + table, .lede + table { display: block; overflow-x: auto; }
 td.fix { min-width: 18rem; }
+tr.alarmrow td:first-child { border-left: 3px solid var(--bad); }
+tr.alarmrow td:last-child { color: var(--bad); }
+.case { margin-bottom: 1rem; }
+.case h3 { font-size: 1rem; }
+.case p { margin: .3rem 0; }
