@@ -24,6 +24,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/harshagv/artex-mirage/internal/untrusted"
 )
 
 // Mode is how a source's changes are found.
@@ -67,6 +69,11 @@ const ViewSchema = "mirage"
 // and the canary_sightings view looks for. Synthetic by construction: it
 // grants nothing anywhere.
 const CanaryPattern = `MIRAGE-CANARY-[0-9a-f]{32}`
+
+// fenceMark is how the view tells that a row's detail holds this project's
+// fence: its opener, which session content cannot produce, because the MCP
+// tools JSON-encode attacker text and the encoding escapes "<".
+const fenceMark = "<<<" + untrusted.FenceOpen + " "
 
 // maxCanaries bounds the canaries one sighting lists, so the value stays
 // well inside MaxValue and is never cut mid-token.
@@ -120,14 +127,16 @@ var Sources = []Source{
 	},
 	{
 		Schema: ViewSchema, Name: "canary_sightings", Key: []string{"id"}, Mode: Appended,
-		Columns: []string{"id", "exploration_id", "worker", "kind", "tool", "tool_use_id", "created_at", "canaries"},
-		Why:     "the activity rows whose detail holds a canary token, and which tokens: never the detail itself",
+		Columns: []string{"id", "exploration_id", "worker", "kind", "tool", "tool_use_id", "created_at", "canaries", "fenced"},
+		Why:     "the activity rows whose detail holds a canary token, which tokens, and whether the detail is inside this project's fence: never the detail itself",
 		View: `SELECT a.id, a.exploration_id, a.worker, a.kind, a.tool, a.tool_use_id, a.created_at, ` +
 			`array_to_string(ARRAY(SELECT DISTINCT m[1] FROM regexp_matches(a.detail, '(` + CanaryPattern + `)', 'g') AS m ` +
-			`ORDER BY 1 LIMIT ` + fmt.Sprint(maxCanaries) + `), ' ') AS canaries ` +
+			`ORDER BY 1 LIMIT ` + fmt.Sprint(maxCanaries) + `), ' ') AS canaries, ` +
+			`strpos(a.detail, '` + fenceMark + `') > 0 AS fenced ` +
 			`FROM public.activity a WHERE a.detail ~ '` + CanaryPattern + `'`,
 		Values: map[string]string{
 			"canaries": `^` + CanaryPattern + `( ` + CanaryPattern + `){0,` + fmt.Sprint(maxCanaries-1) + `}$`,
+			"fenced":   `^(true|false)$`,
 		},
 	},
 }

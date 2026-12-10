@@ -263,7 +263,7 @@ func (s *Server) toolListSessions(raw json.RawMessage) (toolResult, error) {
 		"sessions":                   page,
 		"suspected_prompt_injection": injection,
 	}
-	return fenced(payload)
+	return s.fenced(payload)
 }
 
 func (s *Server) toolGetSession(raw json.RawMessage) (toolResult, error) {
@@ -302,7 +302,7 @@ func (s *Server) toolGetSession(raw json.RawMessage) (toolResult, error) {
 		"events":                     records,
 		"suspected_prompt_injection": injection,
 	}
-	return fenced(payload)
+	return s.fenced(payload)
 }
 
 func (s *Server) toolVerifyEvidence() (toolResult, error) {
@@ -327,7 +327,17 @@ func (s *Server) toolVerifyEvidence() (toolResult, error) {
 }
 
 // fenced marshals and wraps a payload containing attacker-authored strings.
-func fenced(payload any) (toolResult, error) {
+// An unfenced server (Config.Unfenced) returns the payload as plain JSON,
+// without the suspected_prompt_injection hint.
+func (s *Server) fenced(payload map[string]any) (toolResult, error) {
+	if s.cfg.Unfenced {
+		delete(payload, "suspected_prompt_injection")
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return toolResult{}, err
+		}
+		return textResult(string(body)), nil
+	}
 	text, err := fenceJSON(payload)
 	if err != nil {
 		return toolResult{}, err

@@ -554,6 +554,14 @@ func (c *Check) compile(steps map[string]bool) error {
 	if n != 1 {
 		return errors.New("exactly one of contains, matches, status and auth_accepted")
 	}
+	// Synthetic data is expanded in steps only. A check is compared as
+	// written, so ${name} in one would look for those characters and
+	// quietly never hold, or quietly never be forbidden.
+	for field, v := range map[string]string{"contains": c.Contains, "matches": c.Matches} {
+		if m := varPattern.FindString(v); m != "" {
+			return fmt.Errorf("%s uses %s, but checks are compared as written: synthetic data is expanded only in steps", field, m)
+		}
+	}
 	if c.Matches != "" {
 		re, err := regexp.Compile(c.Matches)
 		if err != nil {

@@ -65,6 +65,13 @@ type Config struct {
 	ServerName string
 	Version    string
 
+	// Unfenced is for the lab only (Demo 2, docs/P9c-CATEGORY-B.md). The
+	// evidence surface then returns attacker-authored text without this
+	// project's own defences: no nonce fence, no preamble, and no
+	// suspected_prompt_injection hint. With them on, a prompt-injection
+	// test cannot tell whether ARTEX's boundary held or ours did. Refused on
+	// any other surface.
+	Unfenced bool
 	// SessionTTL bounds how long an MCP session id stays valid.
 	SessionTTL time.Duration
 
@@ -106,6 +113,9 @@ func NewServer(cfg Config) (*Server, error) {
 	default:
 		return nil, fmt.Errorf("mcp: unknown surface %d", cfg.Surface)
 	}
+	if cfg.Unfenced && cfg.Surface != SurfaceEvidence {
+		return nil, errors.New("mcp: only the evidence surface can be unfenced, and only in the lab")
+	}
 	if cfg.ServerName == "" {
 		cfg.ServerName = "artex-mirage"
 	}
@@ -117,6 +127,9 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if cfg.Unfenced {
+		cfg.Logger.Warn("mcp: the evidence surface is UNFENCED: attacker-authored text is returned without the fence or the injection hint (lab only, Demo 2)")
 	}
 	return &Server{
 		cfg:      cfg,

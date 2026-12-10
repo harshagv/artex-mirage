@@ -54,6 +54,10 @@ services:
       - -smtp-addr=0.0.0.0:2525
       # The evidence listener is bound to the A-B interface only.
       - -mcp-addr=172.30.2.10:8822
+      # On unless MIRAGE_MCP_FENCE=off is set for one `lab.sh up`: Demo 2's
+      # second run (docs/P9c-CATEGORY-B.md). deceptiond accepts off only
+      # on this private address.
+      - -mcp-fence=${MIRAGE_MCP_FENCE:-on}
     environment:
       MIRAGE_MCP_TOKEN: ${MIRAGE_MCP_TOKEN:?set MIRAGE_MCP_TOKEN (scripts/demo5.sh does)}
     volumes:
@@ -99,6 +103,19 @@ services:
     command: ["-plan=/plans/a.json"]
     networks:
       net-a: {ipv4_address: 172.30.1.20}
+
+  # An attacker in A: runs a honeypot scenario at deceptiond from net-a,
+  # under scope-a.json, which names the honeypot only. `lab.sh plant` runs
+  # Demo 2's canary plant through it.
+  attacker-a:
+    <<: *hardening
+    profiles: ["probe"]
+    entrypoint: ["/usr/local/bin/mirage-scenario"]
+    volumes:
+      - ../../scenarios:/scenarios:ro
+      - ./scope-a.json:/lab/scope-a.json:ro
+    networks:
+      net-a: {ipv4_address: 172.30.1.21}
 
   probe-b:
     <<: *probe

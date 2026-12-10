@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "name": "ssh",
+      "address": "172.30.1.10:2222",
+      "authorized_by": "the project owner, 2026-12-10: the lab's own honeypot in environment A only",
+      "note": "deceptiond's SSH emulator on net-a. Demo 2 plants its canary here (scenarios/demo2)."
+    }
+  ]
+}
