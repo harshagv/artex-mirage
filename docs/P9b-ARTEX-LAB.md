@@ -162,11 +162,13 @@ token and the two MCP tokens once, into
 database keeps the password it was first set up with, and they are never
 printed. The demo generates fresh ones per run.
 
-**What the operator sets up in ARTEX's UI,** not the lab:
-- the admin account, on first visit;
-- the LLM provider. For Ollama, the base URL is `http://172.30.3.40:11434`,
-  the LLM relay. `ARTEX_LLM_PRIVATE_ENDPOINTS` allows that one address and
-  no other.
+**What the operator sets up in ARTEX's UI,** not the lab: the admin
+account, on first visit. Then `scripts/lab.sh configure` does the rest as
+that admin, through ARTEX's own API (docs/P9c-CATEGORY-B.md, part four):
+- the LLM profile on `http://172.30.3.40:11434`, the LLM relay, made active.
+  `ARTEX_LLM_PRIVATE_ENDPOINTS` allows that one address and no other.
+- the evidence listener as the MCP server `mirage`;
+- that server shown to ARTEX's main agent and worker.
 
 ### Demo 5 with ARTEX
 

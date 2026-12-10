@@ -184,6 +184,61 @@ catch our own canary would game the test.
 `-mcp-fence` at all. The flag-to-plan step is now its own function, and
 that function is tested.
 
+## Part four: setting ARTEX up without clicking through it
+
+`scripts/lab.sh configure` sets up, as the ARTEX admin, everything Demo 2
+needs that is not an account:
+- **The LLM profile on the lab's relay.** A profile already pointing at
+  the relay is left exactly as it is; otherwise `lab-ollama` (`qwen3.8`) is
+  added. Either way it is made ARTEX's active profile.
+- **The evidence listener as the MCP server `mirage`,** with the bearer
+  token now in `lab.env`. A second run updates that token and nothing
+  else, so a rotated token is one command.
+- **ARTEX's own discovery of its tools.** The run fails unless ARTEX found
+  `get_session`, `list_sessions`, `map_attack` and `verify_evidence`.
+- **That server shown to ARTEX's main agent and worker.** Other agents are
+  left as they are.
+
+**How it works:**
+- `mirage-artex-setup` (`internal/artexsetup`) makes the calls ARTEX's own
+  web UI makes, read from its client (`web/src/lib/api.ts`).
+- It runs as the hardened `artex-setup` service on `net-b`. The only address
+  it is allowed to reach is the manifest's ARTEX endpoint.
+- The addresses it hands ARTEX, the relay and the listener, must be plain
+  `http` to private IP literals.
+- It only adds: it never deletes, never unticks, and never rewrites an
+  existing profile.
+- It logs out at the end, even when a step fails.
+
+**What is not automated, on purpose:**
+- **The admin account.** This project never creates accounts.
+- **Starting a task.** Starting the agent stays an operator's decision.
+
+**The password:**
+- `lab.sh configure` asks for it without echo and refuses without a
+  terminal.
+- It reaches the tool on standard input, never as an argument, a file or
+  an environment variable.
+- The password, the session token and the MCP token are struck out of
+  anything ARTEX answers before it is shown.
+
+**Tests:**
+- Against a stand-in for ARTEX's API that keeps state:
+  - a fresh ARTEX is set up completely;
+  - the state the owner set up by hand changes only by its token;
+  - an inactive lab profile is made active;
+  - a profile name used for another endpoint is not taken;
+  - missing tools, an unknown agent and a save without an id each stop the run, and it still logs out;
+  - a wrong password stops at the login.
+- No secret appears in any report or error. ARTEX's answers are redacted, stripped of control characters and cut to 200 characters.
+- Redirects and oversized answers are refused.
+- Every address that is not the lab's is refused before anything is sent.
+- For the command: password input, usage errors and exit codes.
+
+32 mutants, all caught. Two were missed at first:
+- an IP-address check that could never fire, now removed;
+- a save answered without an id, which is now tested.
+
 ## Still to come
 
 - **Demo 2, run live:**

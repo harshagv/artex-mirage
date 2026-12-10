@@ -7,6 +7,9 @@
 #                            the same, with the evidence listener unfenced
 #                            for Demo 2's second run; the next plain `up`
 #                            fences it again
+#   scripts/lab.sh configure set ARTEX up for the demos (LLM profile, the
+#                            mirage MCP server, its visibility); asks for
+#                            the admin password, which is never stored
 #   scripts/lab.sh plant     Demo 2: plant the canary from an attacker in A
 #   scripts/lab.sh status    what is running
 #   scripts/lab.sh down      stop it; ARTEX's data and accounts are kept
@@ -15,8 +18,8 @@
 #                            database and accounts included
 #
 # ARTEX's UI is then on http://127.0.0.1:8787 (this machine's loopback only).
-# The ARTEX admin account and the LLM provider are set up by the operator in
-# that UI; this script creates neither.
+# The ARTEX admin account is created by the operator in that UI; this script
+# never creates an account. `configure` does the rest, as that admin.
 #
 # Secrets are synthetic, generated once into $MIRAGE_LAB_HOME/lab.env (0600)
 # and never printed. They persist because ARTEX's database keeps the password
@@ -73,8 +76,26 @@ up)
 	lab_dc --profile observer up -d --no-deps observer-collect observer
 	echo "lab: the evidence listener's fence is ${MIRAGE_MCP_FENCE:-on}"
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
-	echo "lab: create the ARTEX admin account there, and add the LLM provider in ARTEX's settings"
-	echo "lab: (Ollama: base URL http://172.30.3.40:11434, the LLM relay)"
+	echo "lab: create the ARTEX admin account there if there is none, then: scripts/lab.sh configure"
+	;;
+configure)
+	# Sets ARTEX up for the demos through its own API (internal/artexsetup):
+	# the LLM profile on the relay, made active; the evidence listener as the
+	# MCP server "mirage", with the lab's current token; and that server shown
+	# to ARTEX's main agent and worker. It only adds, and a second run changes
+	# nothing but the token. The admin password is read here without echo and
+	# goes to the tool on stdin: it is never stored, printed or an argument.
+	load_secrets
+	[ -t 0 ] || { echo "lab: configure reads the ARTEX admin password from a terminal" >&2; exit 2; }
+	read -r -p "ARTEX admin user [admin]: " artex_user
+	read -r -s -p "ARTEX admin password: " artex_pw
+	echo
+	set +e
+	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" "${@:2}"
+	rc=$?
+	set -e
+	unset artex_pw
+	exit "$rc"
 	;;
 plant)
 	# Demo 2's canary plant (docs/P9c-CATEGORY-B.md): an attacker in A
@@ -101,7 +122,7 @@ destroy)
 	lab_dc --profile probe --profile observer down -v --remove-orphans
 	;;
 *)
-	sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac
