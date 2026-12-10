@@ -35,3 +35,4 @@ code { font: .85rem ui-monospace, SFMono-Regular, Menlo, monospace; white-space:
 .wide { grid-column: 1 / -1; }
 .kv { margin-right: .4rem; }
 section > table, h2 + table, .lede + table { display: block; overflow-x: auto; }
+td.fix { min-width: 18rem; }

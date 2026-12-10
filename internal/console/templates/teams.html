@@ -1,0 +1,48 @@
+{{define "content"}}
+<h1>Three-team management</h1>
+{{if not .S.Report.FindingsLog}}
+<p class="lede">No finding log was given, so there is no team activity to show.</p>
+{{else}}{{$r := .S.Report}}
+<p class="lede">From the finding log <code>{{$r.FindingsLog.Name}}</code>: {{$r.FindingsLog.Records}} records, chain intact, head <code>{{short $r.FindingsLog.Head}}</code>. Every action is the one the log records, with the role its credential carried. Titles, notes and root causes are written by agents and shown as data.</p>
+
+<h2>Task ownership</h2>
+<p class="lede">Each open finding and the team whose move it is, read from the lifecycle the store enforces.</p>
+<table><thead><tr><th>Finding</th><th>Severity</th><th>Target</th><th>Status</th><th>Waiting for</th><th>Since</th><th>Last acted</th><th>Title (as submitted)</th></tr></thead><tbody>
+{{range .S.Tasks}}<tr{{if serious .Severity}} class="serious"{{end}}><td><code>{{.ID}}</code></td><td>{{.Severity}}</td><td>{{.Target}}</td><td>{{.Status}}</td><td>{{range $i, $o := .Owners}}{{if $i}}, {{end}}{{$o}}{{end}}</td><td>{{ts .Since}}</td><td>{{.LastBy}}</td><td class="v">{{.Title}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No open finding.</td></tr>{{end}}
+</tbody></table>
+
+{{$qa := .S.ByRole "qa"}}{{$research := .S.ByRole "research"}}{{$rem := .S.ByRole "remediation"}}
+<h2>Team 1, QA: test execution ({{len $qa}})</h2>
+{{template "actions" $qa}}
+
+<h2>Team 2, research: discovery activity ({{len $research}})</h2>
+{{template "actions" $research}}
+
+<h2>Team 3, remediation: remediation activity ({{len $rem}})</h2>
+<table><thead><tr><th>At</th><th>Finding</th><th>Agent</th><th>Action</th><th>Fix</th><th>Root cause (as submitted)</th></tr></thead><tbody>
+{{range $rem}}<tr><td>{{ts .At}}</td><td><code>{{.Finding}}</code></td><td>{{or .Agent "—"}}</td><td>{{template "what" .}}</td>
+<td class="v fix">{{with .Remediation}}commit <code>{{short .Commit}}</code>{{if .ARTEXCommit}}, ARTEX patch <code>{{.Patch}}</code> on <code>{{short .ARTEXCommit}}</code>{{end}}; {{len .FilesChanged}} file(s): {{range .FilesChanged}}<code>{{.}}</code> {{end}}{{else}}{{.Text}}{{end}}</td>
+<td class="v">{{with .Remediation}}{{.RootCause}}{{end}}</td></tr>{{else}}<tr><td colspan="6" class="muted">None.</td></tr>{{end}}
+</tbody></table>
+
+<h2>Verification results</h2>
+<table><thead><tr><th>At</th><th>Finding</th><th>Stage</th><th>Result</th><th>Fix under test</th><th>By</th></tr></thead><tbody>
+{{range .S.Verifications}}<tr><td>{{ts .At}}</td><td><code>{{.Finding}}</code></td><td>{{.Stage}}</td><td>{{if .Passed}}<span class="ok">passed</span>{{else}}<span class="bad">failed</span>{{end}} <code>{{.Driver}}</code></td>
+<td>{{if .Commit}}<code>{{short .Commit}}</code>{{if .ARTEXCommit}} on ARTEX <code>{{short .ARTEXCommit}}</code>{{end}}{{else}}—{{end}}</td><td>{{or .Agent "—"}}</td></tr>{{else}}<tr><td colspan="6" class="muted">No fix has been ruled on yet.</td></tr>{{end}}
+</tbody></table>
+
+<h2>Agent execution history</h2>
+<p class="lede">The latest {{len .S.History}} of {{len .S.Actions}} actions, newest first.</p>
+<table><thead><tr><th>At</th><th>Finding</th><th>Role</th><th>Agent</th><th>Message</th><th>Action</th><th>Text</th></tr></thead><tbody>
+{{range .S.History}}<tr><td>{{ts .At}}</td><td><code>{{.Finding}}</code></td><td>{{.Role}}</td><td>{{or .Agent "—"}}</td><td><code>{{.Driver}}</code></td><td>{{template "what" .}}</td><td class="v">{{.Text}}</td></tr>{{else}}<tr><td colspan="7" class="muted">None.</td></tr>{{end}}
+</tbody></table>
+{{end}}
+{{end}}
+
+{{define "what"}}{{if .Note}}note{{else if .Submission}}submitted, {{.To}}{{else}}{{.From}} → {{.To}}{{end}}{{end}}
+
+{{define "actions"}}
+<table><thead><tr><th>At</th><th>Finding</th><th>Agent</th><th>Message</th><th>Action</th><th>Text</th></tr></thead><tbody>
+{{range .}}<tr><td>{{ts .At}}</td><td><code>{{.Finding}}</code></td><td>{{or .Agent "—"}}</td><td><code>{{.Driver}}</code></td><td>{{template "what" .}}</td><td class="v">{{.Text}}</td></tr>{{else}}<tr><td colspan="6" class="muted">None.</td></tr>{{end}}
+</tbody></table>
+{{end}}

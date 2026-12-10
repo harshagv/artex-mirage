@@ -59,11 +59,35 @@ mirage-console -evidence E [-findings F] [-runs DIR] [-observer O [-sandbox IP,.
 - **Indicators:** source hosts, user names tried, and commands and request lines, each by the number of sessions.
 - **Evidence timeline:** the latest 200 records, newest first, with their allow-listed details.
 
+## Part two: Three-team management
+
+Everything here comes from the finding log. The view shows this project's own three teams; ARTEX's agents are shown elsewhere, through the observer. Each action carries the role its credential held and the agent's registry name. Agent names are not secrets: the registry stores only token digests.
+
+- **Task ownership:** each open finding, with the team whose move it is.
+  - The owners are read from the lifecycle the store enforces (`finding.Next`), by asking which role's message would move the finding on from its status. Notes are left out, because they move nothing. So the table cannot drift from what the store will accept.
+  - For example, a finding in DISCOVERY waits for QA or the operator, since both may send TEST_REQUEST.
+  - Ordered longest waiting first, with who last acted.
+- **Team 1, QA: test execution:** QA's transitions and notes.
+- **Team 2, research: discovery activity:** submissions and discovery reports.
+- **Team 3, remediation: remediation activity:** each fix, with its commit, the files it changed, any ARTEX patch and the commit it applies to, and the root cause as submitted.
+- **Verification results:**
+  - every ruling on a fix, newest first: any transition out of VERIFICATION or REGRESSION_TESTING. It passed unless it sent the finding back to remediation.
+  - Each shows the fix under test, which is the latest remediation before the ruling. A fix that failed and was redone shows both rulings against their own commits.
+- **Agent execution history:** every action, newest first. Actions on one finding at the same moment keep their order in its history.
+
+Each section shows at most 300 actions. Notes, reasons and root causes are clipped at 600 bytes, on a character boundary; the finding log keeps them whole.
+
+Checked live over the P8 lifecycle run's real finding log (a copy):
+- 7 actions, from submission to the operator's close;
+- QA's four steps;
+- fix `6994b05`, with its root cause clipped;
+- verification and regression testing both passed against that fix;
+- no open finding.
+
 ## Still to come
 
 These need records the lab does not produce yet:
 - **ARTEX security testing:** Category B scenario results, scope enforcement and agent permission tests. This needs the rest of P9c.
-- **Three-team management:** team task ownership and execution history. This needs P9d's tasks.
 - **Cross-system investigation:** ARTEX's agent decisions beside the honeypot's observations. This needs the intercept history and LLM records from P9c.
 
 The plan also names the PostgreSQL replica as a source. The logs are the record and the replica is a copy of them, so part one reads the logs, which verify. A view that needs a query the logs cannot answer cheaply will read the replica when one does.
@@ -92,4 +116,6 @@ Then open `http://127.0.0.1:8790/`. Stop it with Ctrl-C.
   - flag refusals;
   - serving a page on a real loopback port, then stopping on cancel.
 - Every optional branch of both views, rendered from a built snapshot: problems, an incomplete and a complete observer log, ARTEX lab, failed and unfinished runs, and each way a session can be attributed.
+- `internal/console` (teams): owners for every status; a full lifecycle through the real store (including a failed verification and a fix redone) with a finding left waiting; each team's section; the rulings paired with their fixes; same-moment ordering; status times; bounds and clipping.
+- 19 more mutants on the teams view, all caught.
 - 22 mutants, all caught. Among them: showing `password`, counting rejected findings, dropping the Host check, accepting non-loopback listens, allowing POST, a CSP with script, writing a body on HEAD, rendering a page from a log that does not verify, and never rebuilding, and dropping a branch of a view.
