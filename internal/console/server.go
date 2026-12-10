@@ -31,6 +31,7 @@ var Views = []View{
 	{"/", "Overview", "overview.html"},
 	{"/honeypot", "Honeypot intelligence", "honeypot.html"},
 	{"/teams", "Three-team management", "teams.html"},
+	{"/investigation", "Cross-system investigation", "investigation.html"},
 }
 
 // CheckListen refuses any address but a loopback IP and port: the console

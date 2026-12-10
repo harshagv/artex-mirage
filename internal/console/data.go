@@ -26,6 +26,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/correlate"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/finding"
+	"github.com/harshagv/artex-mirage/internal/observer"
 	"github.com/harshagv/artex-mirage/internal/teams"
 )
 
@@ -83,6 +84,10 @@ type Snapshot struct {
 	Actions       []Action // newest first
 	Tasks         []Task
 	Verifications []Verification
+
+	Observer []ObserverEvent // oldest first
+	Moments  []Moment        // newest first
+	Cases    []Case
 
 	Decoys   []Decoy
 	Timeline []Event // newest first
@@ -174,6 +179,14 @@ func Build(cfg Config, now time.Time) (*Snapshot, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the evidence log %s does not verify: %w", filepath.Base(cfg.Evidence), err)
 	}
+	// So is the observer log, under its own name for the same reason.
+	if cfg.Observer != "" {
+		recs, err := observer.ReadLogFile(cfg.Observer)
+		if err != nil {
+			return nil, fmt.Errorf("the observer log %s does not verify: %w", filepath.Base(cfg.Observer), err)
+		}
+		s.Observer = observerEvents(recs)
+	}
 	rep, err := correlate.Correlate(correlate.Inputs{Evidence: cfg.Evidence, Findings: cfg.Findings, Runs: runs, Observer: cfg.Observer, Sandbox: cfg.Sandbox})
 	if err != nil {
 		return nil, err
@@ -191,6 +204,7 @@ func Build(cfg Config, now time.Time) (*Snapshot, error) {
 		s.Findings = fs
 		s.Actions, s.Tasks, s.Verifications = Actions(fs), Ownership(fs), Verifications(fs)
 	}
+	s.Moments, s.Cases = Timeline(s), Cases(s)
 
 	s.Events = n
 	for i := len(ring) - 1; i >= 0; i-- {
