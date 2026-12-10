@@ -1,7 +1,7 @@
 // Command mirage-console serves the platform's own dashboard, read-only, on
 // loopback (internal/console, docs/P10-CONSOLE.md).
 //
-//	mirage-console -evidence E [-findings F] [-runs DIR] [-observer O [-sandbox IP,...]] [-lab-manifest M] [-listen 127.0.0.1:8790]
+//	mirage-console -evidence E [-findings F] [-runs DIR] [-observer O [-sandbox IP,...]] [-lab-manifest M] [-gate DIR] [-listen 127.0.0.1:8790]
 //
 // It reads the logs, verifies them as it reads, and rebuilds its pages when
 // a log changes. It writes nothing, opens no connection, and refuses any
@@ -42,6 +42,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	observer := fl.String("observer", "", "the ARTEX observer's log")
 	sandbox := fl.String("sandbox", "", "comma-separated addresses ARTEX's sandbox connects from; needs -observer")
 	manifest := fl.String("lab-manifest", "", "the ARTEX lab manifest to hold lab runs and the observer to")
+	gate := fl.String("gate", "", "the release gate's directory (readiness.json, test.json), shown as unverified")
 	if fl.Parse(args) != nil || fl.NArg() != 0 {
 		return 2
 	}
@@ -60,7 +61,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, ready cha
 	if *sandbox != "" {
 		sources = strings.Split(*sandbox, ",")
 	}
-	cfg := console.Config{Evidence: *evidence, Findings: *findings, Runs: *runs, Observer: *observer, Sandbox: sources, LabManifest: *manifest}
+	cfg := console.Config{Evidence: *evidence, Findings: *findings, Runs: *runs, Observer: *observer, Sandbox: sources, LabManifest: *manifest, Gate: *gate}
 	// The logs are read once before serving, so a log that does not verify
 	// is reported here as well as on every page.
 	if _, err := console.Build(cfg, time.Now()); err != nil {

@@ -301,8 +301,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - **Parts one to four done:** `mirage-console` serves all five views over
   the verified logs: Overview, Honeypot intelligence, ARTEX security
   testing, Three-team management and Cross-system investigation
-  (`docs/P10-CONSOLE.md`). Still open: agent permission test results from
-  the release gate, and live ARTEX lab data.
+  (`docs/P10-CONSOLE.md`). The release gate's test results for agent
+  permissions, evidence integrity and scope enforcement are shown too,
+  labelled unverified. Still open: live ARTEX lab data.
 
 **P11. Team agents (optional, separately decided).**
 - LLM-driven agents for the three teams, each holding its existing role

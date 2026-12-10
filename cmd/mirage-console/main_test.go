@@ -62,8 +62,9 @@ func TestServesAndStops(t *testing.T) {
 	done := make(chan int, 1)
 	var out, errb bytes.Buffer
 	manifest, _ := filepath.Abs("../../deploy/lab/manifest.json")
+	gate := t.TempDir() // empty: its section says it could not be read
 	go func() {
-		done <- run(ctx, []string{"-evidence", ev, "-lab-manifest", manifest, "-listen", addr}, &out, &errb, ready)
+		done <- run(ctx, []string{"-evidence", ev, "-lab-manifest", manifest, "-gate", gate, "-listen", addr}, &out, &errb, ready)
 	}()
 	select {
 	case got := <-ready:
@@ -92,6 +93,9 @@ func TestServesAndStops(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 200 || !strings.Contains(string(body), "<code>artex-web</code> at <code>172.30.3.30:8787</code>") {
 		t.Errorf("GET /artex: %d, the lab manifest is not shown", res.StatusCode)
+	}
+	if !strings.Contains(string(body), "The gate's files could not be read") {
+		t.Error("-gate does not reach the page")
 	}
 	cancel()
 	select {
