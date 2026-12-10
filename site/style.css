@@ -47,8 +47,8 @@ code { background: var(--panel); border: 1px solid var(--line); border-radius: 4
 
 .top { border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .bar { display: flex; align-items: center; justify-content: space-between; height: 60px; gap: 16px; }
-.brand { font-family: var(--mono); font-weight: 700; color: var(--text); text-decoration: none; }
-nav { display: flex; gap: 20px; flex-wrap: wrap; }
+.brand { font-family: var(--mono); font-weight: 700; color: var(--text); text-decoration: none; white-space: nowrap; }
+nav { display: flex; gap: 18px; flex-wrap: nowrap; }
 nav a { color: var(--muted); text-decoration: none; font-size: 0.92rem; }
 nav a:hover { color: var(--text); }
 
@@ -99,7 +99,25 @@ pre code { background: none; border: 0; padding: 0; font-size: 0.9rem; }
 
 .foot { border-top: 1px solid var(--line); margin-top: 48px; padding-top: 20px; padding-bottom: 40px; color: var(--muted); font-size: 0.9rem; }
 
-@media (max-width: 640px) {
+.arch { margin: 0 0 12px; overflow-x: auto; }
+.arch svg { width: 100%; min-width: 620px; height: auto; display: block; }
+.arch rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; }
+.arch .iface rect { stroke: var(--accent); stroke-dasharray: 6 4; }
+.arch .ctl rect { stroke: var(--accent); }
+.arch .ext rect { stroke: var(--warn); stroke-dasharray: 6 4; }
+.arch text { font-family: var(--sans); font-size: 17px; fill: var(--text); }
+.arch text.t { font-weight: 700; font-size: 19px; }
+.arch text.s { font-family: var(--mono); font-size: 13px; fill: var(--muted); }
+.arch .link line { stroke: var(--accent); stroke-width: 2.5; }
+.arch .file line { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 4 4; }
+.arch-notes { padding-left: 20px; color: var(--muted); max-width: 52em; }
+.arch-notes li { margin: 8px 0; }
+.arch-notes b { color: var(--text); }
+
+@media (max-width: 900px) {
   nav { display: none; }
+}
+
+@media (max-width: 640px) {
   td:first-child { width: auto; }
 }
