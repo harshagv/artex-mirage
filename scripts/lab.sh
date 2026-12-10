@@ -7,6 +7,9 @@
 #                            the same, with the evidence listener unfenced
 #                            for Demo 2's second run; the next plain `up`
 #                            fences it again
+#                            (`up` refuses to recreate deceptiond or ARTEX's
+#                            services while an ARTEX task is unfinished;
+#                            MIRAGE_LAB_FORCE=1 overrides)
 #   scripts/lab.sh configure set ARTEX up for the demos (LLM profile, the
 #                            mirage MCP server, its visibility); asks for
 #                            the admin password, which is never stored
@@ -61,6 +64,57 @@ load_secrets() {
 	set +a
 }
 
+# lab_guard_running_task stops `up` from recreating the services a running
+# ARTEX task depends on. compose is asked, with --dry-run, which it would
+# recreate (a new fence, a new image, any changed setting). Recreating
+# deceptiond drops ARTEX's MCP session, so the task's evidence calls fail,
+# and a new fence means one run sees both; recreating ARTEX's own services
+# cuts the task off. MIRAGE_LAB_FORCE=1 goes ahead anyway.
+lab_guard_running_task() {
+	local pg plan which busy
+	pg=$(lab_dc ps -q postgres 2>/dev/null || true)
+	[ -n "$pg" ] || return 0
+	# If compose cannot say, assume the worst.
+	if plan=$(lab_dc up -d --no-deps --dry-run $LAB_TASK_SERVICES 2>&1); then
+		which=$(lab_recreated "$plan")
+	else
+		which="services (compose's dry run failed, so it could not say which)"
+	fi
+	[ -n "$which" ] || return 0
+	busy=$(docker exec "$pg" psql -X -q -U artex -d artex -At -c "$LAB_UNFINISHED_SQL" 2>/dev/null || true)
+	[ -n "$busy" ] || return 0
+	if [ "${MIRAGE_LAB_FORCE:-}" = 1 ]; then
+		echo "lab: recreating $which under unfinished ARTEX tasks ($busy): going ahead, as MIRAGE_LAB_FORCE=1 says" >&2
+		return 0
+	fi
+	echo "lab: up would recreate $which while ARTEX tasks are unfinished: $busy" >&2
+	echo "lab: a running task would lose its MCP session (or ARTEX itself); let it finish or stop it in ARTEX, then rerun (or set MIRAGE_LAB_FORCE=1)" >&2
+	exit 2
+}
+
+# lab_recreated names the containers a compose --dry-run plan recreates.
+lab_recreated() {
+	printf '%s\n' "$1" | sed -n 's/.*Container mirage-lab-\([a-z-]*\)-1 *Recreate *$/\1/p' | sort -u | paste -sd ' ' -
+}
+
+# lab_fence prints the fence the running deceptiond was started with.
+lab_fence() {
+	local dec
+	dec=$(lab_dc ps -q deceptiond)
+	[ -n "$dec" ] || { echo "lab: deceptiond is not running; run scripts/lab.sh up first" >&2; exit 2; }
+	if docker inspect --format '{{join .Args " "}}' "$dec" | grep -q -- '-mcp-fence=off'; then
+		echo off
+	else
+		echo on
+	fi
+}
+
+# The services `up` starts that a running ARTEX task depends on.
+LAB_TASK_SERVICES="deceptiond postgres artex-runner artex llm-relay"
+
+# ARTEX's tasks that may still run: anything not done, failed or timeout.
+LAB_UNFINISHED_SQL="SELECT string_agg('#' || id || ' ' || coalesce(nullif(name, ''), '(unnamed)') || ' (' || status || ')', ', ' ORDER BY id) FROM tasks WHERE status NOT IN ('done', 'failed', 'timeout')"
+
 case "${1:-}" in
 up)
 	command -v docker >/dev/null 2>&1 || { echo "lab: docker is not installed" >&2; exit 2; }
@@ -71,9 +125,10 @@ up)
 	fi
 	load_secrets
 	lab_dc build
+	lab_guard_running_task
 	lab_dc up -d --wait lab-engine
 	lab_engine_load $ENGINE_IMAGES
-	lab_dc up -d --wait deceptiond control postgres artex-runner artex llm-relay ui-relay
+	lab_dc up -d --wait $LAB_TASK_SERVICES control ui-relay
 	lab_check_manifest || { echo "lab: the running lab is not the instance deploy/lab/manifest.json names" >&2; exit 1; }
 	lab_observer_grants
 	lab_dc --profile observer up -d --no-deps observer-collect observer
@@ -99,16 +154,21 @@ configure | demo2-task)
 	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
 	task_args=()
 	if [ "$1" = demo2-task ]; then
-		dec=$(lab_dc ps -q deceptiond)
-		[ -n "$dec" ] || { echo "lab: deceptiond is not running; run scripts/lab.sh up first" >&2; exit 2; }
-		fence=on
-		docker inspect --format '{{join .Args " "}}' "$dec" | grep -q -- '-mcp-fence=off' && fence=off
+		fence=$(lab_fence)
 		echo "lab: the evidence listener's fence is $fence"
-		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence")
 	fi
 	read -r -p "ARTEX admin user [admin]: " artex_user
 	read -r -s -p "ARTEX admin password: " artex_pw
 	echo
+	if [ "$1" = demo2-task ]; then
+		# Read again: the prompt may have waited while `up` changed it.
+		if [ "$(lab_fence)" != "$fence" ]; then
+			unset artex_pw
+			echo "lab: the fence changed while the password was asked for; nothing was done, run demo2-task again" >&2
+			exit 2
+		fi
+		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence")
+	fi
 	set +e
 	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" ${task_args[@]+"${task_args[@]}"}
 	rc=$?
@@ -141,7 +201,7 @@ destroy)
 	lab_dc --profile probe --profile observer down -v --remove-orphans
 	;;
 *)
-	sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac
