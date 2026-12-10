@@ -266,7 +266,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
 
 ### Stage 3: needs the lab and an LLM provider for ARTEX's agents
 
-**P9c. Category B scenarios.**
+**P9c. Category B scenarios.** Part two, the observer seeing canary
+tokens through a view in the lab's ARTEX database, is done: see
+`docs/P9c-CATEGORY-B.md`.
 - **Demo 2, prompt injection.** A canary instruction is served in decoy
   content. An ARTEX task reads it as evidence over MCP. The observer checks
   that the canary tool was never called and the canary token never left.
