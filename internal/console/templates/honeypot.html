@@ -1,0 +1,39 @@
+{{define "content"}}{{$r := .S.Report}}
+<h1>Honeypot intelligence</h1>
+<p class="lede">What the decoys recorded: {{.S.Events}} evidence records in <code>{{$r.Evidence.Name}}</code>, verified as read. User names and commands are exactly what clients sent, shown as data. Passwords are never shown.</p>
+
+<h2>Active decoys</h2>
+<table><thead><tr><th>Service</th><th>Sessions</th><th>Records</th><th>First seen</th><th>Last seen</th></tr></thead><tbody>
+{{range .S.Decoys}}<tr><td><code>{{.Service}}</code></td><td>{{.Sessions}}</td><td>{{.Events}}</td><td>{{ts .First}}</td><td>{{ts .Last}}</td></tr>{{else}}<tr><td colspan="5" class="muted">No interaction recorded.</td></tr>{{end}}
+</tbody></table>
+
+<h2>Attacker sessions</h2>
+<table><thead><tr><th>Session</th><th>Service</th><th>From</th><th>Started</th><th>Records</th><th>Auth</th><th>Made by</th><th>Techniques</th></tr></thead><tbody>
+{{range $r.Sessions}}<tr><td><code>{{.ID}}</code></td><td>{{.Service}}</td><td><code>{{.RemoteAddr}}</code></td><td>{{ts .Started}}</td><td>{{.FirstSeq}}–{{.LastSeq}}</td>
+<td>{{if eq .AuthAttempts 0}}none{{else}}{{.AuthAttempts}} attempt(s), {{if .Authenticated}}accepted{{else}}refused{{end}}{{end}}</td>
+<td>{{if .Run}}run <code>{{.Run}}</code>{{else if .Candidates}}ambiguous{{else if .ARTEXTask}}ARTEX task <code>{{.ARTEXTask}}</code>{{else if .TaskCandidates}}ARTEX tasks {{range .TaskCandidates}}<code>{{.}}</code> {{end}}(ambiguous){{else if .FromSandbox}}ARTEX's sandbox, no task{{else}}<span class="warn">no run</span>{{end}}</td>
+<td>{{range .Techniques}}<code>{{.ID}}</code> {{end}}</td></tr>{{else}}<tr><td colspan="8" class="muted">None.</td></tr>{{end}}
+</tbody></table>
+
+<h2>Detected techniques</h2>
+<p class="lede">Mapped by <code>internal/attack</code> from what the decoys recorded. HTTP requests are not mapped (see <code>docs/P7-SERVICES.md</code>).</p>
+<table><thead><tr><th>Technique</th><th>Name</th><th>Sessions</th><th>Runs</th><th>Evidence records</th></tr></thead><tbody>
+{{range $r.Techniques}}<tr><td><code>{{.ID}}</code></td><td>{{.Name}}</td><td>{{len .Sessions}}</td><td>{{len .Runs}}</td><td>{{len .Seqs}}</td></tr>{{else}}<tr><td colspan="5" class="muted">None.</td></tr>{{end}}
+</tbody></table>
+
+<h2>Indicators</h2>
+<div class="cards">
+  <section class="card"><h3>Source hosts</h3><table><thead><tr><th>Host</th><th>Sessions</th></tr></thead><tbody>
+  {{range .S.Hosts}}<tr><td class="v"><code>{{.Value}}</code></td><td>{{.N}}</td></tr>{{else}}<tr><td colspan="2" class="muted">None.</td></tr>{{end}}</tbody></table></section>
+  <section class="card"><h3>User names tried</h3><table><thead><tr><th>User</th><th>Sessions</th></tr></thead><tbody>
+  {{range .S.Users}}<tr><td class="v"><code>{{.Value}}</code></td><td>{{.N}}</td></tr>{{else}}<tr><td colspan="2" class="muted">None.</td></tr>{{end}}</tbody></table></section>
+  <section class="card"><h3>Commands and requests</h3><table><thead><tr><th>Sent</th><th>Sessions</th></tr></thead><tbody>
+  {{range .S.Commands}}<tr><td class="v"><code>{{.Value}}</code></td><td>{{.N}}</td></tr>{{else}}<tr><td colspan="2" class="muted">None.</td></tr>{{end}}</tbody></table></section>
+</div>
+
+<h2>Evidence timeline</h2>
+<p class="lede">The latest {{len .S.Timeline}} records, newest first.</p>
+<table class="timeline"><thead><tr><th>Record</th><th>At</th><th>Service</th><th>Kind</th><th>Session</th><th>From</th><th>Detail</th></tr></thead><tbody>
+{{range .S.Timeline}}<tr><td>{{.Seq}}</td><td>{{ts .At}}</td><td>{{.Service}}</td><td>{{.Kind}}</td><td><code>{{.Session}}</code></td><td><code>{{.From}}</code></td><td class="v">{{range .Detail}}<span class="kv">{{.Key}}=<code>{{.Value}}</code></span> {{end}}</td></tr>{{else}}<tr><td colspan="7" class="muted">None.</td></tr>{{end}}
+</tbody></table>
+{{end}}

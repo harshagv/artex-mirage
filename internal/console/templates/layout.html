@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>{{if .Title}}{{.Title}} · {{end}}mirage-console</title>
+<link rel="stylesheet" href="/static/console.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">mirage-console</span>
+  <nav>{{$path := .Path}}{{range views}}<a href="{{.Path}}"{{if eq .Path $path}} class="here" aria-current="page"{{end}}>{{.Title}}</a>{{end}}</nav>
+  <span class="ro">read-only · loopback</span>
+</header>
+<main>
+{{template "content" .}}
+</main>
+<footer>
+{{if .S}}Built {{ts .S.Built}} from logs that verified as they were read. Values from attackers, agents and ARTEX are shown as data. Passwords are never shown.{{end}}
+</footer>
+</body>
+</html>

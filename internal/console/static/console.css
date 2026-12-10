@@ -1,0 +1,37 @@
+:root { color-scheme: light dark; --bg: #f7f7f5; --fg: #1d1d1b; --muted: #6b6b66; --line: #d9d9d4; --card: #ffffff;
+  --ok: #1a7f37; --warn: #9a6700; --bad: #c62828; --accent: #2f5bd3; }
+@media (prefers-color-scheme: dark) { :root { --bg: #151514; --fg: #ececea; --muted: #9b9b96; --line: #34342f; --card: #1e1e1c;
+  --ok: #4ac26b; --warn: #d4a72c; --bad: #ff6b6b; --accent: #7ea2ff; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.top { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: baseline; padding: .8rem 1.5rem; border-bottom: 1px solid var(--line); background: var(--card); }
+.brand { font-weight: 700; }
+nav { display: flex; flex-wrap: wrap; gap: .3rem 1rem; }
+nav a { color: var(--fg); text-decoration: none; padding: .1rem 0; border-bottom: 2px solid transparent; }
+nav a.here { border-bottom-color: var(--accent); font-weight: 600; }
+.ro { margin-left: auto; color: var(--muted); font-size: .85rem; }
+main { padding: 1rem 1.5rem 2rem; max-width: 1400px; }
+footer { padding: 1rem 1.5rem; color: var(--muted); font-size: .85rem; border-top: 1px solid var(--line); }
+h1 { font-size: 1.5rem; margin: .5rem 0 1rem; }
+h2 { font-size: 1.15rem; margin: 1.6rem 0 .5rem; }
+h3 { font-size: 1rem; margin: 0 0 .5rem; }
+.lede { color: var(--muted); margin-top: 0; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; }
+.card h2 { margin-top: 0; }
+.big { font-size: 1.3rem; font-weight: 600; margin: .2rem 0 .5rem; }
+.muted { color: var(--muted); }
+.ok { color: var(--ok); font-weight: 600; }
+.warn { color: var(--warn); font-weight: 600; }
+.bad { color: var(--bad); font-weight: 600; }
+.alarm { border: 2px solid var(--bad); border-radius: 8px; padding: .5rem 1rem; margin-bottom: 1rem; background: var(--card); }
+.alarm pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+tr.serious td:nth-child(2) { color: var(--bad); font-weight: 600; }
+code { font: .85rem ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+.v code, .alarm code { white-space: normal; overflow-wrap: anywhere; }
+.wide { grid-column: 1 / -1; }
+.kv { margin-right: .4rem; }
+section > table, h2 + table, .lede + table { display: block; overflow-x: auto; }
