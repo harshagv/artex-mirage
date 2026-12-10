@@ -54,12 +54,13 @@ MIRAGE_MCP_TOKEN=$(lab_secret)
 MIRAGE_CONTROL_TOKEN=$(lab_secret)
 POSTGRES_PASSWORD=$(lab_secret)
 ARTEX_RUNNER_TOKEN=$(lab_secret)
-export MIRAGE_MCP_TOKEN MIRAGE_CONTROL_TOKEN POSTGRES_PASSWORD ARTEX_RUNNER_TOKEN
+MIRAGE_OBSERVER_DB_PASSWORD=$(lab_secret)
+export MIRAGE_MCP_TOKEN MIRAGE_CONTROL_TOKEN POSTGRES_PASSWORD ARTEX_RUNNER_TOKEN MIRAGE_OBSERVER_DB_PASSWORD
 
 cleanup() {
 	[ -n "$listener_pid" ] && kill "$listener_pid" 2>/dev/null || true
 	if [ "${DEMO5_KEEP:-0}" != 1 ]; then
-		dc --profile probe down -v --remove-orphans >/dev/null 2>&1 || true
+		dc --profile probe --profile observer down -v --remove-orphans >/dev/null 2>&1 || true
 	fi
 }
 trap cleanup EXIT
@@ -67,7 +68,7 @@ trap cleanup EXIT
 echo "== building the lab and the host-side verifier"
 GO111MODULE=on go build -trimpath -o bin/mirage-netcheck ./cmd/mirage-netcheck
 GO111MODULE=on go build -trimpath -o bin/mirage-scenario ./cmd/mirage-scenario
-dc --profile probe down -v --remove-orphans >/dev/null 2>&1 || true
+dc --profile probe --profile observer down -v --remove-orphans >/dev/null 2>&1 || true
 dc build
 echo "== starting A, B's stand-in and C"
 dc up -d --wait deceptiond control b-control
@@ -277,6 +278,75 @@ if [ "$artex" = 1 ]; then
 	else
 		bad "the run against ARTEX's database failed for another reason (see $run_dir/b-db.txt)"
 	fi
+
+	echo "== the observer: ARTEX's own records, read-only, into C"
+	lab_observer_grants || bad "the observer's grants did not apply to ARTEX's schema"
+	pg=$(dc ps -q postgres)
+	# as_observer SQL: run SQL as the observer role, over TCP as the
+	# collector connects. The password goes through the environment.
+	as_observer() { PGPASSWORD=$MIRAGE_OBSERVER_DB_PASSWORD docker exec -e PGPASSWORD "$pg" psql -X -q -At -h 172.30.3.31 -U mirage_observer -d artex -c "$1" 2>&1; }
+	if out=$(as_observer "SELECT count(id) FROM findings") && [[ "$out" =~ ^[0-9]+$ ]]; then
+		note "the observer role reads an observed column of ARTEX's findings"
+	else
+		bad "the observer role cannot read findings.id: $out"
+	fi
+	for q in "SELECT * FROM users" "SELECT * FROM user_sessions" "SELECT * FROM llm_profiles" "SELECT * FROM task_credentials" \
+		"SELECT * FROM settings" "SELECT report FROM findings" "SELECT detail FROM activity" "SELECT payload FROM exploration_nodes" \
+		"UPDATE findings SET status = 'fixed'" "CREATE TABLE observer_was_here (x int)"; do
+		out=$(as_observer "$q" || true)
+		if [[ "$out" == *"permission denied"* || "$out" == *"read-only transaction"* ]]; then
+			note "observer role refused: $q"
+		else
+			bad "the observer role was not refused: $q ($out)"
+		fi
+	done
+	observe() { dc --profile observer run --rm -T --no-deps "$@"; }
+	if observe observer-collect -once >"$run_dir/observer-collect.txt" 2>&1; then
+		note "the collector's check passed against ARTEX's own schema; $(cat "$run_dir/observer-collect.txt" | tail -1)"
+	else
+		bad "the collector failed (see $run_dir/observer-collect.txt)"
+	fi
+	# A grant beyond the observed columns stops the collector, and the grant
+	# script takes it away again.
+	docker exec "$pg" psql -X -q -U artex -d artex -c "GRANT SELECT (report) ON findings TO mirage_observer" >/dev/null
+	if observe observer-collect -once >"$run_dir/observer-overgrant.txt" 2>&1; then
+		bad "the collector ran with SELECT on findings.report"
+	elif grep -q "column privileges it should not: public.findings.report SELECT" "$run_dir/observer-overgrant.txt"; then
+		note "with one column too many granted, the collector refuses to run"
+	else
+		bad "the over-granted collector failed for another reason (see $run_dir/observer-overgrant.txt)"
+	fi
+	lab_observer_grants
+	observe observer-collect -once >/dev/null 2>&1 || bad "the collector did not recover after the grants were reset"
+	if observe observer -once >"$run_dir/observer-chain.txt" 2>&1; then
+		note "the observer in C chained the spool: $(tail -1 "$run_dir/observer-chain.txt")"
+	else
+		bad "the observer failed (see $run_dir/observer-chain.txt)"
+	fi
+	observe --entrypoint /usr/local/bin/mirage-observer observer verify-log /var/lib/mirage-observer/observer.jsonl >"$run_dir/observer-verify.txt" 2>&1 ||
+		bad "the observer log does not verify (see $run_dir/observer-verify.txt)"
+	want=$(shasum -a 256 "$LAB_MANIFEST" | cut -d' ' -f1)
+	if grep -q "^OK " "$run_dir/observer-verify.txt" && grep -q "lab manifest $want" "$run_dir/observer-verify.txt"; then
+		note "the observer log verifies, under this lab manifest: $(grep "start(s)" "$run_dir/observer-verify.txt" | sed 's/^ *//')"
+	else
+		bad "the observer log does not name this manifest (see $run_dir/observer-verify.txt)"
+	fi
+	# The observer has no network; ARTEX mounts neither the spool nor the log.
+	dc --profile observer up -d --no-deps observer >/dev/null
+	oid=$(dc --profile observer ps -q observer)
+	onets=$(docker inspect -f '{{.HostConfig.NetworkMode}} {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$oid")
+	if [ "$(echo $onets)" = "none none" ]; then
+		note "the observer runs with no network"
+	else
+		bad "the observer is on: $onets"
+	fi
+	for svc in artex artex-runner lab-engine; do
+		vols=$(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' "$(dc ps -q $svc)")
+		case "$vols" in
+		*observer-*) bad "$svc mounts an observer volume: $vols" ;;
+		*) note "$svc mounts neither the spool nor the observer log" ;;
+		esac
+	done
 
 	echo "== ARTEX and its relays"
 	if curl -fsS -m 10 http://127.0.0.1:8787/api/ready >/dev/null; then

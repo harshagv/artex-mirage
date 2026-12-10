@@ -42,6 +42,8 @@ load_secrets() {
 		} >"$env_file"
 		echo "lab: generated synthetic secrets in $env_file"
 	fi
+	# Secrets added since the file was first written.
+	grep -q '^MIRAGE_OBSERVER_DB_PASSWORD=' "$env_file" || echo "MIRAGE_OBSERVER_DB_PASSWORD=$(lab_secret)" >>"$env_file"
 	chmod 0600 "$env_file"
 	set -a
 	. "$env_file"
@@ -62,6 +64,8 @@ up)
 	lab_engine_load $ENGINE_IMAGES
 	lab_dc up -d --wait deceptiond control postgres artex-runner artex llm-relay ui-relay
 	lab_check_manifest || { echo "lab: the running lab is not the instance deploy/lab/manifest.json names" >&2; exit 1; }
+	lab_observer_grants
+	lab_dc --profile observer up -d --no-deps observer-collect observer
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there, and add the LLM provider in ARTEX's settings"
 	echo "lab: (Ollama: base URL http://172.30.3.40:11434, the LLM relay)"
@@ -71,12 +75,12 @@ status)
 	;;
 down)
 	load_secrets
-	lab_dc down
+	lab_dc --profile observer down
 	;;
 destroy)
 	[ "${2:-}" = --yes ] || { echo "lab: destroy deletes ARTEX's database and accounts; run: scripts/lab.sh destroy --yes" >&2; exit 2; }
 	load_secrets
-	lab_dc --profile probe down -v --remove-orphans
+	lab_dc --profile probe --profile observer down -v --remove-orphans
 	;;
 *)
 	sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'

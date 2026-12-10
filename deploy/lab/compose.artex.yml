@@ -246,6 +246,57 @@ services:
     networks:
       net-b: {ipv4_address: 172.30.3.22}
 
+  # The observer (internal/observer, docs/P9b-ARTEX-LAB.md part five) reads
+  # ARTEX's own records; it never asks ARTEX. Two halves, because its log is
+  # in C and C has no route to B:
+  #
+  # observer-collect, in B on net-b only: connects to ARTEX's database as
+  # mirage_observer, which can SELECT the observed columns and nothing else
+  # (the lab applies `mirage-observer grants`), and stops if the role can do
+  # more. It writes what changed to the spool. ARTEX does not mount it.
+  observer-collect:
+    image: artex-mirage/lab:local
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "65532:65532"
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.50
+    profiles: ["observer"]
+    stop_signal: SIGINT
+    # The fixed flags are in the entrypoint, so `run observer-collect -once`
+    # adds to them rather than replacing them.
+    entrypoint: ["/usr/local/bin/mirage-observer", "collect", "-lab-manifest=/lab/manifest.json", "-db-host=172.30.3.31", "-spool=/var/lib/mirage-observer-spool", "-state=/var/lib/mirage-observer-collect"]
+    environment:
+      MIRAGE_OBSERVER_DB_PASSWORD: ${MIRAGE_OBSERVER_DB_PASSWORD:?set MIRAGE_OBSERVER_DB_PASSWORD (scripts/lab.sh and demo5 do)}
+    volumes:
+      - observer-spool:/var/lib/mirage-observer-spool
+      - observer-collect:/var/lib/mirage-observer-collect
+      - ./manifest.json:/lab/manifest.json:ro
+    networks:
+      net-b: {ipv4_address: 172.30.3.23}
+
+  # observer, in C, with no network at all: it reads the spool, read-only,
+  # as untrusted input, and appends to the observer log.
+  observer:
+    image: artex-mirage/lab:local
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "65532:65532"
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.50
+    profiles: ["observer"]
+    stop_signal: SIGINT
+    network_mode: none
+    entrypoint: ["/usr/local/bin/mirage-observer", "chain", "-lab-manifest=/lab/manifest.json", "-spool=/spool", "-log=/var/lib/mirage-observer/observer.jsonl"]
+    volumes:
+      - observer-spool:/spool:ro
+      - observer-log:/var/lib/mirage-observer
+      - ./manifest.json:/lab/manifest.json:ro
+
 networks:
   net-b-runner:
     internal: true
@@ -263,3 +314,6 @@ volumes:
   artex-tasks:
   artex-audit:
   artex-keys:
+  observer-spool:
+  observer-collect:
+  observer-log:
