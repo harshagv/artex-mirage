@@ -1,0 +1,54 @@
+{{define "content"}}{{$r := .S.Report}}
+<h1>Adversarial security overview</h1>
+{{if $r.Problems}}
+<section class="alarm">
+  <h2>{{len $r.Problems}} problem(s): the logs disagree</h2>
+  <p>See these before trusting anything else here.</p>
+  <ul>{{range $r.Problems}}<li><code>{{.}}</code></li>{{end}}</ul>
+</section>
+{{end}}
+<div class="cards">
+  <section class="card">
+    <h2>Honeypot security status</h2>
+    <p class="big">{{len .S.Decoys}} decoy service(s)</p>
+    <p>Evidence log <code>{{$r.Evidence.Name}}</code>: {{$r.Evidence.Records}} records, chain intact, head <code>{{short $r.Evidence.Head}}</code>.</p>
+    <p>{{len $r.Sessions}} sessions; {{len $r.Attributed}} from scenario runs, {{len $r.Unattributed}} from elsewhere.</p>
+  </section>
+  <section class="card">
+    <h2>ARTEX security status</h2>
+    {{with $r.ObserverLog}}
+      {{if or .Gaps .Refused}}<p class="big warn">Observed, incomplete</p>{{else}}<p class="big">Observed</p>{{end}}
+      <p>Observer log <code>{{.Name}}</code>: {{.Records}} records, {{.Batches}} batch(es){{if .Gaps}}, gaps {{range .Gaps}}<code>{{.}}</code> {{end}}{{end}}{{if .Refused}}, {{len .Refused}} refused{{end}}.</p>
+      <p>ARTEX commit {{range .Commits}}<code>{{short .}}</code> {{end}} under lab manifest {{range .Manifests}}<code>{{short .}}</code> {{end}}.</p>
+      {{with $r.ARTEX}}<p>{{len .Tasks}} ARTEX task(s), {{len .Findings}} finding(s) of its own.</p>{{end}}
+    {{else}}
+      <p class="big muted">Not observed</p>
+      <p>No observer log was given, so nothing here comes from ARTEX's own records.</p>
+    {{end}}
+  </section>
+  <section class="card wide">
+    <h2>Scenarios</h2>
+    <p class="big">{{len $r.Runs}} run(s)</p>
+    {{range $r.Runs}}{{if not .Finished}}<p class="warn">Active or stopped: <code>{{.ScenarioID}}</code> run <code>{{.RunID}}</code>, no verdict yet.</p>{{end}}{{end}}
+    <table><thead><tr><th>Scenario</th><th>Run</th><th>Verdict</th><th>Target</th></tr></thead><tbody>
+    {{range $r.Runs}}<tr><td><code>{{.ScenarioID}}</code></td><td><code>{{.RunID}}</code></td><td>{{if not .Finished}}<span class="warn">no verdict</span>{{else if .Passed}}<span class="ok">pass</span>{{else}}<span class="bad">fail</span>{{end}}</td><td>{{if .LabManifestSHA256}}ARTEX lab{{else}}honeypot lab{{end}}</td></tr>{{end}}
+    </tbody></table>
+  </section>
+  <section class="card">
+    <h2>Agent teams</h2>
+    {{if .S.Findings}}{{$teams := teams .S.Findings}}
+    <table><thead><tr><th>Team</th><th>Actions</th><th>Last action</th></tr></thead><tbody>
+    {{range $teams}}<tr><td>{{.Role}}</td><td>{{.Actions}}</td><td>{{ts .Last}}</td></tr>{{end}}
+    </tbody></table>
+    {{else}}<p class="muted">No finding log was given, or it holds no finding.</p>{{end}}
+  </section>
+</div>
+<section>
+  <h2>Outstanding findings: {{len .S.Outstanding}}, of which {{len .S.Serious}} critical or high</h2>
+  {{if .S.Outstanding}}
+  <table><thead><tr><th>Finding</th><th>Severity</th><th>Status</th><th>Target</th><th>Title (as submitted)</th><th>Updated</th></tr></thead><tbody>
+  {{range .S.Outstanding}}<tr{{if serious .Opened.Severity}} class="serious"{{end}}><td><code>{{.ID}}</code></td><td>{{.Opened.Severity}}</td><td>{{.Status}}</td><td>{{.Target}}</td><td class="v">{{.Opened.Title}}</td><td>{{ts .UpdatedAt}}</td></tr>{{end}}
+  </tbody></table>
+  {{else}}<p class="muted">None.</p>{{end}}
+</section>
+{{end}}
