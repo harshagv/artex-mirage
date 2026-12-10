@@ -298,9 +298,10 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - The dashboard's five views (request section 8), over the logs and the
   PostgreSQL replica.
 - Read-only, on loopback, in Environment C.
-- **Part one done:** `mirage-console` serves the Overview and Honeypot
-  intelligence views over the verified logs (`docs/P10-CONSOLE.md`). The
-  other three views follow, as the lab gains the records they show.
+- **Parts one and two done:** `mirage-console` serves the Overview, Honeypot
+  intelligence and Three-team management views over the verified logs
+  (`docs/P10-CONSOLE.md`). The other two follow, as the lab gains the
+  records they show.
 
 **P11. Team agents (optional, separately decided).**
 - LLM-driven agents for the three teams, each holding its existing role

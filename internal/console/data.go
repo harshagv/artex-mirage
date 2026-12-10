@@ -80,6 +80,10 @@ type Snapshot struct {
 	Findings []finding.Finding
 	RunLogs  []string // base names
 
+	Actions       []Action // newest first
+	Tasks         []Task
+	Verifications []Verification
+
 	Decoys   []Decoy
 	Timeline []Event // newest first
 	Events   uint64
@@ -185,6 +189,7 @@ func Build(cfg Config, now time.Time) (*Snapshot, error) {
 		}
 		sort.Slice(fs, func(i, j int) bool { return fs[i].UpdatedAt.After(fs[j].UpdatedAt) })
 		s.Findings = fs
+		s.Actions, s.Tasks, s.Verifications = Actions(fs), Ownership(fs), Verifications(fs)
 	}
 
 	s.Events = n

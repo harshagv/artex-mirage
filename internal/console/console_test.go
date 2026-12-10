@@ -35,6 +35,7 @@ type lab struct {
 	dir, evidence, findings, runs string
 	ev                            *evidence.Store
 	password                      string
+	pin                           finding.EvidencePin
 }
 
 func newLab(t *testing.T) *lab {
@@ -89,6 +90,7 @@ func newLab(t *testing.T) *lab {
 	}
 	defer fs.Close()
 	pin := finding.EvidencePin{SessionIDs: []string{"s-1"}, FirstSeq: 1, LastSeq: 5, HeadSeq: last.Seq, Head: last.Hash}
+	l.pin = pin
 	if _, err := fs.Submit(teams.RoleResearch, finding.Opened{Title: hostileTitle, Summary: "s", Severity: finding.SeverityHigh, Component: "internal/emulator/sshpot", Evidence: pin}); err != nil {
 		t.Fatal(err)
 	}
@@ -358,3 +360,5 @@ func TestEveryBranchRenders(t *testing.T) {
 		t.Error("a complete observer log is not shown as observed")
 	}
 }
+
+func netipHost() netip.AddrPort { return netip.MustParseAddrPort(host) }
