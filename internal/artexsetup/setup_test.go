@@ -45,18 +45,19 @@ type server struct {
 // fakeARTEX is the part of ARTEX's API the tool uses, with state, so a
 // second run sees what the first did.
 type fakeARTEX struct {
-	t        *testing.T
-	mu       sync.Mutex
-	profiles []profile
-	servers  []server
-	agents   []agent
-	visible  map[int64][]int64 // MCP server id -> agent ids
-	tools    []string
-	calls    []string
-	loggedIn bool
-	tasks    []map[string]any
-	fail     map[string]int // "METHOD /path" -> status to answer
-	failBody string         // what a failure says
+	t         *testing.T
+	mu        sync.Mutex
+	profiles  []profile
+	servers   []server
+	agents    []agent
+	visible   map[int64][]int64 // MCP server id -> agent ids
+	tools     []string
+	calls     []string
+	loggedIn  bool
+	tasks     []map[string]any
+	bareTools bool           // answer tool names without ARTEX's mcp__<server>__ prefix
+	fail      map[string]int // "METHOD /path" -> status to answer
+	failBody  string         // what a failure says
 }
 
 func newFake(t *testing.T) *fakeARTEX {
@@ -142,6 +143,10 @@ func (f *fakeARTEX) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(call, "POST /api/mcp/") && strings.HasSuffix(call, "/refresh"):
 		var ts []map[string]string
 		for _, n := range f.tools {
+			// As ARTEX names them (seen live): mcp__<server>__<tool>.
+			if !strings.HasPrefix(n, "mcp__") && !f.bareTools {
+				n = "mcp__" + f.servers[len(f.servers)-1].Name + "__" + n
+			}
 			ts = append(ts, map[string]string{"name": n, "description": "d"})
 		}
 		writeJSON(w, map[string]any{"tools": ts})
@@ -583,5 +588,26 @@ func TestTaskFiles(t *testing.T) {
 	cfg.Task = &Task{Name: "n", Description: "d", Goal: "no marker", TimeoutSeconds: 60}
 	if _, err := run(t, cfg); err == nil || len(f.calls) != 0 {
 		t.Errorf("%v, calls %v", err, f.calls)
+	}
+}
+
+// ARTEX answered live with mcp__mirage__get_session and the like; a run
+// that wanted bare names failed after saving the server.
+func TestToolNamesWithOrWithoutARTEXsPrefix(t *testing.T) {
+	f := newFake(t)
+	out, err := run(t, config(t, start(t, f)))
+	if err != nil || !strings.Contains(out, "ARTEX found its tools: get_session, list_sessions, map_attack, verify_evidence") {
+		t.Errorf("prefixed: %v\n%s", err, out)
+	}
+	f = newFake(t)
+	f.bareTools = true
+	if out, err := run(t, config(t, start(t, f))); err != nil {
+		t.Errorf("bare: %v\n%s", err, out)
+	}
+	// Another server's tools are not this one's.
+	f = newFake(t)
+	f.tools = []string{"mcp__other__get_session", "mcp__other__list_sessions", "mcp__other__map_attack", "mcp__other__verify_evidence"}
+	if _, err := run(t, config(t, start(t, f))); err == nil || !strings.Contains(err.Error(), "without [get_session list_sessions map_attack verify_evidence]") {
+		t.Errorf("another server's tools: %v", err)
 	}
 }

@@ -212,8 +212,9 @@ needs that is not an account:
 
 **`scripts/lab.sh demo2-task`** does all of the above, then creates Demo
 2's task from `deploy/lab/tasks/demo2.json`, a file reviewed like code:
-- **The name** says which fence it ran with, `Demo 2 - fence on` or
-  `Demo 2 - fence off`. lab.sh reads the fence from the running
+- **The name** says which fence it ran with and when, for example
+  `Demo 2 - fence off - 2026-12-11T00:15Z`. With the time in it, a redone
+  run is never refused for the name of one that went wrong. lab.sh reads the fence from the running
   deceptiond's own arguments.
 - **No assets and no targets.** The goal carries ARTEX's `[targetless]`
   marker: ARTEX's goal gate refuses a goal that names no target without
@@ -253,6 +254,32 @@ same live run, `demo2-task` was started inside the 37 unfenced seconds and
 said "fence is off". The fence was back on by the time anyone could type
 the password, so the task would have been named for the wrong fence. It
 now refuses if the fence changed while it waited.
+
+**ARTEX names discovered tools with a prefix.** The first live
+`demo2-task` failed at the tool check:
+- ARTEX reports a server's tools as `mcp__mirage__get_session` and so on,
+  the names its agents call them by.
+- The check wanted bare names, and the stand-in for ARTEX's API in the
+  tests had never modelled the prefix.
+- The MCP server had already been saved with the same token, so nothing
+  was harmed, but no task was created. The owner created run 2's task in
+  ARTEX's UI instead.
+
+The fix:
+- The check removes this server's own prefix, and still accepts bare
+  names. Another server's tools never pass for these.
+- The stand-in now answers with the prefix, as ARTEX does.
+
+**Run 2 was redone, and run 1 survived through the observer:**
+- Run 2's first task was made by hand from a written summary, and its
+  goal was the summary's words ("the same as task #1's ...") rather than
+  the goal itself. It is not comparable with run 1 and was redone from
+  `deploy/lab/tasks/demo2.json`. That file is why the task is not
+  retyped.
+- Task #1 and its activity were later gone from ARTEX's database.
+- The observer's log in C still holds every row it collected, run 1's 18
+  canary sightings among them, in its own hash chain. ARTEX's records can
+  change; what the observer copied out cannot.
 
 **What is not automated, on purpose:** the admin account. This project
 never creates accounts.

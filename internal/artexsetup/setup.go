@@ -304,9 +304,13 @@ func (s *session) mcp(ctx context.Context, cfg Config, report func(string)) (id,
 	if err := s.do(ctx, "POST", fmt.Sprintf("/mcp/%d/refresh", saved.ID), map[string]any{}, &tools); err != nil {
 		return 0, fmt.Errorf("ARTEX could not list the MCP server's tools: %w", err)
 	}
+	// ARTEX names a server's tools mcp__<server>__<tool>, as its agents
+	// call them; a bare name is accepted too. Only this server's prefix is
+	// taken off, so another server's tool never passes for one of these.
+	prefix := "mcp__" + cfg.MCPName + "__"
 	var got []string
 	for _, t := range tools.Tools {
-		got = append(got, t.Name)
+		got = append(got, strings.TrimPrefix(t.Name, prefix))
 	}
 	var missing []string
 	for _, w := range cfg.MCPTools {
