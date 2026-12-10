@@ -1,13 +1,19 @@
 // Command mirage-correlate joins scenario runs, honeypot sessions, ATT&CK
 // techniques and findings into one evidence-backed report.
 //
-//	mirage-correlate -evidence E [-findings F] [-json R.json] [-md R.md] [-slack D] RUNLOG...
-//	mirage-correlate -evidence E [-findings F] [-slack D] -check R.json RUNLOG...
+//	mirage-correlate -evidence E [-findings F] [-observer O [-sandbox IP,...]] [-json R.json] [-md R.md] [-slack D] RUNLOG...
+//	mirage-correlate -evidence E [-findings F] [-observer O [-sandbox IP,...]] [-slack D] -check R.json RUNLOG...
 //
 // Every log is verified as it is read, then the logs are held to each other
 // (see internal/correlate). With neither -json nor -md, the Markdown report
 // goes to standard output. -check rebuilds the report from the logs and
 // compares it with a saved one, byte for byte.
+//
+// -observer adds ARTEX's side, from the observer's log (internal/observer):
+// ARTEX's tasks and findings as it recorded them, and each ARTEX lab run
+// held to the manifests the observer ran under. -sandbox names the addresses
+// ARTEX's sandbox connects from (in the lab, 172.30.2.50); honeypot sessions
+// from them are attributed to ARTEX's tasks.
 //
 // Exit status: 0 the logs agree (or the saved report matches); 1 the logs
 // disagree somewhere, and the report says where (or the saved report does
@@ -24,6 +30,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/harshagv/artex-mirage/internal/correlate"
 )
@@ -52,6 +59,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		mdOut        = fl.String("md", "", "write the Markdown report here")
 		check        = fl.String("check", "", "rebuild the report and compare it with this saved JSON report")
 		slack        = fl.Duration("slack", correlate.DefaultSlack, "tolerance on each run's time window when attributing sessions")
+		observerPath = fl.String("observer", "", "the ARTEX observer's log (optional)")
+		sandbox      = fl.String("sandbox", "", "comma-separated addresses ARTEX's sandbox connects from; needs -observer")
 	)
 	if err := fl.Parse(args); err != nil {
 		return exitError
@@ -62,7 +71,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if *check != "" && (*jsonOut != "" || *mdOut != "") {
 		return fail("-check compares; it writes nothing, so it takes no -json or -md")
 	}
-	inputs := append([]string{*evidencePath, *findingsPath}, fl.Args()...)
+	inputs := append([]string{*evidencePath, *findingsPath, *observerPath}, fl.Args()...)
 	for _, out := range []string{*jsonOut, *mdOut} {
 		if out == "" {
 			continue
@@ -77,7 +86,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return fail("-json and -md name the same file")
 	}
 
-	r, err := correlate.Correlate(correlate.Inputs{Evidence: *evidencePath, Findings: *findingsPath, Runs: fl.Args(), Slack: *slack})
+	var sources []string
+	if *sandbox != "" {
+		sources = strings.Split(*sandbox, ",")
+	}
+	r, err := correlate.Correlate(correlate.Inputs{Evidence: *evidencePath, Findings: *findingsPath, Runs: fl.Args(), Slack: *slack,
+		Observer: *observerPath, Sandbox: sources})
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -115,6 +129,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%d runs, %d sessions (%d from no run, %d ambiguous), %d techniques, %d problems\n",
 		len(r.Runs), len(r.Sessions), len(r.Unattributed()), len(r.Ambiguous()), len(r.Techniques), len(r.Problems))
+	if a := r.ARTEX; a != nil {
+		explained := 0
+		for _, s := range r.Sandboxed() {
+			if s.ARTEXTask != "" {
+				explained++
+			}
+		}
+		fmt.Fprintf(stdout, "ARTEX: %d tasks, %d findings; %d sessions from its sandbox, %d during one ARTEX task\n",
+			len(a.Tasks), len(a.Findings), len(r.Sandboxed()), explained)
+	}
 	return verdict(r)
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
+	"github.com/harshagv/artex-mirage/internal/observer"
 	"github.com/harshagv/artex-mirage/internal/scenario"
 )
 
@@ -115,5 +116,39 @@ func TestRefusals(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(runLog); !bytes.HasPrefix(b, []byte(`{"seq":1`)) {
 		t.Error("the run log changed")
+	}
+}
+
+// -observer adds ARTEX's side; -sandbox needs it; neither output may be
+// written over the observer log.
+func TestTheObserverFlags(t *testing.T) {
+	dir, ev, run := logs(t, 1)
+	spool := filepath.Join(dir, "spool")
+	if err := os.MkdirAll(spool, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	obs := filepath.Join(dir, "observer.jsonl")
+	o, err := observer.Open(obs, strings.Repeat("a", 64), strings.Repeat("c", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Close()
+
+	if code, _, stderr := call("-evidence", ev, "-sandbox", "172.30.2.50", run); code != exitError || !strings.Contains(stderr, "need the observer log") {
+		t.Errorf("-sandbox without -observer: %d %s", code, stderr)
+	}
+	if code, _, stderr := call("-evidence", ev, "-observer", obs, "-json", obs, run); code != exitError || !strings.Contains(stderr, "one of its own inputs") {
+		t.Errorf("a report over the observer log: %d %s", code, stderr)
+	}
+	jsonOut := filepath.Join(dir, "r.json")
+	code, out, stderr := call("-evidence", ev, "-observer", obs, "-sandbox", "172.30.2.50,172.30.2.50", "-json", jsonOut, run)
+	if code != exitOK || !strings.Contains(out, "ARTEX: 0 tasks, 0 findings; 0 sessions from its sandbox") {
+		t.Fatalf("with the observer: %d %s %s", code, out, stderr)
+	}
+	if code, out, _ := call("-evidence", ev, "-observer", obs, "-sandbox", "172.30.2.50", "-check", jsonOut, run); code != exitOK || !strings.Contains(out, "exactly the report") {
+		t.Errorf("-check with the observer: %d %s", code, out)
+	}
+	if code, out, _ := call("-evidence", ev, "-check", jsonOut, run); code != exitNegative || !strings.Contains(out, "MISMATCH") {
+		t.Errorf("-check without the observer it was built with: %d %s", code, out)
 	}
 }

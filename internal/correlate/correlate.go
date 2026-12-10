@@ -73,6 +73,12 @@ type Inputs struct {
 	Findings string   // the finding log; optional
 	Runs     []string // scenario run logs
 	Slack    time.Duration
+
+	// Observer is the ARTEX observer's log (internal/observer); optional.
+	Observer string
+	// Sandbox lists the addresses ARTEX's sandbox connects from, as the
+	// honeypot records them; it needs Observer.
+	Sandbox []string
 }
 
 // LogRef identifies a log a report was built from: its base name, record
@@ -117,6 +123,13 @@ type Session struct {
 	Run string `json:"run,omitempty"`
 	// Candidates lists the runs an ambiguous session matched.
 	Candidates []string `json:"candidates,omitempty"`
+
+	// FromSandbox: no run made it, and it came from ARTEX's sandbox.
+	FromSandbox bool `json:"from_sandbox,omitempty"`
+	// ARTEXTask is the one ARTEX task running when it started.
+	ARTEXTask string `json:"artex_task,omitempty"`
+	// TaskCandidates lists the ARTEX tasks it could belong to, when several.
+	TaskCandidates []string `json:"task_candidates,omitempty"`
 }
 
 // Run is one scenario run.
@@ -136,6 +149,9 @@ type Run struct {
 	CitedSeqs      []uint64        `json:"cited_seqs,omitempty"`
 	Techniques     []string        `json:"techniques,omitempty"`
 	Findings       []string        `json:"findings,omitempty"`
+	// An ARTEX lab run records the manifest that admitted it.
+	LabManifestSHA256 string `json:"lab_manifest_sha256,omitempty"`
+	LabCommit         string `json:"lab_commit,omitempty"`
 
 	evidence []scenario.Entry // the run's evidence records, for the checks
 }
@@ -159,6 +175,8 @@ type Finding struct {
 	// MissingSessions are sessions the finding cites that this evidence log
 	// does not hold.
 	MissingSessions []string `json:"missing_sessions,omitempty"`
+	// ARTEXTasks are the ARTEX tasks its cited sessions are attributed to.
+	ARTEXTasks []string `json:"artex_tasks,omitempty"`
 }
 
 // Linked reports whether the finding links to anything in this report.
@@ -184,6 +202,9 @@ type Report struct {
 	Techniques  []TechniqueSummary `json:"techniques"`
 	Findings    []Finding          `json:"findings"`
 	Problems    []string           `json:"problems"`
+
+	ObserverLog *ObserverRef `json:"observer_log,omitempty"`
+	ARTEX       *ARTEX       `json:"artex,omitempty"`
 }
 
 // Attributed, Unattributed and Ambiguous partition the sessions.
@@ -192,7 +213,12 @@ func (r Report) Attributed() []Session {
 }
 
 func (r Report) Unattributed() []Session {
-	return r.filter(func(s Session) bool { return s.Run == "" && len(s.Candidates) == 0 })
+	return r.filter(func(s Session) bool { return s.Run == "" && len(s.Candidates) == 0 && !s.FromSandbox })
+}
+
+// Sandboxed are the sessions from ARTEX's sandbox that no run made.
+func (r Report) Sandboxed() []Session {
+	return r.filter(func(s Session) bool { return s.FromSandbox })
 }
 
 func (r Report) Ambiguous() []Session {
@@ -227,6 +253,27 @@ func Correlate(in Inputs) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	if len(in.Sandbox) > 0 && in.Observer == "" {
+		return Report{}, errors.New("sandbox sources need the observer log: without ARTEX's tasks there is nothing to attribute to")
+	}
+	sandbox, err := parseSandbox(in.Sandbox)
+	if err != nil {
+		return Report{}, err
+	}
+	var artex *ARTEX
+	if in.Observer != "" {
+		ref, rows, problems, lastBatch, err := loadObserver(in.Observer)
+		if err != nil {
+			return Report{}, err
+		}
+		var more []string
+		artex, more = buildARTEX(rows, lastBatch)
+		artex.Sandbox = sandbox
+		r.ObserverLog, r.ARTEX = ref, artex
+		r.Problems = append(r.Problems, problems...)
+		r.Problems = append(r.Problems, more...)
+		r.Problems = append(r.Problems, checkLabRuns(runs, ref)...)
+	}
 
 	// The evidence log, verified record by record as it is read.
 	ev := newSessions()
@@ -243,6 +290,9 @@ func Correlate(in Inputs) (Report, error) {
 
 	sessions := ev.list()
 	attribute(sessions, runs, slack)
+	if artex != nil {
+		attributeSandbox(sessions, artex, slack)
+	}
 	ev.classify(sessions)
 	attributeTechniques(sessions, runs)
 
@@ -289,6 +339,7 @@ func loadRuns(paths []string) ([]Run, error) {
 		run := Run{
 			RunID: first.Entry.RunID, ScenarioID: first.Entry.ScenarioID,
 			ScenarioSHA256: first.Entry.ScenarioSHA256, ReplayOf: first.Entry.ReplayOf,
+			LabManifestSHA256: first.Entry.LabManifestSHA256, LabCommit: first.Entry.LabCommit,
 			Log:     LogRef{Name: filepath.Base(p), Records: last.Seq, Head: last.Hash},
 			Started: first.Entry.At.UTC(), Ended: last.Entry.At.UTC(),
 			Locals: []string{}, Sessions: []string{},
@@ -426,8 +477,11 @@ func (ss *sessions) classify(sessions []Session) {
 		i := idx[o.session]
 		s := sessions[i]
 		actor := "host " + hostOf(s.RemoteAddr)
-		if s.Run != "" {
+		switch {
+		case s.Run != "":
 			actor = "run " + s.Run
+		case s.ARTEXTask != "":
+			actor = "ARTEX task " + s.ARTEXTask
 		}
 		if o.user != "" {
 			if users[actor] == nil {
@@ -569,8 +623,11 @@ func linkFindings(fs []finding.Finding, runs []Run, sessions []Session, hashes m
 			Severity: string(f.Opened.Severity), Techniques: f.Opened.Techniques,
 		}
 		for _, id := range f.Opened.Evidence.SessionIDs {
-			if _, ok := byID[id]; ok {
+			if s, ok := byID[id]; ok {
 				rf.Sessions = append(rf.Sessions, id)
+				if s.ARTEXTask != "" && !slices.Contains(rf.ARTEXTasks, s.ARTEXTask) {
+					rf.ARTEXTasks = append(rf.ARTEXTasks, s.ARTEXTask)
+				}
 			} else {
 				rf.MissingSessions = append(rf.MissingSessions, id)
 			}

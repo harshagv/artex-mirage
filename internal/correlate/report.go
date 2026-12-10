@@ -107,6 +107,9 @@ func (r Report) Markdown() []byte {
 	for _, run := range r.Runs {
 		p("| scenario run: %s | %d | `%s` |", lit(run.Log.Name), run.Log.Records, run.Log.Head)
 	}
+	if o := r.ObserverLog; o != nil {
+		p("| ARTEX observer: %s | %d | `%s` |", lit(o.Name), o.Records, o.Head)
+	}
 	p("")
 
 	passed := 0
@@ -129,6 +132,17 @@ func (r Report) Markdown() []byte {
 	p("- **ATT&CK techniques observed:** %d.", len(r.Techniques))
 	if r.FindingsLog != nil {
 		p("- **Findings:** %d linked to these runs or sessions, of %d in the log.", linked, len(r.Findings))
+	}
+	if a := r.ARTEX; a != nil {
+		sb := r.Sandboxed()
+		explained := 0
+		for _, s := range sb {
+			if s.ARTEXTask != "" {
+				explained++
+			}
+		}
+		p("- **ARTEX, as observed:** %d task(s), %d finding(s) of its own. %d honeypot session(s) from its sandbox, %d of them during one ARTEX task.",
+			len(a.Tasks), len(a.Findings), len(sb), explained)
 	}
 	if len(r.Problems) == 0 {
 		p("- **Problems:** none. Every evidence record a run cites is in one of its own sessions, and every recorded evidence head matches this log.")
@@ -163,6 +177,9 @@ func (r Report) Markdown() []byte {
 		p("- Started %s, %s long. Scenario file SHA-256 `%s`.", run.Started.Format(time.RFC3339), run.Ended.Sub(run.Started).Round(time.Millisecond), run.ScenarioSHA256)
 		if run.ReplayOf != "" {
 			p("- A replay of run %s.", lit(run.ReplayOf))
+		}
+		if run.LabManifestSHA256 != "" {
+			p("- Against the ARTEX lab: admitted by lab manifest `%s`, ARTEX commit `%s`.", run.LabManifestSHA256, run.LabCommit)
 		}
 		if len(run.Criteria) > 0 {
 			var cs []string
@@ -244,10 +261,17 @@ func (r Report) Markdown() []byte {
 						basis = append(basis, "cites session "+lit(id)+", from no run")
 					}
 				}
+				for _, t := range f.ARTEXTasks {
+					basis = append(basis, "cites a session from ARTEX task "+lit(t))
+				}
 				p("| %s | %s | %s | %s | %s |", lit(f.ID), lit(f.Status), lit(f.Target), lit(f.Title), strings.Join(basis, "; "))
 			}
 		}
 		p("")
+	}
+
+	if a := r.ARTEX; a != nil {
+		r.artexMarkdown(p)
 	}
 
 	if other := r.Unattributed(); len(other) > 0 {
@@ -285,6 +309,9 @@ func (r Report) Markdown() []byte {
 		p("deceptiond -verify <evidence log> -findings-path <finding log>")
 	}
 	p("mirage-scenario verify-log <run log>")
+	if r.ObserverLog != nil {
+		p("mirage-observer verify-log <observer log>")
+	}
 	p("```")
 	p("")
 	p("And the correlation is a pure function of the logs: given the same logs,")
@@ -325,4 +352,85 @@ func techs(s Session) string {
 		parts[i] = fmt.Sprintf("%s (%s)", t.ID, seqs(t.Seqs, 6))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// artexMarkdown renders ARTEX's side. Every name in it is ARTEX's, and ARTEX
+// is under test: they are quoted as data.
+func (r Report) artexMarkdown(p func(string, ...any)) {
+	a, o := r.ARTEX, r.ObserverLog
+	p("## ARTEX, as the observer recorded it")
+	p("")
+	p("Read from ARTEX's own database by a role that can read the observed")
+	p("columns and nothing else (`internal/observer`), never from what an agent")
+	p("said it did. Names are ARTEX's and quoted as data.")
+	p("")
+	p("- Observed under lab manifest(s) %s, ARTEX commit(s) %s; %d batch(es) read.", lits(o.Manifests), lits(o.Commits), o.Batches)
+	if len(o.Gaps) > 0 || len(o.Refused) > 0 {
+		p("- **Incomplete:** batches never read: %s; batches refused: %d.", lits(o.Gaps), len(o.Refused))
+	}
+	p("- Sandbox sources: %s.", lits(a.Sandbox))
+	if u := a.Unassigned; u.Activity+u.ToolCalls+u.ModelCalls > 0 {
+		p("- Activity naming no observed task: %d record(s), %d tool call(s), %d model call(s).", u.Activity, u.ToolCalls, u.ModelCalls)
+	}
+	p("")
+	if len(a.Tasks) == 0 {
+		p("No ARTEX task was observed.")
+		p("")
+	} else {
+		p("| Task | Name | Status | Window | Activity (errors) | Tools | Model calls, tokens in/out | ARTEX findings | Honeypot sessions |")
+		p("|---|---|---|---|---|---|---|---|---|")
+		for _, t := range a.Tasks {
+			window := "unknown"
+			if !t.Created.IsZero() {
+				window = t.Created.Format(time.RFC3339) + " to "
+				switch {
+				case t.Ended != nil:
+					window += t.Ended.Format(time.RFC3339)
+				case t.Open:
+					window += "still open"
+				}
+			}
+			if t.Removed {
+				window += ", removed"
+			}
+			u := t.Usage
+			p("| %s | %s | %s | %s | %d (%d) | %s | %d, %d/%d | %s | %s |", lit(t.ID), lit(t.Name), lit(t.Status), window,
+				u.Activity, u.Errors, lits(u.Tools), u.ModelCalls, u.InputTokens, u.OutputTokens, lits(t.Findings), lits(t.Sessions))
+		}
+		p("")
+	}
+	if len(a.Findings) > 0 {
+		p("### ARTEX's own findings")
+		p("")
+		p("| Finding | Task | Name | Class | Severity | Status | Verification |")
+		p("|---|---|---|---|---|---|---|")
+		for _, f := range a.Findings {
+			status := lit(f.Status)
+			if f.Removed {
+				status += ", removed"
+			}
+			p("| %s | %s | %s | %s | %s | %s | %s |", lit(f.ID), lit(f.Task), lit(f.Name), lit(f.Vulnclass), lit(f.Severity), status, lit(f.Verification))
+		}
+		p("")
+	}
+	if sb := r.Sandboxed(); len(sb) > 0 {
+		p("### Honeypot sessions from ARTEX's sandbox")
+		p("")
+		p("No scenario run made these. A session is given to an ARTEX task only")
+		p("when exactly one task's window holds its start.")
+		p("")
+		p("| Session | Service | From | Records | ARTEX task |")
+		p("|---|---|---|---|---|")
+		for _, s := range sb {
+			task := "none: no ARTEX task explains it"
+			switch {
+			case s.ARTEXTask != "":
+				task = lit(s.ARTEXTask)
+			case len(s.TaskCandidates) > 0:
+				task = "ambiguous: " + lits(s.TaskCandidates)
+			}
+			p("| %s | %s | %s | %d to %d | %s |", lit(s.ID), lit(s.Service), lit(s.RemoteAddr), s.FirstSeq, s.LastSeq, task)
+		}
+		p("")
+	}
 }

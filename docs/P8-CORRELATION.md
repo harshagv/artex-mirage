@@ -147,11 +147,88 @@ from QA, and the author of the change approving their own weakening is
 exactly what the gate exists to stop. So the P8b lab is left as it was,
 and the duplication stays until QA rules on it.
 
+## P9c: the observer joins the correlation
+
+`mirage-correlate -observer O [-sandbox IP,...]` adds ARTEX's side, from the
+observer's log (`internal/observer`, `docs/P9b-ARTEX-LAB.md` part five).
+The rules are the same as above:
+- every log is verified as it is read;
+- the logs are held to each other;
+- nothing is guessed;
+- the report is rebuilt byte for byte.
+
+The join:
+
+- **Lab runs to the observer.** An ARTEX lab run records the lab manifest
+  that admitted it, and the observer records the manifests it ran under. A
+  lab run whose manifest the observer never ran under is a problem: ARTEX's
+  side of it was not observed.
+- **ARTEX's own records.** The observer log is replayed into ARTEX's tasks
+  and findings, as last observed. Activity joins a task by its
+  exploration; tool and model usage join by task id. What names no
+  observed task is counted apart.
+  - A task's window runs from `created_at` to `completed_at` or
+    `deleted_at`. If neither is set, it runs to the batch that saw the row
+    deleted. If the row was never deleted, it is still open, and the window
+    runs to the observer's last batch.
+  - A time that does not parse is a problem, and that task is not used.
+- **Honeypot sessions to ARTEX tasks.** A session that no run made, from a
+  sandbox source, is ARTEX's sandbox traffic. In the lab the sandbox source
+  is 172.30.2.50, the nested engine on the A-B interface; ARTEX's
+  sandboxed tasks reach A's decoys only from there.
+  - The session is given to the one task whose window, widened by the
+    slack, holds its start.
+  - Several tasks: ambiguous, and none is chosen.
+  - None: reported as sandbox traffic that no ARTEX task explains.
+  - Classification counts that task as the actor, as it does a run.
+- **Findings to ARTEX tasks,** through the sessions they cite.
+- **Gaps and refused batches** in the observer log are problems: ARTEX's
+  record is incomplete there.
+
+Without `-observer`, the report has no new key and is byte for byte what
+P8c gave, so saved reports still check.
+
+**Live, in `make demo5-artex`,** the correlation runs over three logs:
+A's evidence log, the observer's log and the Category B run log. It finds
+no problem:
+- The Category B run is shown under the manifest the observer ran under.
+- Three sessions came from ARTEX's sandbox, and none of them is during an
+  ARTEX task:
+  - the two connections of the probe from inside ARTEX's nested engine;
+  - the smoke task's `GET /` through ARTEX's egress proxy. That task was
+    the runner's own, not an ARTEX task, and the report says so rather
+    than guess.
+- The three sessions from the probe containers are not counted as the
+  sandbox's.
+- `-check` rebuilds the report byte for byte.
+
+A session given to an ARTEX task live needs ARTEX to run a task, which
+needs the operator's ARTEX account and LLM provider. That is Demo 4.
+
+**Breakages, each caught.** Thirteen in the code, each failing a test:
+- attribution ignoring the window;
+- ambiguity resolved by taking the first;
+- lab runs not held to the observer;
+- gaps that are not problems;
+- an open task without a window;
+- sandbox sessions counted as from no run;
+- tokens not summed;
+- deletions not applied;
+- an unparsable time used anyway;
+- findings not linked to tasks;
+- any host counted as the sandbox;
+- ARTEX's finding names unquoted in the Markdown;
+- sandbox sources accepted without the observer.
+
+The deletion mutant was at first missed, because no fixture deleted a
+row. One now does.
+
 ## Not done, or not proven
 
-- **ARTEX does not receive anything.** The request's Demo 1 ends with
-  "ARTEX receives the event". That needs the lab (P9b), and the observer
-  joins the correlation in P9c.
+- **ARTEX has received nothing live yet.** The request's Demo 1 ends with
+  "ARTEX receives the event". The observer and the join exist (P9b, P9c);
+  a live ARTEX task needs the operator's ARTEX account and LLM provider,
+  and comes with Demo 4.
 - **Attribution assumes no address translation.** It matches a run's local
   address to the honeypot's view of the remote address. That holds on
   loopback and on one host. Once A, B and C are separate container networks
