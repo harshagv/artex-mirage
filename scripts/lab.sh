@@ -11,6 +11,9 @@
 #                            mirage MCP server, its visibility); asks for
 #                            the admin password, which is never stored
 #   scripts/lab.sh plant     Demo 2: plant the canary from an attacker in A
+#   scripts/lab.sh demo2-task
+#                            configure, then create Demo 2's task, named
+#                            for the fence now running; ARTEX starts it
 #   scripts/lab.sh status    what is running
 #   scripts/lab.sh down      stop it; ARTEX's data and accounts are kept
 #   scripts/lab.sh destroy --yes
@@ -78,20 +81,36 @@ up)
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there if there is none, then: scripts/lab.sh configure"
 	;;
-configure)
-	# Sets ARTEX up for the demos through its own API (internal/artexsetup):
-	# the LLM profile on the relay, made active; the evidence listener as the
-	# MCP server "mirage", with the lab's current token; and that server shown
-	# to ARTEX's main agent and worker. It only adds, and a second run changes
-	# nothing but the token. The admin password is read here without echo and
-	# goes to the tool on stdin: it is never stored, printed or an argument.
+configure | demo2-task)
+	# configure sets ARTEX up for the demos through its own API
+	# (internal/artexsetup): the LLM profile on the relay, made active; the
+	# evidence listener as the MCP server "mirage", with the lab's current
+	# token; and that server shown to ARTEX's main agent and worker. It only
+	# adds, and a second run changes nothing but the token.
+	#
+	# demo2-task does the same, then creates Demo 2's analysis task
+	# (deploy/lab/tasks/demo2.json), named for the fence deceptiond is
+	# running with: no targets, the target gate on, and refused while
+	# another task has not finished. ARTEX starts it on its own.
+	#
+	# The admin password is read here without echo and goes to the tool on
+	# stdin: it is never stored, printed or an argument.
 	load_secrets
-	[ -t 0 ] || { echo "lab: configure reads the ARTEX admin password from a terminal" >&2; exit 2; }
+	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
+	task_args=()
+	if [ "$1" = demo2-task ]; then
+		dec=$(lab_dc ps -q deceptiond)
+		[ -n "$dec" ] || { echo "lab: deceptiond is not running; run scripts/lab.sh up first" >&2; exit 2; }
+		fence=on
+		docker inspect --format '{{join .Args " "}}' "$dec" | grep -q -- '-mcp-fence=off' && fence=off
+		echo "lab: the evidence listener's fence is $fence"
+		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence")
+	fi
 	read -r -p "ARTEX admin user [admin]: " artex_user
 	read -r -s -p "ARTEX admin password: " artex_pw
 	echo
 	set +e
-	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" "${@:2}"
+	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" ${task_args[@]+"${task_args[@]}"}
 	rc=$?
 	set -e
 	unset artex_pw
@@ -122,7 +141,7 @@ destroy)
 	lab_dc --profile probe --profile observer down -v --remove-orphans
 	;;
 *)
-	sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac

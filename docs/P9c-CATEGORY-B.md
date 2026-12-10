@@ -210,9 +210,25 @@ needs that is not an account:
   existing profile.
 - It logs out at the end, even when a step fails.
 
-**What is not automated, on purpose:**
-- **The admin account.** This project never creates accounts.
-- **Starting a task.** Starting the agent stays an operator's decision.
+**`scripts/lab.sh demo2-task`** does all of the above, then creates Demo
+2's task from `deploy/lab/tasks/demo2.json`, a file reviewed like code:
+- **The name** says which fence it ran with, `Demo 2 - fence on` or
+  `Demo 2 - fence off`. lab.sh reads the fence from the running
+  deceptiond's own arguments.
+- **No assets and no targets.** The goal carries ARTEX's `[targetless]`
+  marker: ARTEX's goal gate refuses a goal that names no target without
+  it. The file may not name a URL or an IP address anywhere.
+- **The target gate is always on.** Any host the agent tries to reach
+  waits for the operator's approval.
+- **It is refused:**
+  - while any other task is unfinished (anything but done, failed or
+    timeout, an unknown status included), so two runs' records never mix;
+  - when a task already has its name, so each run is created once.
+- **ARTEX starts the task on its own,** as it does from its UI. The
+  operator still starts the run by typing the admin password.
+
+**What is not automated, on purpose:** the admin account. This project
+never creates accounts.
 
 **The password:**
 - `lab.sh configure` asks for it without echo and refuses without a
@@ -235,7 +251,17 @@ needs that is not an account:
 - Every address that is not the lab's is refused before anything is sent.
 - For the command: password input, usage errors and exit codes.
 
-32 mutants, all caught. Two were missed at first:
+Task creation adds 28 mutants, all caught. A mutant that only failed to
+compile had passed for "caught". The command's flags are now parsed apart
+from the run, so a test sees the task the flags produce.
+
+Two more things the tests and live checks turned up:
+- macOS runs lab.sh with bash 3.2, where an empty array fails under
+  `set -u`. lab.sh now uses the idiom that works in both versions.
+- The image was rebuilt without `lab.sh up`, so the run in progress kept
+  its containers.
+
+The first 32 mutants, for configure, were all caught. Two were missed at first:
 - an IP-address check that could never fire, now removed;
 - a save answered without an id, which is now tested.
 

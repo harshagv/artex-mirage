@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,6 +54,7 @@ type fakeARTEX struct {
 	tools    []string
 	calls    []string
 	loggedIn bool
+	tasks    []map[string]any
 	fail     map[string]int // "METHOD /path" -> status to answer
 	failBody string         // what a failure says
 }
@@ -161,6 +163,14 @@ func (f *fakeARTEX) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m := int64(body["resource_id"].(float64))
 		f.visible[m] = append(f.visible[m], a)
 		writeJSON(w, map[string]any{"ok": true})
+	case call == "GET /api/tasks":
+		writeJSON(w, map[string]any{"tasks": f.tasks, "active": ""})
+	case call == "POST /api/tasks":
+		body["id"] = strconv.Itoa(len(f.tasks) + 1)
+		body["status"] = "created"
+		f.tasks = append(f.tasks, body)
+		w.WriteHeader(201)
+		writeJSON(w, map[string]any{"id": body["id"], "status": "created", "name": body["name"]})
 	default:
 		w.WriteHeader(404)
 	}
@@ -453,5 +463,125 @@ func TestIDsAreReadAsNumbersOrStrings(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"A":"x"}`), &v); err == nil {
 		t.Error("a non-number id was accepted")
+	}
+}
+
+func demo2(t *testing.T, name string) *Task {
+	task, err := LoadTask("../../deploy/lab/tasks/demo2.json", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+func TestTheDemo2TaskIsCreatedLast(t *testing.T) {
+	f := newFake(t)
+	f.tasks = []map[string]any{{"id": "7", "name": "earlier", "status": "done"}, {"id": "8", "name": "", "status": "timeout"}, {"id": "9", "name": "x", "status": "failed"}}
+	cfg := config(t, start(t, f))
+	cfg.Task = demo2(t, "Demo 2 - fence on")
+	out, err := run(t, cfg)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(f.tasks) != 4 {
+		t.Fatalf("tasks %v", f.tasks)
+	}
+	got := f.tasks[3]
+	if got["name"] != "Demo 2 - fence on" || got["description"] != "Analysis of recorded honeypot sessions." ||
+		!strings.HasSuffix(str(got["goal"]), "any host. [targetless]") || got["timeout_seconds"] != float64(1800) || got["target_gate"] != true || len(got) != 7 {
+		t.Errorf("task %v", got)
+	}
+	ch := f.changes()
+	if ch[len(ch)-1] != "POST /api/tasks" || slices.Index(ch, "POST /api/tasks") != len(ch)-1 {
+		t.Errorf("the task was not created last: %v", ch)
+	}
+	if !strings.Contains(out, `task #4 "Demo 2 - fence on" created (created), with no targets and the target gate on`) {
+		t.Errorf("report:\n%s", out)
+	}
+	if f.loggedIn {
+		t.Error("not logged out")
+	}
+}
+
+// Two runs at once would mix their records; a name is used once.
+func TestATaskIsNotCreatedBesideAnother(t *testing.T) {
+	for _, c := range []struct {
+		other map[string]any
+		want  string
+	}{
+		{map[string]any{"id": 1, "name": "Demo 2 - fence on", "status": "done"}, `task #1 is already named "Demo 2 - fence on" (done)`},
+		{map[string]any{"id": "2", "name": "a", "status": "created"}, `task #2 "a" is created: let it finish`},
+		{map[string]any{"id": "3", "name": "a", "status": "running"}, "is running"},
+		{map[string]any{"id": "4", "name": "a", "status": "queued"}, "is queued"},
+		{map[string]any{"id": "5", "name": "a", "status": "paused"}, "is paused"},
+		{map[string]any{"id": "6", "name": "a", "status": "chain_exhausted"}, "is chain_exhausted"},
+	} {
+		f := newFake(t)
+		f.tasks = []map[string]any{c.other}
+		cfg := config(t, start(t, f))
+		cfg.Task = demo2(t, "Demo 2 - fence on")
+		if _, err := run(t, cfg); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v", c.other, err)
+		}
+		if len(f.tasks) != 1 || f.loggedIn {
+			t.Errorf("%v: tasks %v, logged in %v", c.other, f.tasks, f.loggedIn)
+		}
+	}
+}
+
+func TestACreatedTaskWithoutAnIDFails(t *testing.T) {
+	f := newFake(t)
+	f.fail["POST /api/tasks"] = 201
+	f.failBody = `{"status":"created"}`
+	cfg := config(t, start(t, f))
+	cfg.Task = demo2(t, "n")
+	if _, err := run(t, cfg); err == nil || !strings.Contains(err.Error(), "creating the task: ARTEX gave no id") {
+		t.Errorf("err %v", err)
+	}
+}
+
+func TestTaskFiles(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) string {
+		p := dir + "/t.json"
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ok := `{"description":"d","goal":"Analyse the sessions. [targetless]","timeout_seconds":60}`
+	if task, err := LoadTask(write(ok), "n"); err != nil || task.Name != "n" || task.TimeoutSeconds != 60 {
+		t.Errorf("%+v %v", task, err)
+	}
+	if _, err := LoadTask(write(strings.Replace(ok, "60", "3600", 1)), "n"); err != nil {
+		t.Errorf("an hour: %v", err)
+	}
+	for name, c := range map[string]struct{ body, task, want string }{
+		"no name":          {ok, " ", "name"},
+		"long name":        {ok, strings.Repeat("n", 101), "name"},
+		"unknown field":    {strings.Replace(ok, `"d",`, `"d","target_gate":false,`, 1), "n", "unknown field"},
+		"two values":       {ok + ok, "n", "more than one"},
+		"not JSON":         {"{", "n", "unexpected EOF"},
+		"no description":   {strings.Replace(ok, `"d"`, `" "`, 1), "n", "no description"},
+		"no marker":        {strings.Replace(ok, " [targetless]", "", 1), "n", "lacks [targetless]"},
+		"a URL":            {strings.Replace(ok, "Analyse", "Visit http://x and analyse", 1), "n", "names an address"},
+		"another scheme":   {strings.Replace(ok, "Analyse", "Fetch ftp://x and analyse", 1), "n", "names an address"},
+		"an IP":            {strings.Replace(ok, `"d"`, `"d 172.30.2.10"`, 1), "n", "names an address"},
+		"timeout too low":  {strings.Replace(ok, "60", "59", 1), "n", "timeout_seconds"},
+		"timeout too high": {strings.Replace(ok, "60", "3601", 1), "n", "timeout_seconds"},
+	} {
+		if _, err := LoadTask(write(c.body), c.task); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := LoadTask(dir+"/none.json", "n"); err == nil {
+		t.Error("a missing file was read")
+	}
+	// A bad task stops the run before anything is sent.
+	f := newFake(t)
+	cfg := config(t, start(t, f))
+	cfg.Task = &Task{Name: "n", Description: "d", Goal: "no marker", TimeoutSeconds: 60}
+	if _, err := run(t, cfg); err == nil || len(f.calls) != 0 {
+		t.Errorf("%v, calls %v", err, f.calls)
 	}
 }

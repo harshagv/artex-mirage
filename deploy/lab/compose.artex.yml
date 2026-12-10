@@ -266,6 +266,7 @@ services:
     environment: [MIRAGE_MCP_TOKEN]
     volumes:
       - ./manifest.json:/lab/manifest.json:ro
+      - ./tasks:/lab/tasks:ro
     networks:
       net-b: {ipv4_address: 172.30.3.24}
 

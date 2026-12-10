@@ -1,7 +1,10 @@
 // Command mirage-artex-setup sets the lab's ARTEX up for this project's
 // demos, through ARTEX's own API (see internal/artexsetup):
 //
-//	mirage-artex-setup -lab-manifest PATH -user NAME < password
+//	mirage-artex-setup -lab-manifest PATH -user NAME [-task FILE -task-name NAME] < password
+//
+// With -task it then creates that analysis task (internal/artexsetup.Task),
+// which ARTEX starts on its own.
 //
 // The admin password is the first line of standard input, and the MCP
 // token comes from MIRAGE_MCP_TOKEN; neither is a flag, so neither is in
@@ -36,6 +39,21 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdin io.Reader, getenv func(string) string, stdout, stderr io.Writer) int {
+	cfg, ok := configure(args, stdin, getenv, stderr)
+	if !ok {
+		return 2
+	}
+	if err := artexsetup.Run(ctx, cfg, func(s string) { fmt.Fprintln(stdout, s) }); err != nil {
+		fmt.Fprintln(stderr, "mirage-artex-setup:", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, "ARTEX is set up for the demos")
+	return 0
+}
+
+// configure turns the flags, the password and the token into a checked
+// configuration, or says on stderr why it cannot.
+func configure(args []string, stdin io.Reader, getenv func(string) string, stderr io.Writer) (artexsetup.Config, bool) {
 	fs := flag.NewFlagSet("mirage-artex-setup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var (
@@ -49,41 +67,44 @@ func run(ctx context.Context, args []string, stdin io.Reader, getenv func(string
 		mcpURL   = fs.String("mcp-url", "http://172.30.2.10:8822/mcp", "the evidence listener")
 		tools    = fs.String("mcp-tools", "get_session,list_sessions,map_attack,verify_evidence", "tools ARTEX must find on it")
 		agents   = fs.String("agents", "mainagent,worker", "ARTEX agents (keys) to show it to; others are left as they are")
+		taskFile = fs.String("task", "", "an analysis task to create once ARTEX is set up (a JSON file)")
+		taskName = fs.String("task-name", "", "the task's name in ARTEX; needed with -task")
 	)
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return artexsetup.Config{}, false
 	}
-	if fs.NArg() != 0 || *manifest == "" || *user == "" {
-		fmt.Fprintln(stderr, "usage: mirage-artex-setup -lab-manifest PATH -user NAME < password")
-		return 2
+	if fs.NArg() != 0 || *manifest == "" || *user == "" || (*taskFile == "") != (*taskName == "") {
+		fmt.Fprintln(stderr, "usage: mirage-artex-setup -lab-manifest PATH -user NAME [-task FILE -task-name NAME] < password")
+		return artexsetup.Config{}, false
 	}
 	m, err := labmanifest.Load(*manifest)
 	if err != nil {
 		fmt.Fprintln(stderr, "mirage-artex-setup:", err)
-		return 2
+		return artexsetup.Config{}, false
+	}
+	var task *artexsetup.Task
+	if *taskFile != "" {
+		if task, err = artexsetup.LoadTask(*taskFile, *taskName); err != nil {
+			fmt.Fprintln(stderr, "mirage-artex-setup:", err)
+			return artexsetup.Config{}, false
+		}
 	}
 	pw, err := readPassword(stdin)
 	if err != nil {
 		fmt.Fprintln(stderr, "mirage-artex-setup:", err)
-		return 2
+		return artexsetup.Config{}, false
 	}
 	cfg := artexsetup.Config{
 		Manifest: m, ARTEX: *artex, User: *user, Password: pw,
 		LLMName: *llmName, LLMModel: *llmModel, LLMBaseURL: *llmURL,
 		MCPName: *mcpName, MCPURL: *mcpURL, MCPToken: getenv("MIRAGE_MCP_TOKEN"),
-		MCPTools: list(*tools), Agents: list(*agents),
+		MCPTools: list(*tools), Agents: list(*agents), Task: task,
 	}
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintln(stderr, "mirage-artex-setup:", err)
-		return 2
+		return artexsetup.Config{}, false
 	}
-	err = artexsetup.Run(ctx, cfg, func(s string) { fmt.Fprintln(stdout, s) })
-	if err != nil {
-		fmt.Fprintln(stderr, "mirage-artex-setup:", err)
-		return 1
-	}
-	fmt.Fprintln(stdout, "ARTEX is set up for the demos")
-	return 0
+	return cfg, true
 }
 
 // readPassword takes the first line of r, without its line ending.

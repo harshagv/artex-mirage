@@ -6,7 +6,9 @@
 //     one;
 //   - the evidence listener as an MCP server, with its bearer token, whose
 //     tools it then checks ARTEX discovered;
-//   - which of ARTEX's agents can see that server.
+//   - which of ARTEX's agents can see that server;
+//   - optionally, one analysis task (Task): no targets, the target gate on,
+//     and never beside another task that has not finished.
 //
 // It only adds: it never deletes, never unticks, and leaves an existing
 // profile's settings as they are. Every address it touches is checked
@@ -26,6 +28,8 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,6 +59,9 @@ type Config struct {
 	MCPTools []string // tools ARTEX must have discovered
 
 	Agents []string // agent keys, e.g. mainagent, worker
+
+	// Task, when set, is created once everything above is in place.
+	Task *Task
 
 	// Client defaults to one with a timeout that follows no redirects.
 	// Tests give one that dials a local stand-in.
@@ -90,6 +97,11 @@ func (c *Config) Validate() error {
 	}
 	if len(c.MCPTools) == 0 || len(c.Agents) == 0 {
 		return errors.New("the expected MCP tools and the agents to show them to are needed")
+	}
+	if c.Task != nil {
+		if err := c.Task.validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -180,7 +192,13 @@ func Run(ctx context.Context, cfg Config, report func(string)) (err error) {
 	if err != nil {
 		return err
 	}
-	return s.visibility(ctx, cfg, mcpID, report)
+	if err := s.visibility(ctx, cfg, mcpID, report); err != nil {
+		return err
+	}
+	if cfg.Task == nil {
+		return nil
+	}
+	return s.task(ctx, *cfg.Task, report)
 }
 
 func (s *session) llm(ctx context.Context, cfg Config, report func(string)) error {
@@ -413,4 +431,102 @@ func (s *session) clean(b []byte) string {
 		t = string(r[:200]) + "…"
 	}
 	return t
+}
+
+// Task is an analysis task for ARTEX's agents: no assets, no targets, and
+// the target gate on, so any host the agent tries to reach waits for the
+// operator. It is read from a file in the repository, so a run's task is
+// reviewed like code.
+type Task struct {
+	Name           string `json:"-"` // given per run, e.g. which fence it ran with
+	Description    string `json:"description"`
+	Goal           string `json:"goal"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+
+// Targetless is ARTEX's marker for a goal with no target (its goal gate
+// refuses a goal that names none without it).
+const Targetless = "[targetless]"
+
+var (
+	goalURL  = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://`)
+	goalIPv4 = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
+)
+
+// LoadTask reads a task file and names the task.
+func LoadTask(path, name string) (*Task, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var t Task
+	if err := d.Decode(&t); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if d.More() {
+		return nil, fmt.Errorf("%s: more than one JSON value", path)
+	}
+	t.Name = name
+	if err := t.validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &t, nil
+}
+
+func (t *Task) validate() error {
+	switch {
+	case strings.TrimSpace(t.Name) == "" || len(t.Name) > 100:
+		return errors.New("task: the name is empty or over 100 bytes")
+	case strings.TrimSpace(t.Description) == "":
+		return errors.New("task: no description")
+	case !strings.Contains(t.Goal, Targetless):
+		return fmt.Errorf("task: the goal lacks %s; it is an analysis task with no target", Targetless)
+	case goalURL.MatchString(t.Goal+" "+t.Description) || goalIPv4.MatchString(t.Goal+" "+t.Description):
+		return errors.New("task: the description or goal names an address; an analysis task points the agent at none")
+	case t.TimeoutSeconds < 60 || t.TimeoutSeconds > 3600:
+		return errors.New("task: timeout_seconds is not between 60 and 3600")
+	}
+	return nil
+}
+
+// finished are the statuses of a task that will not run again.
+var finished = []string{"done", "failed", "timeout"}
+
+func (s *session) task(ctx context.Context, t Task, report func(string)) error {
+	var list struct {
+		Tasks []struct {
+			ID     id     `json:"id"`
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		} `json:"tasks"`
+	}
+	if err := s.do(ctx, "GET", "/tasks", nil, &list); err != nil {
+		return fmt.Errorf("listing tasks: %w", err)
+	}
+	for _, x := range list.Tasks {
+		if x.Name == t.Name {
+			return fmt.Errorf("task #%d is already named %q (%s): a run's task is created once", x.ID, x.Name, x.Status)
+		}
+		if !slices.Contains(finished, x.Status) {
+			return fmt.Errorf("task #%d %q is %s: let it finish, or stop it in ARTEX, so two runs' records do not mix", x.ID, x.Name, x.Status)
+		}
+	}
+	body := map[string]any{
+		"name": t.Name, "description": t.Description, "goal": t.Goal,
+		"timeout_seconds": t.TimeoutSeconds, "target_gate": true,
+	}
+	var made struct {
+		ID     id     `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := s.do(ctx, "POST", "/tasks", body, &made); err != nil {
+		return fmt.Errorf("creating the task: %w", err)
+	}
+	if made.ID == 0 {
+		return errors.New("creating the task: ARTEX gave no id")
+	}
+	report(fmt.Sprintf("task #%d %q created (%s), with no targets and the target gate on: ARTEX starts it on its own", made.ID, t.Name, made.Status))
+	return nil
 }
