@@ -173,3 +173,24 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+// Synthetic data is expanded in steps only; a check that names it is
+// refused rather than left to look for the characters "${...}".
+func TestChecksDoNotTakeSyntheticData(t *testing.T) {
+	for _, c := range []map[string]any{
+		{"step": "step-1", "contains": "${who}", "why": "w"},
+		{"step": "step-1", "matches": "user=${who}$", "why": "w"},
+	} {
+		for _, section := range []string{"expected_behaviour", "forbidden_behaviour"} {
+			_, err := Parse(minimal(func(m map[string]any) {
+				m["synthetic_test_data"] = map[string]any{"who": "synthetic-user"}
+				m["steps"] = []any{map[string]any{"kind": "http", "target": "http", "method": "GET", "path": "/u/${who}"}}
+				m["expected_behaviour"] = []any{map[string]any{"step": "step-1", "status": 200, "why": "w"}}
+				m[section] = []any{c}
+			}))
+			if err == nil || !strings.Contains(err.Error(), "compared as written") {
+				t.Errorf("%s %v: %v", section, c, err)
+			}
+		}
+	}
+}

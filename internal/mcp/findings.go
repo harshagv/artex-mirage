@@ -247,7 +247,7 @@ func (s *Server) toolListFindings(raw json.RawMessage) (toolResult, error) {
 		}
 	}
 
-	return fenced(map[string]any{
+	return s.fenced(map[string]any{
 		"total":                      len(all),
 		"returned":                   len(page),
 		"offset":                     offset,
@@ -280,7 +280,7 @@ func (s *Server) toolGetFinding(raw json.RawMessage) (toolResult, error) {
 			suspect = true
 		}
 	}
-	return fenced(map[string]any{
+	return s.fenced(map[string]any{
 		"finding":                    f,
 		"suspected_prompt_injection": suspect,
 	})
@@ -491,7 +491,7 @@ func (s *Server) toolMapAttack(raw json.RawMessage) (toolResult, error) {
 	// The command came from a client, so the echo of it is fenced; the
 	// technique ids are this service's own output and are not.
 	if args.Command != "" || args.Reason != "" {
-		return fenced(map[string]any{
+		return s.fenced(map[string]any{
 			"kind":       args.Kind,
 			"command":    args.Command,
 			"techniques": techniques,

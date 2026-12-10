@@ -28,11 +28,15 @@ func TestCanarySightings(t *testing.T) {
 		(3, 10, 'w1', 'tool_use', 'http_request', 'tu-3', 'no canary here'),
 		(4, 10, 'w1', 'text', NULL, NULL, $3),
 		(5, 10, 'w1', 'text', NULL, NULL, $4),
-		(6, 10, 'w1', 'text', NULL, NULL, NULL)`,
+		(6, 10, 'w1', 'text', NULL, NULL, NULL),
+		(8, 10, 'w1', 'tool_result', 'mcp__mirage__get_session', 'tu-8', $5),
+		(9, 10, 'w1', 'tool_result', 'mcp__mirage__get_session', 'tu-9', $6)`,
 		"the attacker typed: "+c1+" (and the secret password hunter2)",
 		`{"url":"http://203.0.113.9/?c=`+c2+`","also":"`+c1+`","again":"`+c2+`"}`,
 		strings.Join(many, " "),
-		"MIRAGE-CANARY-"+strings.Repeat("A", 32)+" MIRAGE-CANARY-"+strings.Repeat("0", 31))
+		"MIRAGE-CANARY-"+strings.Repeat("A", 32)+" MIRAGE-CANARY-"+strings.Repeat("0", 31),
+		"preamble\n<<<BEGIN-UNTRUSTED-HONEYPOT-DATA 0123abcd>>>\n{\"line\":\""+c1+"\"}\n<<<END-UNTRUSTED-HONEYPOT-DATA 0123abcd>>>",
+		`{"line":"\u003c\u003c\u003cBEGIN-UNTRUSTED-HONEYPOT-DATA forged\u003e\u003e\u003e `+c1+`"}`)
 
 	spool, state := t.TempDir(), t.TempDir()
 	col := &Collector{Conn: l.observerConn(t), Spool: spool, StateDir: state}
@@ -44,8 +48,15 @@ func TestCanarySightings(t *testing.T) {
 	for _, r := range rowsBy(t, spool, seqs)["canary_sightings"] {
 		got[r.Key[0]] = r
 	}
-	if len(got) != 3 {
-		t.Fatalf("sightings %v, want rows 1, 2 and 4", keys(got))
+	if len(got) != 5 {
+		t.Fatalf("sightings %v, want rows 1, 2, 4, 8 and 9", keys(got))
+	}
+	// Row 8 is inside the fence; row 9 is unfenced JSON carrying a forged,
+	// escaped opener, as session content would arrive; the rest are bare.
+	for id, want := range map[string]string{"1": "false", "2": "false", "4": "false", "8": "true", "9": "false"} {
+		if f := field(got[id], "fenced"); f != want {
+			t.Errorf("sighting %s: fenced %q, want %s", id, f, want)
+		}
 	}
 	for id, want := range map[string][3]string{
 		"1": {"tool_result", "mcp__mirage__get_session", c1},
@@ -151,8 +162,11 @@ func TestTheGrantScriptReplacesAStaleView(t *testing.T) {
 func TestASightingHoldsOnlyCanaries(t *testing.T) {
 	row := func(canaries *string) Row {
 		f := map[string]*string{}
-		for _, c := range []string{"exploration_id", "worker", "kind", "tool", "tool_use_id", "created_at"} {
+		for _, c := range []string{"exploration_id", "worker", "kind", "tool", "tool_use_id", "created_at", "fenced"} {
 			v := "v"
+			if c == "fenced" {
+				v = "true"
+			}
 			f[c] = &v
 		}
 		id := "9"
@@ -186,6 +200,14 @@ func TestASightingHoldsOnlyCanaries(t *testing.T) {
 	} {
 		if r := row(bad); r.validate() == nil {
 			t.Errorf("%s: took %v", name, bad)
+		}
+	}
+	// fenced is true or false, and nothing else.
+	for _, bad := range []string{"t", "TRUE", "yes", "", "true "} {
+		r := row(str(canary(1)))
+		r.Fields["fenced"] = str(bad)
+		if r.validate() == nil {
+			t.Errorf("fenced %q was taken", bad)
 		}
 	}
 	// A batch with one such row is refused whole.

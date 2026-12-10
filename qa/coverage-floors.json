@@ -1,7 +1,7 @@
 {
   "version": 1,
   "floors": {
-    "github.com/harshagv/artex-mirage/cmd/deceptiond": 10.5,
+    "github.com/harshagv/artex-mirage/cmd/deceptiond": 14.4,
     "github.com/harshagv/artex-mirage/cmd/mirage-console": 76.4,
     "github.com/harshagv/artex-mirage/cmd/mirage-correlate": 89.4,
     "github.com/harshagv/artex-mirage/cmd/mirage-lifecycle": 79.3,
@@ -33,7 +33,7 @@
     "github.com/harshagv/artex-mirage/internal/finding": 87.7,
     "github.com/harshagv/artex-mirage/internal/labmanifest": 93.7,
     "github.com/harshagv/artex-mirage/internal/labtest": 76.2,
-    "github.com/harshagv/artex-mirage/internal/mcp": 86,
+    "github.com/harshagv/artex-mirage/internal/mcp": 86.3,
     "github.com/harshagv/artex-mirage/internal/mcpclient": 83.3,
     "github.com/harshagv/artex-mirage/internal/message": 85.4,
     "github.com/harshagv/artex-mirage/internal/netcheck": 90.6,

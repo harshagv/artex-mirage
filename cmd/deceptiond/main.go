@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -83,6 +84,7 @@ func run() error {
 		acceptAfter = flag.Int("accept-after", 3, "accept authentication after this many failed attempts (0 never accepts)")
 		creds       = flag.String("accept-creds", "", "comma-separated user:password pairs accepted immediately")
 		mcpAddr     = flag.String("mcp-addr", "", "listen address for the read-only MCP evidence listener, the one ARTEX reaches (empty disables it); the token comes from "+tokenEnv)
+		mcpFence    = flag.String("mcp-fence", "on", "on, or off for the lab's Demo 2 only: the evidence listener then returns attacker-authored text without the nonce fence or the injection hint; needs -mcp-addr on a private IP literal")
 		controlAddr = flag.String("control-addr", "", "listen address for the MCP control listener, which serves the finding lifecycle (empty disables it); needs -findings-path; the token comes from "+controlTokenEnv)
 		headFile    = flag.String("head-file", "", "path to export the evidence chain head to (empty disables it); keep it off-host to detect a rewrite")
 		findingsLog = flag.String("findings-path", "", "path to the finding log, served on -control-addr only (empty disables the finding tools)")
@@ -331,7 +333,7 @@ func run() error {
 	// Which listeners run, and with which tokens, is settled before anything
 	// is opened: a misconfiguration is a startup failure, never a listener
 	// serving more than it should.
-	plan, err := planListeners(*mcpAddr, *controlAddr, *findingsLog, os.Getenv)
+	plan, err := settleListeners(*mcpAddr, *controlAddr, *findingsLog, *mcpFence, os.Getenv)
 	if err != nil {
 		return err
 	}
@@ -498,6 +500,46 @@ func run() error {
 type listenerPlan struct {
 	evidenceAddr, evidenceToken string
 	controlAddr, controlToken   string
+	unfenced                    bool // the evidence listener, for the lab's Demo 2
+}
+
+// settleListeners is planListeners with -mcp-fence applied: everything the
+// flags decide about the MCP listeners, before anything listens.
+func settleListeners(mcpAddr, controlAddr, findingsPath, fence string, getenv func(string) string) (listenerPlan, error) {
+	p, err := planListeners(mcpAddr, controlAddr, findingsPath, getenv)
+	if err != nil {
+		return p, err
+	}
+	return p, p.setFence(fence)
+}
+
+// setFence settles -mcp-fence. "off" takes this project's own defences off
+// the evidence listener, so it is allowed only where only the lab can reach
+// it: an evidence listener bound to one private (RFC 1918 or fc00::/7) IP
+// literal. A wildcard, loopback, a hostname or a public address is refused.
+// The control listener is never unfenced.
+func (p *listenerPlan) setFence(v string) error {
+	switch v {
+	case "on":
+		p.unfenced = false
+		return nil
+	case "off":
+	default:
+		return fmt.Errorf("-mcp-fence is %q: it is on or off", v)
+	}
+	if p.evidenceAddr == "" {
+		return errors.New("-mcp-fence=off needs -mcp-addr: only the evidence listener can be unfenced")
+	}
+	host, _, err := net.SplitHostPort(p.evidenceAddr)
+	if err != nil {
+		return fmt.Errorf("-mcp-addr %q: %w", p.evidenceAddr, err)
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() {
+		return fmt.Errorf("-mcp-fence=off needs -mcp-addr on a private IP literal, as in the lab; %q is not one", host)
+	}
+	p.unfenced = true
+	return nil
 }
 
 // planListeners settles the MCP listeners, refusing any configuration that
@@ -574,12 +616,12 @@ func sameListenAddr(a, b string) bool {
 // is empty.
 func buildListeners(plan listenerPlan, logPath string, findings *finding.Store, agents *agentauth.Registry, logger *slog.Logger) (evidence, control *http.Server, err error) {
 	if plan.evidenceAddr != "" {
-		if evidence, err = buildMCPServer(plan.evidenceAddr, mcp.SurfaceEvidence, plan.evidenceToken, logPath, nil, agents, logger); err != nil {
+		if evidence, err = buildMCPServer(plan.evidenceAddr, mcp.SurfaceEvidence, plan.evidenceToken, logPath, nil, agents, plan.unfenced, logger); err != nil {
 			return nil, nil, err
 		}
 	}
 	if plan.controlAddr != "" {
-		if control, err = buildMCPServer(plan.controlAddr, mcp.SurfaceControl, plan.controlToken, logPath, findings, agents, logger); err != nil {
+		if control, err = buildMCPServer(plan.controlAddr, mcp.SurfaceControl, plan.controlToken, logPath, findings, agents, false, logger); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -587,8 +629,9 @@ func buildListeners(plan listenerPlan, logPath string, findings *finding.Store, 
 }
 
 // buildMCPServer wires one MCP listener.
-func buildMCPServer(addr string, surface mcp.Surface, token, logPath string, findings *finding.Store, agents *agentauth.Registry, logger *slog.Logger) (*http.Server, error) {
+func buildMCPServer(addr string, surface mcp.Surface, token, logPath string, findings *finding.Store, agents *agentauth.Registry, unfenced bool, logger *slog.Logger) (*http.Server, error) {
 	srv, err := mcp.NewServer(mcp.Config{
+		Unfenced:     unfenced,
 		Token:        token,
 		EvidencePath: logPath,
 		Findings:     findings,

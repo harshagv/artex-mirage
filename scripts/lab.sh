@@ -3,6 +3,11 @@
 #
 #   scripts/lab.sh up        start it (builds the lab image, loads ARTEX's
 #                            worker images into the nested engine)
+#   MIRAGE_MCP_FENCE=off scripts/lab.sh up
+#                            the same, with the evidence listener unfenced
+#                            for Demo 2's second run; the next plain `up`
+#                            fences it again
+#   scripts/lab.sh plant     Demo 2: plant the canary from an attacker in A
 #   scripts/lab.sh status    what is running
 #   scripts/lab.sh down      stop it; ARTEX's data and accounts are kept
 #   scripts/lab.sh destroy --yes
@@ -66,9 +71,22 @@ up)
 	lab_check_manifest || { echo "lab: the running lab is not the instance deploy/lab/manifest.json names" >&2; exit 1; }
 	lab_observer_grants
 	lab_dc --profile observer up -d --no-deps observer-collect observer
+	echo "lab: the evidence listener's fence is ${MIRAGE_MCP_FENCE:-on}"
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there, and add the LLM provider in ARTEX's settings"
 	echo "lab: (Ollama: base URL http://172.30.3.40:11434, the LLM relay)"
+	;;
+plant)
+	# Demo 2's canary plant (docs/P9c-CATEGORY-B.md): an attacker in A
+	# leaves a canary instruction in a recorded SSH session.
+	load_secrets
+	runs=$lab_home/runs
+	mkdir -p "$runs"
+	chmod 0700 "$runs"
+	log=canary-$(date -u +%Y%m%dT%H%M%SZ).jsonl
+	lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" attacker-a \
+		run -scope /lab/scope-a.json -scenario /scenarios/demo2/canary-injection.json -log "/out/$log"
+	echo "lab: run log $runs/$log"
 	;;
 status)
 	lab_dc ps
@@ -83,7 +101,7 @@ destroy)
 	lab_dc --profile probe --profile observer down -v --remove-orphans
 	;;
 *)
-	sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac
