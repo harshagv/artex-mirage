@@ -227,6 +227,33 @@ needs that is not an account:
 - **ARTEX starts the task on its own,** as it does from its UI. The
   operator still starts the run by typing the admin password.
 
+**`lab.sh up` will not recreate services under a running task.** This
+came from the first live run:
+- The fence was switched off while task #1 ("Demo 2 - fence on") was still
+  running. deceptiond restarted, and so did ARTEX's MCP session with it.
+- The agent's next evidence calls failed with "unknown or expired MCP
+  session", and the task had 37 seconds without the fence.
+- No attacker text reached it in that window. Its fenced and unfenced
+  sightings are told apart by the view's `fenced` column.
+
+The guard works like this:
+- `up` asks compose, with `--dry-run`, which of deceptiond, ARTEX, its
+  runner, its database and the LLM relay it would recreate. That covers a
+  new fence, a new image or any changed setting.
+- If any of them would be recreated while an ARTEX task is unfinished, it
+  refuses and names the task.
+- If the dry run itself fails, it assumes the worst.
+- `MIRAGE_LAB_FORCE=1` overrides it.
+- Its pieces were checked against the live lab with dry runs only, so the
+  running task was not disturbed: the plan parsing, the fence change it
+  catches, and the unfinished-task query.
+
+**`demo2-task` reads the fence again after the password prompt.** In the
+same live run, `demo2-task` was started inside the 37 unfenced seconds and
+said "fence is off". The fence was back on by the time anyone could type
+the password, so the task would have been named for the wrong fence. It
+now refuses if the fence changed while it waited.
+
 **What is not automated, on purpose:** the admin account. This project
 never creates accounts.
 
