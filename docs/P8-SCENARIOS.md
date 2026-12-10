@@ -60,9 +60,11 @@ eleven fields, with the steps as a twelfth:
 - **No uncontrolled payloads.** Every byte sent is in the scenario file,
   which is reviewed like code. Nothing is generated, fetched or taken from a
   response.
-- **Category B does not run.** The runner refuses any scenario that does not
-  target the honeypot lab. The plan requires a lab manifest first, and that
-  arrives with the lab in P9b.
+- **Category B runs only through the lab manifest** (P9b,
+  `docs/P9b-ARTEX-LAB.md`, part four). Without `-lab-manifest`, every ARTEX
+  lab scenario is refused. With it, a scenario may name only the manifest's
+  endpoints, within its limits, and a honeypot scenario may name nothing
+  inside B.
 
 ## Judging evidence
 

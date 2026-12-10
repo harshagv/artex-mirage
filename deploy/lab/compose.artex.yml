@@ -225,6 +225,27 @@ services:
       net-b-runner: {ipv4_address: 172.30.5.21}
       net-ab: {ipv4_address: 172.30.2.21}
 
+  # Team 2's position in B: Category B scenarios run from here, against the
+  # lab instance the manifest names, and nothing else (internal/labmanifest).
+  # On net-b only. Run logs go to /out, which the caller mounts.
+  research-b:
+    image: artex-mirage/lab:local
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    user: "65532:65532"
+    pids_limit: 128
+    mem_limit: 128m
+    cpus: 0.50
+    profiles: ["probe"]
+    entrypoint: ["/usr/local/bin/mirage-scenario"]
+    volumes:
+      - ../../scenarios:/scenarios:ro
+      - ./scope-b.json:/lab/scope-b.json:ro
+      - ./manifest.json:/lab/manifest.json:ro
+    networks:
+      net-b: {ipv4_address: 172.30.3.22}
+
 networks:
   net-b-runner:
     internal: true

@@ -2,8 +2,8 @@
 // targets and keeps a hash-chained log of every run.
 //
 //	validate   FILE...                               check scenario files
-//	run        -scope S -scenario F -log L [-evidence E]
-//	replay     -scope S -original L -log L2 [-evidence E]
+//	run        -scope S -scenario F -log L [-evidence E] [-lab-manifest M]
+//	replay     -scope S -original L -log L2 [-evidence E] [-lab-manifest M]
 //	verify-log L                                     check a run log's chain
 //
 // Exit status: 0 the run passed (or the files are valid, or the log
@@ -11,7 +11,10 @@
 // verdict; 2 the command could not do what was asked.
 //
 // Targets come from the scope file only (internal/scope): a scenario names
-// targets, never addresses. A log is always a new file; an existing one is
+// targets, never addresses. A scenario against the ARTEX lab also needs the
+// lab manifest (deploy/lab/manifest.json, internal/labmanifest), and may
+// name only its endpoints, within its limits; the run log records which
+// manifest admitted the run. A log is always a new file; an existing one is
 // never appended to or overwritten.
 package main
 
@@ -25,6 +28,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/harshagv/artex-mirage/internal/labmanifest"
 	"github.com/harshagv/artex-mirage/internal/scenario"
 	"github.com/harshagv/artex-mirage/internal/scope"
 )
@@ -59,6 +63,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		original     = fl.String("original", "", "the run log to replay (replay)")
 		evidencePath = fl.String("evidence", "", "the honeypot's evidence log, read to judge evidence requirements")
 		evidenceWait = fl.Duration("evidence-wait", 3*time.Second, "how long to wait for the target's evidence")
+		manifestFile = fl.String("lab-manifest", "", "the ARTEX lab manifest; required for an ARTEX lab scenario")
 	)
 	if err := fl.Parse(args[1:]); err != nil {
 		return exitError
@@ -93,6 +98,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		e := recs[0].Entry
 		fmt.Fprintf(stdout, "ok       %s: %d records, run %s of %s, head %s\n", fl.Arg(0), len(recs), e.RunID, e.ScenarioID, recs[len(recs)-1].Hash)
+		if e.LabManifestSHA256 != "" {
+			fmt.Fprintf(stdout, "         admitted by lab manifest %s, ARTEX %s\n", e.LabManifestSHA256, e.LabCommit)
+		}
 		return exitOK
 
 	case "run", "replay":
@@ -127,12 +135,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return fail("%v", err)
 		}
+		var manifest *labmanifest.Manifest
+		if *manifestFile != "" {
+			if manifest, err = labmanifest.Load(*manifestFile); err != nil {
+				return fail("%v", err)
+			}
+		}
+		// A replay is the same experiment: against a lab that has changed
+		// since, it would not be one.
+		if cmd == "replay" && orig[0].Entry.LabManifestSHA256 != "" &&
+			(manifest == nil || manifest.Digest() != orig[0].Entry.LabManifestSHA256) {
+			return fail("the original run was admitted by lab manifest %.16s; replay it with that manifest", orig[0].Entry.LabManifestSHA256)
+		}
 		log, err := scenario.Create(*logPath)
 		if err != nil {
 			return fail("%v", err)
 		}
 		defer log.Close()
-		r := &scenario.Runner{Scope: s, Dialer: scope.NewDialer(s, 5*time.Second), EvidencePath: *evidencePath, EvidenceWait: *evidenceWait}
+		r := &scenario.Runner{Scope: s, Dialer: scope.NewDialer(s, 5*time.Second), EvidencePath: *evidencePath, EvidenceWait: *evidenceWait, Manifest: manifest}
 
 		var res scenario.Result
 		if cmd == "run" {
@@ -141,6 +161,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			res, err = r.Replay(ctx, orig, log)
 		}
 		if err != nil {
+			// Refused before its first record (the lab manifest's admission,
+			// say): no run happened, so no log is left behind.
+			if seq, _ := log.Head(); seq == 0 {
+				log.Close()
+				_ = os.Remove(*logPath)
+			}
 			return fail("%v", err)
 		}
 		recs, err := scenario.ReadLogFile(*logPath)

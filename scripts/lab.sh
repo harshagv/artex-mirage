@@ -61,6 +61,7 @@ up)
 	lab_dc up -d --wait lab-engine
 	lab_engine_load $ENGINE_IMAGES
 	lab_dc up -d --wait deceptiond control postgres artex-runner artex llm-relay ui-relay
+	lab_check_manifest || { echo "lab: the running lab is not the instance deploy/lab/manifest.json names" >&2; exit 1; }
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there, and add the LLM provider in ARTEX's settings"
 	echo "lab: (Ollama: base URL http://172.30.3.40:11434, the LLM relay)"

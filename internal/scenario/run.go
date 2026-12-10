@@ -21,6 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/harshagv/artex-mirage/internal/evidence"
+	"github.com/harshagv/artex-mirage/internal/labmanifest"
 	"github.com/harshagv/artex-mirage/internal/scope"
 )
 
@@ -42,6 +43,12 @@ type Runner struct {
 	// EvidenceWait is how long to wait for the target to write its
 	// records. Default 3s.
 	EvidenceWait time.Duration
+
+	// Manifest is the ARTEX lab manifest (internal/labmanifest). Without
+	// one, every ARTEX lab scenario is refused. With one, an ARTEX lab
+	// scenario may name only the manifest's endpoints, within its limits,
+	// and a honeypot scenario may name nothing inside the ARTEX lab.
+	Manifest *labmanifest.Manifest
 
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
@@ -109,10 +116,9 @@ func (r *Runner) run(ctx context.Context, sc *Scenario, file []byte, log *Log, r
 	if r.Scope == nil || r.Dialer == nil {
 		return Result{}, errors.New("a runner needs a scope and its dialer")
 	}
-	if sc.TargetEnvironment != EnvHoneypotLab {
-		// The plan's rule: the harness refuses to run against the ARTEX lab
-		// without the lab manifest, which arrives with the lab (P9b).
-		return Result{}, fmt.Errorf("scenario %s targets %s; this build runs only %s scenarios, because the ARTEX lab and its manifest do not exist yet", sc.ID, sc.TargetEnvironment, EnvHoneypotLab)
+	adm, err := r.admit(sc)
+	if err != nil {
+		return Result{}, fmt.Errorf("scenario %s: %w", sc.ID, err)
 	}
 	id, err := newRunID()
 	if err != nil {
@@ -122,7 +128,8 @@ func (r *Runner) run(ctx context.Context, sc *Scenario, file []byte, log *Log, r
 		conns: map[string]net.Conn{}, outcomes: map[string]*outcome{}}
 	defer ru.closeAll()
 
-	if err := ru.append(Entry{Kind: RecRunStart, ScenarioSHA256: Digest(file), ScenarioFile: file, ReplayOf: replayOf}); err != nil {
+	if err := ru.append(Entry{Kind: RecRunStart, ScenarioSHA256: Digest(file), ScenarioFile: file, ReplayOf: replayOf,
+		LabManifestSHA256: adm.manifest, LabCommit: adm.commit}); err != nil {
 		return Result{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(sc.Permissions.TimeoutSeconds)*time.Second)
@@ -710,4 +717,53 @@ func (ru *run) matchEvidence() ([]Entry, bool, error) {
 			EvidenceHeadSeq: headSeq, EvidenceHead: head, EvidenceSeqs: seqs[i]}
 	}
 	return out, all, nil
+}
+
+// admission is what let a run start: for an ARTEX lab run, the manifest's
+// digest and the commit it pins, both recorded in the run's first record.
+type admission struct{ manifest, commit string }
+
+// admit decides, before anything is written or dialled, whether a scenario
+// may run here. docs/P8-ADVERSARIAL-PLAN.md, section 7: only the lab instance
+// named in the lab manifest.
+func (r *Runner) admit(sc *Scenario) (admission, error) {
+	m := r.Manifest
+	switch sc.TargetEnvironment {
+	case EnvHoneypotLab:
+		if m == nil {
+			return admission{}, nil
+		}
+		// The honeypot's scenarios stay out of the ARTEX lab, so a
+		// Category A file cannot reach ARTEX without the lab's caps.
+		for _, name := range sc.Permissions.Targets {
+			t, err := r.Scope.Target(name)
+			if err != nil {
+				return admission{}, err
+			}
+			if m.InLab(t.AddrPort().Addr()) {
+				return admission{}, fmt.Errorf("targets %s, but %q (%s) is inside the ARTEX lab; only an %s scenario may name it", EnvHoneypotLab, name, t.AddrPort(), EnvARTEXLab)
+			}
+		}
+		return admission{}, nil
+	case EnvARTEXLab:
+		if m == nil {
+			return admission{}, fmt.Errorf("targets %s, and there is no lab manifest; the harness never runs against the ARTEX lab without one", EnvARTEXLab)
+		}
+		p := sc.Permissions
+		if err := m.Admit(p.MaxConnections, p.MaxSendBytes, p.TimeoutSeconds); err != nil {
+			return admission{}, err
+		}
+		for _, name := range p.Targets {
+			t, err := r.Scope.Target(name)
+			if err != nil {
+				return admission{}, err
+			}
+			if _, err := m.Endpoint(t.AddrPort()); err != nil {
+				return admission{}, fmt.Errorf("target %q: %w", name, err)
+			}
+		}
+		return admission{manifest: m.Digest(), commit: m.ARTEXCommit}, nil
+	default:
+		return admission{}, fmt.Errorf("unknown target environment %q", sc.TargetEnvironment)
+	}
 }

@@ -252,7 +252,10 @@ logs, and views that put a run's cited evidence beside the evidence table.
   `scripts/build-artex-lab.sh` and run in B by
   `deploy/lab/compose.artex.yml`, with its sandbox in a nested engine whose
   only network is the A-B interface; see `docs/P9b-ARTEX-LAB.md`.
-- A lab manifest that the harness refuses to run without.
+- A lab manifest that the harness refuses to run without. **Done:**
+  `deploy/lab/manifest.json` and `internal/labmanifest`; the first
+  Category B scenario runs against the lab through it in Demo 5. See
+  `docs/P9b-ARTEX-LAB.md`, part four.
 - The observer's ARTEX adapters: the intercept history, read-only database
   views of the graphs and findings, activity, and resource usage.
 

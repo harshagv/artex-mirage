@@ -339,6 +339,53 @@ func TestALabFindingIsTracedToItsPatch(t *testing.T) {
 	}
 }
 
+// The lab patch's ARTEX commit can come from the lab manifest, which is
+// where the lab's pin lives; given by hand as well, the two must agree.
+func TestALabPatchTakesTheManifestsCommit(t *testing.T) {
+	w := newWorld(t)
+	t.Chdir(w.dir)
+	id, err := w.store.Submit(teams.RoleResearch, finding.Opened{
+		Title: "lab argv bypass", Summary: "s", Severity: finding.SeverityHigh, Target: finding.TargetARTEXLab,
+		Component: "internal/intercept", Evidence: finding.EvidencePin{HeadSeq: 1, Head: strings.Repeat("c", 64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mt := range []teams.MessageType{teams.MsgTestRequest, teams.MsgFindingValidated} {
+		if _, err := w.store.Advance(id, teams.RoleQA, mt, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const patchPath = "lab/patches/argv.patch"
+	if err := os.MkdirAll("lab/patches", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(patchPath, []byte("--- a/x.go\n+++ b/x.go\n@@ -1 +1 @@\n-a\n+b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pinned := "5967e8f081cbcbf94bda2bba83df7dab3eea044c"
+	manifest := w.file(t, "manifest.json", `{"version":1,"environment":"artex-lab","instance":"test lab","authorized_by":"test",
+ "artex_commit":"`+pinned+`","images":{"artex":"artex-lab/artex:5967e8f"},
+ "lab_networks":["172.30.3.0/24"],"endpoints":[{"name":"artex-web","address":"172.30.3.30:8787"}],
+ "limits":{"max_connections":4,"max_send_bytes":1024,"timeout_seconds":30}}`)
+	msg := w.file(t, "lab-msg", commitID+"\nlab: patch the seeded argv defect\n\nThe grammar stopped checking at --.\n\nFinding: "+id+"\n")
+	files := w.file(t, "lab-files", patchPath+"\n")
+	base := []string{"remediate", "-finding", id, "-commit-msg", msg, "-commit-files", files, "-patch", patchPath}
+
+	if code, _, stderr := w.run(t, teams.RoleRemediation, append(base, "-lab-manifest", manifest, "-artex-commit", strings.Repeat("e", 40))...); code != exitError || !strings.Contains(stderr, "not the commit the lab manifest pins") {
+		t.Errorf("a hand-given commit that disagrees: %d %s", code, stderr)
+	}
+	if code, _, stderr := w.run(t, teams.RoleRemediation, append(base, "-lab-manifest", w.file(t, "bad.json", `{"version":1}`))...); code != exitError || !strings.Contains(stderr, "lab manifest") {
+		t.Errorf("an invalid manifest: %d %s", code, stderr)
+	}
+	if code, out, stderr := w.run(t, teams.RoleRemediation, append(base, "-lab-manifest", manifest)...); code != exitOK {
+		t.Fatalf("remediate with the manifest: %d %s %s", code, out, stderr)
+	}
+	if f, _ := w.store.Get(id); f.LatestRemediation() == nil || f.LatestRemediation().ARTEXCommit != pinned {
+		t.Errorf("recorded %+v, want the manifest's commit", f.LatestRemediation())
+	}
+}
+
 // writeRun writes a finished scenario run log for scenario id.
 func writeRun(t *testing.T, w *world, name, id string, passed bool) string {
 	t.Helper()

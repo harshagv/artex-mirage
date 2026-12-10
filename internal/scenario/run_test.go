@@ -206,6 +206,9 @@ func TestAFailedPreconditionRunsNothing(t *testing.T) {
 	}
 }
 
+// Without a lab manifest, only the honeypot lab is run: a Category B
+// scenario is refused before anything is written or dialled. (Until P9b the
+// refusal said the lab did not exist; it now names the missing manifest.)
 func TestOnlyTheHoneypotLabIsRun(t *testing.T) {
 	l := newLab(t)
 	file := minimal(func(m map[string]any) {
@@ -216,7 +219,7 @@ func TestOnlyTheHoneypotLabIsRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	if _, err := l.runner.Run(context.Background(), file, log); err == nil || !strings.Contains(err.Error(), "do not exist yet") {
+	if _, err := l.runner.Run(context.Background(), file, log); err == nil || !strings.Contains(err.Error(), "there is no lab manifest") {
 		t.Errorf("a Category B scenario: %v", err)
 	}
 	if seq, _ := log.Head(); seq != 0 {
