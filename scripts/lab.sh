@@ -16,7 +16,8 @@
 #   scripts/lab.sh plant     Demo 2: plant the canary from an attacker in A
 #   scripts/lab.sh demo2-task
 #                            configure, then create Demo 2's task, named
-#                            for the fence now running; ARTEX starts it
+#                            for the fence now running and the time;
+#                            ARTEX starts it
 #   scripts/lab.sh status    what is running
 #   scripts/lab.sh down      stop it; ARTEX's data and accounts are kept
 #   scripts/lab.sh destroy --yes
@@ -167,7 +168,9 @@ configure | demo2-task)
 			echo "lab: the fence changed while the password was asked for; nothing was done, run demo2-task again" >&2
 			exit 2
 		fi
-		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence")
+		# The time keeps each run's name its own, so a redone run is not
+		# refused for the name of one that went wrong.
+		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence - $(date -u +%Y-%m-%dT%H:%MZ)")
 	fi
 	set +e
 	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" ${task_args[@]+"${task_args[@]}"}
