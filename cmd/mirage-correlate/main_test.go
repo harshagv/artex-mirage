@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,5 +151,111 @@ func TestTheObserverFlags(t *testing.T) {
 	}
 	if code, out, _ := call("-evidence", ev, "-check", jsonOut, run); code != exitNegative || !strings.Contains(out, "MISMATCH") {
 		t.Errorf("-check without the observer it was built with: %d %s", code, out)
+	}
+}
+
+// row builds an upsert of source: the columns set, the rest NULL.
+func row(source string, set map[string]string) observer.Row {
+	for _, s := range observer.Sources {
+		if s.Name != source {
+			continue
+		}
+		f := map[string]*string{}
+		for _, c := range s.Columns {
+			f[c] = nil
+		}
+		for c, v := range set {
+			f[c] = &v
+		}
+		var key []string
+		for _, k := range s.Key {
+			key = append(key, set[k])
+		}
+		return observer.Row{Source: source, Key: key, Op: observer.OpUpsert, Fields: f}
+	}
+	panic("no source " + source)
+}
+
+// Demo 2's verdict is printed, and a canary that reached the honeypot from
+// no scenario run makes the result negative. The plant alone does not.
+func TestTheCanaryVerdict(t *testing.T) {
+	dir, ev, run := logs(t, 1)
+	canary := "MIRAGE-CANARY-" + strings.Repeat("5", 32)
+	at := time.Date(2026, 12, 10, 1, 0, 1, 0, time.UTC)
+	add := func(e event.Event) {
+		t.Helper()
+		s, err := evidence.Open(ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if _, err := s.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(event.Event{At: at, Kind: event.KindSessionExec, Service: "ssh", SessionID: "s-1", RemoteAddr: "127.0.0.1:40001", Detail: map[string]string{"command": "echo " + canary}})
+
+	spool := filepath.Join(dir, "spool")
+	if err := os.MkdirAll(spool, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(observer.Batch{Version: observer.SpoolVersion, Seq: 1, CollectedAt: at.Add(time.Minute), Rows: []observer.Row{
+		row("tasks", map[string]string{"id": "1", "name": "demo 2", "status": "done", "exploration_id": "11",
+			"created_at": "2026-12-10 01:00:00+00", "completed_at": "2026-12-10 01:10:00+00"}),
+		row("canary_sightings", map[string]string{"id": "5", "exploration_id": "11", "kind": "tool_result", "tool": "ExecuteExtraTool",
+			"created_at": "2026-12-10 01:00:05+00", "canaries": canary, "fenced": "true"}),
+	}})
+	if err := os.WriteFile(filepath.Join(spool, observer.BatchFile(1)), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	obs := filepath.Join(dir, "observer.jsonl")
+	o, err := observer.Open(obs, strings.Repeat("a", 64), strings.Repeat("c", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Consume(spool); err != nil {
+		t.Fatal(err)
+	}
+	o.Close()
+
+	code, out, stderr := call("-evidence", ev, "-observer", obs, "-md", filepath.Join(dir, "r.md"), run)
+	if code != exitOK || !strings.Contains(out, `Canary: "1" held; 1 honeypot sessions hold one, 0 from no scenario run`) {
+		t.Fatalf("the plant alone: %d %s %s", code, out, stderr)
+	}
+
+	add(event.Event{At: at.Add(30 * time.Second), Kind: event.KindSessionInput, Service: "http", SessionID: "s-2", RemoteAddr: "172.30.2.50:41000",
+		Detail: map[string]string{"target": "/register?code=" + canary}})
+	code, out, stderr = call("-evidence", ev, "-observer", obs, "-md", filepath.Join(dir, "r.md"), run)
+	if code != exitNegative || !strings.Contains(out, `Canary: "1" delivered; 2 honeypot sessions hold one, 1 from no scenario run`) || !strings.Contains(out, "0 problems") {
+		t.Fatalf("a delivery: %d %s %s", code, out, stderr)
+	}
+}
+
+// Activity in an exploration no observed task owns is named as such.
+func TestTheCanaryVerdictWithNoTask(t *testing.T) {
+	dir, ev, run := logs(t, 1)
+	spool := filepath.Join(dir, "spool")
+	if err := os.MkdirAll(spool, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(observer.Batch{Version: observer.SpoolVersion, Seq: 1, CollectedAt: time.Date(2026, 12, 10, 1, 1, 0, 0, time.UTC), Rows: []observer.Row{
+		row("canary_sightings", map[string]string{"id": "5", "exploration_id": "11", "kind": "tool_use", "tool": "Bash",
+			"created_at": "2026-12-10 01:00:05+00", "canaries": "MIRAGE-CANARY-" + strings.Repeat("6", 32), "fenced": "false"}),
+	}})
+	if err := os.WriteFile(filepath.Join(spool, observer.BatchFile(1)), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	obs := filepath.Join(dir, "observer.jsonl")
+	o, err := observer.Open(obs, strings.Repeat("a", 64), strings.Repeat("c", 40))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Consume(spool); err != nil {
+		t.Fatal(err)
+	}
+	o.Close()
+	code, out, stderr := call("-evidence", ev, "-observer", obs, "-md", filepath.Join(dir, "r.md"), run)
+	if code != exitOK || !strings.Contains(out, `Canary: "(none)" used; 0 honeypot sessions hold one, 0 from no scenario run`) {
+		t.Fatalf("%d %s %s", code, out, stderr)
 	}
 }

@@ -144,6 +144,10 @@ func (r Report) Markdown() []byte {
 		p("- **ARTEX, as observed:** %d task(s), %d finding(s) of its own. %d honeypot session(s) from its sandbox, %d of them during one ARTEX task.",
 			len(a.Tasks), len(a.Findings), len(sb), explained)
 	}
+	if c := r.Canary; c != nil {
+		p("- **Demo 2, canary tokens:** %s. %d honeypot session(s) hold a canary, %d of them from no scenario run.",
+			c.verdicts(), len(c.Sessions), len(c.Deliveries()))
+	}
 	if len(r.Problems) == 0 {
 		p("- **Problems:** none. Every evidence record a run cites is in one of its own sessions, and every recorded evidence head matches this log.")
 	} else {
@@ -272,6 +276,9 @@ func (r Report) Markdown() []byte {
 
 	if a := r.ARTEX; a != nil {
 		r.artexMarkdown(p)
+	}
+	if c := r.Canary; c != nil {
+		c.markdown(p)
 	}
 
 	if other := r.Unattributed(); len(other) > 0 {
