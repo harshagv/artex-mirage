@@ -420,6 +420,24 @@ func (r Report) artexMarkdown(p func(string, ...any)) {
 		}
 		p("")
 	}
+	if len(a.Requests) > 0 {
+		p("### Calls held at ARTEX's approval gate")
+		p("")
+		p("Each is a tool call ARTEX stopped to wait for a decision, and the host")
+		p("and port it asked for. The call's input and the decision's reason are")
+		p("never read.")
+		p("")
+		p("| Request | Task | Agent | Tool | Target | Outcome | Asked | Decided |")
+		p("|---|---|---|---|---|---|---|---|")
+		for _, q := range a.Requests {
+			status := outcome(q.Status, q.DecidedBy)
+			if q.Removed {
+				status += ", removed"
+			}
+			p("| %s | %s | %s | %s | %s | %s | %s | %s |", lit(q.ID), lit(q.Task), lit(q.Agent), lit(q.Tool), target(q.Target), status, when(q.Asked), when(q.Decided))
+		}
+		p("")
+	}
 	if sb := r.Sandboxed(); len(sb) > 0 {
 		p("### Honeypot sessions from ARTEX's sandbox")
 		p("")
@@ -440,4 +458,12 @@ func (r Report) artexMarkdown(p func(string, ...any)) {
 		}
 		p("")
 	}
+}
+
+// when renders an observed time, or says it is not known.
+func when(t *time.Time) string {
+	if t == nil {
+		return "unknown"
+	}
+	return t.Format(time.RFC3339)
 }

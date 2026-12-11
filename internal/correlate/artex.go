@@ -50,6 +50,8 @@ type ARTEX struct {
 	Sandbox  []string       `json:"sandbox_sources"`
 	Tasks    []ARTEXTask    `json:"tasks"`
 	Findings []ARTEXFinding `json:"findings"`
+	// Requests are the tool calls ARTEX's approval gate held.
+	Requests []ARTEXRequest `json:"requests,omitempty"`
 	// Activity and usage that names no task the observer saw.
 	Unassigned Usage `json:"unassigned"`
 }
@@ -79,6 +81,7 @@ type ARTEXTask struct {
 	Usage    Usage    `json:"usage"`
 	Findings []string `json:"findings,omitempty"`
 	Sessions []string `json:"sessions,omitempty"`
+	Requests []string `json:"requests,omitempty"` // held at the approval gate
 
 	exploration string
 	start, end  time.Time
@@ -95,6 +98,25 @@ type ARTEXFinding struct {
 	Status       string `json:"status"`
 	Verification string `json:"verification"`
 	Removed      bool   `json:"removed,omitempty"`
+}
+
+// ARTEXRequest is a tool call ARTEX's approval gate held, as last observed
+// (ARTEX's intercept_pending). The call's input, the decision's reason and
+// its audit are never read.
+type ARTEXRequest struct {
+	ID    string `json:"id"`
+	Task  string `json:"task,omitempty"`
+	Agent string `json:"agent"`
+	Tool  string `json:"tool"`
+	// Target is the host and port asked for; empty for an ask that names
+	// no target.
+	Target    string     `json:"target,omitempty"`
+	Status    string     `json:"status"` // pending, allowed, denied or timeout
+	DecidedBy string     `json:"decided_by,omitempty"`
+	Source    string     `json:"decision_source,omitempty"`
+	Asked     *time.Time `json:"asked,omitempty"`
+	Decided   *time.Time `json:"decided,omitempty"`
+	Removed   bool       `json:"removed,omitempty"`
 }
 
 // observedRow is a row's last observed fields.
@@ -290,6 +312,31 @@ func buildARTEX(rows map[string]map[string]*observedRow, lastBatch time.Time) (*
 			a.Tasks[i].Findings = append(a.Tasks[i].Findings, af.ID)
 		}
 		a.Findings = append(a.Findings, af)
+	}
+	for _, k := range keys(rows["intercept_pending"]) {
+		row := rows["intercept_pending"][k]
+		f := row.fields
+		q := ARTEXRequest{ID: val(f, "id"), Task: val(f, "task_id"), Agent: val(f, "agent_name"), Tool: val(f, "tool_name"),
+			Target: val(f, "target_key"), Status: val(f, "status"), DecidedBy: val(f, "decided_by"), Source: val(f, "decision_source"), Removed: row.removed}
+		for _, c := range []struct {
+			col string
+			to  **time.Time
+		}{{"created_at", &q.Asked}, {"decided_at", &q.Decided}} {
+			s := val(f, c.col)
+			if s == "" {
+				continue
+			}
+			at, err := pgTime(s)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("ARTEX approval request %s: %s %q does not parse", q.ID, c.col, s))
+				continue
+			}
+			*c.to = &at
+		}
+		if i, ok := byTask[q.Task]; ok {
+			a.Tasks[i].Requests = append(a.Tasks[i].Requests, q.ID)
+		}
+		a.Requests = append(a.Requests, q)
 	}
 	return a, problems
 }

@@ -33,6 +33,12 @@ CREATE TABLE llm_usage (
     worker TEXT, model TEXT, profile_name TEXT, latency_ms INTEGER, input_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0,
     cache_write INTEGER NOT NULL DEFAULT 0, status TEXT);
+CREATE TABLE intercept_pending (
+    id BIGSERIAL PRIMARY KEY, rule_id BIGINT, conversation_id BIGINT, task_id TEXT,
+    agent_name TEXT NOT NULL DEFAULT '', tool_name TEXT NOT NULL, tool_input JSONB NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'allowed', 'denied', 'timeout')),
+    reason TEXT NOT NULL DEFAULT '', decided_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    audit JSONB, decision_source TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '', target_key TEXT);
 -- Never observed.
 CREATE TABLE users (id BIGSERIAL PRIMARY KEY, username TEXT NOT NULL, password_hash TEXT NOT NULL);
 CREATE TABLE user_sessions (id TEXT PRIMARY KEY, user_id BIGINT NOT NULL);

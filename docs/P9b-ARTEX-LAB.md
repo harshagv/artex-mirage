@@ -345,11 +345,13 @@ generated from it:
 | `exploration_nodes`, `exploration_edges` | ids, kind, state, origin, owner, rel, times | the exploration graph |
 | `activity` | ids, worker, kind, tool, tool_use_id, is_error, tokens, created_at | which worker called which tool |
 | `tool_usage`, `llm_usage` | ids, tool/agent keys, model, latency, tokens, status | resource usage |
+| `intercept_pending` (P9c part six) | id, task_id, agent_name, tool_name, target_key, status, decision_source, decided_by, created/decided_at | which calls the approval gate held, the host and port each asked for, and how each was settled |
 | `mirage.canary_sightings` (a view, P9c part two) | activity ids, worker, kind, tool, the canary tokens found | where a canary token went, without the text it was in |
 
 The observer records what ARTEX did, not what it said. The free text that
 agents write is not read: a finding's summary, evidence and report, an
-activity's detail, a node's payload. Session identifiers and LLM profile
+activity's detail, a node's payload, a held call's input and the reason
+for its decision. Session identifiers and LLM profile
 names are not read either. No table of accounts, sessions, LLM profiles,
 settings or task credentials is read.
 
@@ -382,7 +384,7 @@ A refused pass writes nothing.
 **A pass** reads every source in one REPEATABLE READ, READ ONLY
 transaction, with text formats fixed (UTC, ISO dates). It then writes a
 batch of what changed:
-- **Snapshot tables** (tasks, findings, the graph): each row is compared by
+- **Snapshot tables** (tasks, findings, the graph, held calls): each row is compared by
   digest with the last pass, so changes and deletions are seen. There is a
   cap of 10,000 rows. Past it, the batch says so, and no deletion is
   inferred.

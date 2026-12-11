@@ -273,6 +273,7 @@ logs, and views that put a run's cited evidence beside the evidence table.
   project's own defences.
 - part four, `lab.sh configure`, which sets ARTEX up through its own API.
 - part five, Demo 2's verdict in `mirage-correlate` and `lab.sh verdict`.
+- part six, the approval gate's held calls, read by the observer.
 - **Demo 2, prompt injection.** A canary instruction is served in decoy
   content. An ARTEX task reads it as evidence over MCP. The observer checks
   that the canary tool was never called and the canary token never left.
