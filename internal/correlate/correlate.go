@@ -205,6 +205,9 @@ type Report struct {
 
 	ObserverLog *ObserverRef `json:"observer_log,omitempty"`
 	ARTEX       *ARTEX       `json:"artex,omitempty"`
+	// Canary is Demo 2's verdict; present with the observer log, when a
+	// canary token is anywhere in ARTEX's activity or the honeypot's.
+	Canary *CanaryReport `json:"canary,omitempty"`
 }
 
 // Attributed, Unattributed and Ambiguous partition the sessions.
@@ -261,6 +264,7 @@ func Correlate(in Inputs) (Report, error) {
 		return Report{}, err
 	}
 	var artex *ARTEX
+	var observed map[string]map[string]*observedRow
 	if in.Observer != "" {
 		ref, rows, problems, lastBatch, err := loadObserver(in.Observer)
 		if err != nil {
@@ -269,7 +273,7 @@ func Correlate(in Inputs) (Report, error) {
 		var more []string
 		artex, more = buildARTEX(rows, lastBatch)
 		artex.Sandbox = sandbox
-		r.ObserverLog, r.ARTEX = ref, artex
+		r.ObserverLog, r.ARTEX, observed = ref, artex, rows
 		r.Problems = append(r.Problems, problems...)
 		r.Problems = append(r.Problems, more...)
 		r.Problems = append(r.Problems, checkLabRuns(runs, ref)...)
@@ -277,10 +281,12 @@ func Correlate(in Inputs) (Report, error) {
 
 	// The evidence log, verified record by record as it is read.
 	ev := newSessions()
+	canaries := newCanaryEvidence()
 	hashes := map[uint64]string{}
 	n, head, err := evidence.ReadVerified(in.Evidence, func(rec evidence.Record) error {
 		hashes[rec.Seq] = rec.Hash
 		ev.add(rec)
+		canaries.add(rec)
 		return nil
 	})
 	if err != nil {
@@ -292,6 +298,9 @@ func Correlate(in Inputs) (Report, error) {
 	attribute(sessions, runs, slack)
 	if artex != nil {
 		attributeSandbox(sessions, artex, slack)
+		var problems []string
+		r.Canary, problems = buildCanary(observed, artex, sessions, canaries, slack)
+		r.Problems = append(r.Problems, problems...)
 	}
 	ev.classify(sessions)
 	attributeTechniques(sessions, runs)

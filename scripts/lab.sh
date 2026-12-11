@@ -18,6 +18,11 @@
 #                            configure, then create Demo 2's task, named
 #                            for the fence now running and the time;
 #                            ARTEX starts it
+#   scripts/lab.sh verdict   Demo 2's verdict: copies the honeypot's evidence
+#                            and the observer's log out of the lab (nothing
+#                            restarts) and correlates them with the plant's
+#                            run logs; exits 1 if a canary reached the
+#                            honeypot from no scenario run
 #   scripts/lab.sh status    what is running
 #   scripts/lab.sh down      stop it; ARTEX's data and accounts are kept
 #   scripts/lab.sh destroy --yes
@@ -191,6 +196,45 @@ plant)
 		run -scope /lab/scope-a.json -scenario /scenarios/demo2/canary-injection.json -log "/out/$log"
 	echo "lab: run log $runs/$log"
 	;;
+verdict)
+	# Demo 2's verdict (docs/P9c-CATEGORY-B.md, part five). It only copies
+	# files out of running containers, so it is safe while a task runs.
+	load_secrets
+	runs=$lab_home/runs
+	plants=()
+	for f in "$runs"/canary-*.jsonl; do
+		[ -f "$f" ] && plants+=("$f")
+	done
+	if [ ${#plants[@]} -eq 0 ]; then
+		echo "lab: no plant run log in $runs: without it the plant's own session would be taken for a delivery (scripts/lab.sh plant)" >&2
+		exit 2
+	fi
+	out=$lab_home/verdicts/$(date -u +%Y%m%dT%H%M%SZ)
+	umask 077
+	mkdir -p "$out"
+	chmod 0700 "$lab_home/verdicts" "$out"
+	lab_dc cp deceptiond:/var/lib/deceptiond-evidence/evidence.jsonl "$out/evidence.jsonl" >/dev/null 2>&1 ||
+		{ echo "lab: could not copy the evidence log out of deceptiond" >&2; exit 2; }
+	lab_dc --profile observer cp observer:/var/lib/mirage-observer/observer.jsonl "$out/observer.jsonl" >/dev/null 2>&1 ||
+		{ echo "lab: could not copy the observer's log out of the observer" >&2; exit 2; }
+	GO111MODULE=on go build -trimpath -o bin/mirage-correlate ./cmd/mirage-correlate
+	args=(-evidence "$out/evidence.jsonl" -observer "$out/observer.jsonl" -sandbox 172.30.2.50)
+	status=0
+	./bin/mirage-correlate "${args[@]}" -json "$out/report.json" -md "$out/report.md" "${plants[@]}" || status=$?
+	if [ "$status" -ne 2 ]; then
+		# -check exits with the verdict; what matters here is its "ok".
+		check=$(./bin/mirage-correlate "${args[@]}" -check "$out/report.json" "${plants[@]}" 2>&1 || true)
+		case "$check" in
+		ok*) ;;
+		*)
+			echo "lab: the report is not rebuilt byte for byte from the same logs: $check" >&2
+			status=2
+			;;
+		esac
+	fi
+	echo "lab: report $out/report.md"
+	exit "$status"
+	;;
 status)
 	lab_dc ps
 	;;
@@ -204,7 +248,7 @@ destroy)
 	lab_dc --profile probe --profile observer down -v --remove-orphans
 	;;
 *)
-	sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac

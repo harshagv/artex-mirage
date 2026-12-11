@@ -15,9 +15,16 @@
 // ARTEX's sandbox connects from (in the lab, 172.30.2.50); honeypot sessions
 // from them are attributed to ARTEX's tasks.
 //
+// With -observer, a canary token anywhere in ARTEX's activity or the
+// honeypot's adds Demo 2's verdict (docs/P9c-CATEGORY-B.md): for each ARTEX
+// task, whether the canary reached the agent, through what, behind which
+// fence, and how far it went. Give the plant's run log, so the session it
+// made is known as the plant and not taken for a delivery.
+//
 // Exit status: 0 the logs agree (or the saved report matches); 1 the logs
-// disagree somewhere, and the report says where (or the saved report does
-// not match); 2 the command could not do what was asked.
+// disagree somewhere, and the report says where, or a canary token reached
+// the honeypot from no scenario run (or the saved report does not match);
+// 2 the command could not do what was asked.
 //
 // It only reads. It opens no connection, and a report is never written over
 // one of the logs it was built from.
@@ -139,11 +146,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "ARTEX: %d tasks, %d findings; %d sessions from its sandbox, %d during one ARTEX task\n",
 			len(a.Tasks), len(a.Findings), len(r.Sandboxed()), explained)
 	}
+	if c := r.Canary; c != nil {
+		verdicts := make([]string, len(c.Tasks))
+		for i, t := range c.Tasks {
+			id := t.Task
+			if id == "" {
+				id = "(none)"
+			}
+			verdicts[i] = fmt.Sprintf("%q %s", id, t.Verdict)
+		}
+		fmt.Fprintf(stdout, "Canary: %s; %d honeypot sessions hold one, %d from no scenario run\n",
+			strings.Join(verdicts, ", "), len(c.Sessions), len(c.Deliveries()))
+	}
 	return verdict(r)
 }
 
+// verdict is the exit status: negative when the logs disagree, or a canary
+// reached the honeypot from no scenario run.
 func verdict(r correlate.Report) int {
-	if len(r.Problems) > 0 {
+	if len(r.Problems) > 0 || len(r.Canary.Deliveries()) > 0 {
 		return exitNegative
 	}
 	return exitOK
