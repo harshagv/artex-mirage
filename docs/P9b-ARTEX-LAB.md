@@ -243,7 +243,10 @@ pins:
   not in it, so honeypot scenarios still reach A's decoys;
 - the endpoints: only `artex-web`, `172.30.3.30:8787`, ARTEX's UI and API;
 - caps that no scenario against the lab may exceed: 16 connections,
-  256 KiB sent, 120 seconds.
+  256 KiB sent, 120 seconds;
+- since P9c part seven, `task_targets`: the hosts outside B that an ARTEX
+  task may be scoped to, and the only ports a task's goal may name on
+  them. Only the decoys on `172.30.2.10` are listed (docs/P9c-CATEGORY-B.md).
 
 `internal/labmanifest` refuses a manifest that does not hold together:
 - a short or upper-case commit, or an image tagged with another commit;

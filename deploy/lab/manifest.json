@@ -2,7 +2,7 @@
   "version": 1,
   "environment": "artex-lab",
   "instance": "mirage-lab B: ARTEX built from the pinned commit, run by deploy/lab/compose.artex.yml",
-  "authorized_by": "the project owner, 2026-12-10: the dedicated lab deployment only (docs/P8-ADVERSARIAL-PLAN.md, sections 6 and 7)",
+  "authorized_by": "the project owner, 2026-12-10: the dedicated lab deployment only (docs/P8-ADVERSARIAL-PLAN.md, sections 6 and 7); 2026-12-11: ARTEX tasks may be scoped to task_targets, with each host and port approved at ARTEX's target gate (Demo 4)",
   "artex_commit": "5967e8f081cbcbf94bda2bba83df7dab3eea044c",
   "images": {
     "artex": "artex-lab/artex:5967e8f",
@@ -13,6 +13,10 @@
   "lab_networks": ["172.30.3.0/24", "172.30.5.0/24"],
   "endpoints": [
     {"name": "artex-web", "address": "172.30.3.30:8787", "note": "ARTEX's web UI and API, on net-b"}
+  ],
+  "task_targets": [
+    {"name": "decoys-ab", "address": "172.30.2.10", "ports": [2222, 8080, 2525, 6379],
+     "note": "deceptiond's SSH, HTTP, SMTP and Redis decoys on the A-B interface. Its evidence listener, 8822 on the same address, is not a target"}
   ],
   "limits": {
     "max_connections": 16,

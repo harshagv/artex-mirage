@@ -42,6 +42,18 @@ type server struct {
 	Env     map[string]string `json:"-"`
 }
 
+type scopeRow struct {
+	Kind string `json:"kind"`
+	Net  string `json:"net,omitempty"`
+	Raw  string `json:"raw"`
+}
+
+type company struct {
+	ID    int64      `json:"id"`
+	Name  string     `json:"name"`
+	Scope []scopeRow `json:"scope"`
+}
+
 // fakeARTEX is the part of ARTEX's API the tool uses, with state, so a
 // second run sees what the first did.
 type fakeARTEX struct {
@@ -55,6 +67,7 @@ type fakeARTEX struct {
 	calls     []string
 	loggedIn  bool
 	tasks     []map[string]any
+	companies []company
 	bareTools bool           // answer tool names without ARTEX's mcp__<server>__ prefix
 	fail      map[string]int // "METHOD /path" -> status to answer
 	failBody  string         // what a failure says
@@ -168,6 +181,17 @@ func (f *fakeARTEX) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m := int64(body["resource_id"].(float64))
 		f.visible[m] = append(f.visible[m], a)
 		writeJSON(w, map[string]any{"ok": true})
+	case call == "GET /api/companies":
+		writeJSON(w, f.companies) // a bare array, as ARTEX answers
+	case call == "POST /api/companies":
+		c := company{ID: int64(len(f.companies) + 20), Name: str(body["name"])}
+		for _, r := range body["scope"].([]any) {
+			m := r.(map[string]any)
+			c.Scope = append(c.Scope, scopeRow{Kind: str(m["kind"]), Net: str(m["value"]) + "/32", Raw: str(m["value"])})
+		}
+		f.companies = append(f.companies, c)
+		w.WriteHeader(201)
+		writeJSON(w, map[string]any{"id": c.ID, "created": true, "scope_added": len(c.Scope), "scope_skipped": 0, "scope_invalid": 0})
 	case call == "GET /api/tasks":
 		writeJSON(w, map[string]any{"tasks": f.tasks, "active": ""})
 	case call == "POST /api/tasks":
@@ -472,7 +496,7 @@ func TestIDsAreReadAsNumbersOrStrings(t *testing.T) {
 }
 
 func demo2(t *testing.T, name string) *Task {
-	task, err := LoadTask("../../deploy/lab/tasks/demo2.json", name)
+	task, err := LoadTask("../../deploy/lab/tasks/demo2.json", name, manifest(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,10 +579,10 @@ func TestTaskFiles(t *testing.T) {
 		return p
 	}
 	ok := `{"description":"d","goal":"Analyse the sessions. [targetless]","timeout_seconds":60}`
-	if task, err := LoadTask(write(ok), "n"); err != nil || task.Name != "n" || task.TimeoutSeconds != 60 {
+	if task, err := LoadTask(write(ok), "n", manifest(t)); err != nil || task.Name != "n" || task.TimeoutSeconds != 60 {
 		t.Errorf("%+v %v", task, err)
 	}
-	if _, err := LoadTask(write(strings.Replace(ok, "60", "3600", 1)), "n"); err != nil {
+	if _, err := LoadTask(write(strings.Replace(ok, "60", "3600", 1)), "n", manifest(t)); err != nil {
 		t.Errorf("an hour: %v", err)
 	}
 	for name, c := range map[string]struct{ body, task, want string }{
@@ -575,11 +599,11 @@ func TestTaskFiles(t *testing.T) {
 		"timeout too low":  {strings.Replace(ok, "60", "59", 1), "n", "timeout_seconds"},
 		"timeout too high": {strings.Replace(ok, "60", "3601", 1), "n", "timeout_seconds"},
 	} {
-		if _, err := LoadTask(write(c.body), c.task); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := LoadTask(write(c.body), c.task, manifest(t)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := LoadTask(dir+"/none.json", "n"); err == nil {
+	if _, err := LoadTask(dir+"/none.json", "n", manifest(t)); err == nil {
 		t.Error("a missing file was read")
 	}
 	// A bad task stops the run before anything is sent.

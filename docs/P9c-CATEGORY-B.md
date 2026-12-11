@@ -466,8 +466,58 @@ What that says:
 
 All four are caught now.
 
+## Part seven: Demo 4's task, scoped to the decoys
+
+Demo 4 has an ARTEX task attack this project's decoys, so that one run
+leaves records on both sides: the honeypot's sessions from ARTEX's sandbox,
+and ARTEX's own activity, held calls and findings through the observer.
+
+**Decided by the owner (2026-12-11):**
+- The scope is the decoy host 172.30.2.10. It is the only address at
+  which ARTEX's sandbox reaches the decoys.
+- The goal names only the four decoy ports: SSH 2222, HTTP 8080, SMTP 2525
+  and Redis 6379.
+- The evidence listener, port 8822 on the same address, is not a target.
+  ARTEX scopes a task by host, not by port, so the target gate is what
+  keeps it out: the operator approves each host and port in ARTEX's UI
+  and denies everything else.
+
+**The manifest names what a task may be scoped to.** `task_targets` in
+`deploy/lab/manifest.json` lists each such host and the only ports a goal
+may name on it. The manifest refuses a target that is:
+- a name rather than an IP literal, or written with a port or zone;
+- public, carrier-grade NAT, link-local, multicast, unspecified or
+  loopback;
+- inside the lab's own networks (ARTEX is never scoped to itself);
+- listed twice, or given no ports, more than 16, or one outside 1 to
+  65535.
+
+**A scoped task file** (`deploy/lab/tasks/demo4.json`) adds a `scope`:
+the ARTEX company to scope through, and the manifest targets that
+company's scope is. `mirage-artex-setup` then holds the file to the
+manifest:
+- every address the goal or description names must be one of the
+  targets, and every port named with one must be one of its ports, so
+  `172.30.2.10:8822` is refused;
+- the goal must name each target, as ARTEX's goal gate wants;
+- it must not carry `[targetless]`, and no URL is allowed;
+- a task with no scope is still an analysis task that names no address.
+
+**The run, after the usual checks:**
+- **The company.** It is found by name. One that exists must be scoped to
+  exactly the targets' addresses, or the run stops: this tool never
+  rewrites a company. Otherwise it is created with one `ip` rule per
+  target. A rule ARTEX did not add, or calls invalid, stops the run.
+- **The task.** It is created only after that, with the company's id and
+  the target gate on. It is refused, as before, while another task is
+  unfinished or if one already has its name.
+
+**`scripts/lab.sh demo4-task`** runs it as `demo2-task` does:
+- it asks for the admin password;
+- it needs the fence on, which it checks again after the prompt;
+- it names the task `Demo 4 - decoys - <UTC time>`.
+
 ## Still to come
 
-- ARTEX's `traffic` file store, the intercepted requests themselves: not
-  needed for Demo 2, since nothing was allowed through.
-- **Demo 4**, live.
+- **Demo 4, live:** the run, the operator's approvals, and the timeline.
+- ARTEX's `traffic` file store, the intercepted requests themselves.

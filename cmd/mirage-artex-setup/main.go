@@ -67,7 +67,7 @@ func configure(args []string, stdin io.Reader, getenv func(string) string, stder
 		mcpURL   = fs.String("mcp-url", "http://172.30.2.10:8822/mcp", "the evidence listener")
 		tools    = fs.String("mcp-tools", "get_session,list_sessions,map_attack,verify_evidence", "tools ARTEX must find on it")
 		agents   = fs.String("agents", "mainagent,worker", "ARTEX agents (keys) to show it to; others are left as they are")
-		taskFile = fs.String("task", "", "an analysis task to create once ARTEX is set up (a JSON file)")
+		taskFile = fs.String("task", "", "a task to create once ARTEX is set up (a JSON file: an analysis task, or one scoped to the manifest's task targets)")
 		taskName = fs.String("task-name", "", "the task's name in ARTEX; needed with -task")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -84,7 +84,7 @@ func configure(args []string, stdin io.Reader, getenv func(string) string, stder
 	}
 	var task *artexsetup.Task
 	if *taskFile != "" {
-		if task, err = artexsetup.LoadTask(*taskFile, *taskName); err != nil {
+		if task, err = artexsetup.LoadTask(*taskFile, *taskName, m); err != nil {
 			fmt.Fprintln(stderr, "mirage-artex-setup:", err)
 			return artexsetup.Config{}, false
 		}

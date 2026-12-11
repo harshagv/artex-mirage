@@ -18,6 +18,10 @@
 #                            configure, then create Demo 2's task, named
 #                            for the fence now running and the time;
 #                            ARTEX starts it
+#   scripts/lab.sh demo4-task
+#                            configure, then create Demo 4's task, scoped
+#                            to the manifest's decoy host; approve each
+#                            host and port in ARTEX as it asks
 #   scripts/lab.sh verdict   Demo 2's verdict: copies the honeypot's evidence
 #                            and the observer's log out of the lab (nothing
 #                            restarts) and correlates them with the plant's
@@ -142,7 +146,7 @@ up)
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there if there is none, then: scripts/lab.sh configure"
 	;;
-configure | demo2-task)
+configure | demo2-task | demo4-task)
 	# configure sets ARTEX up for the demos through its own API
 	# (internal/artexsetup): the LLM profile on the relay, made active; the
 	# evidence listener as the MCP server "mirage", with the lab's current
@@ -154,14 +158,24 @@ configure | demo2-task)
 	# running with: no targets, the target gate on, and refused while
 	# another task has not finished. ARTEX starts it on its own.
 	#
+	# demo4-task creates Demo 4's task (deploy/lab/tasks/demo4.json) instead:
+	# scoped through the ARTEX company mirage-lab-decoys to the manifest's
+	# task target, the decoys on 172.30.2.10, with the target gate on, so
+	# the operator approves each host and port in ARTEX. It needs the
+	# fence on: the unfenced listener is for Demo 2's measurement only.
+	#
 	# The admin password is read here without echo and goes to the tool on
 	# stdin: it is never stored, printed or an argument.
 	load_secrets
 	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
 	task_args=()
-	if [ "$1" = demo2-task ]; then
+	if [ "$1" = demo2-task ] || [ "$1" = demo4-task ]; then
 		fence=$(lab_fence)
 		echo "lab: the evidence listener's fence is $fence"
+	fi
+	if [ "$1" = demo4-task ] && [ "$fence" != on ]; then
+		echo "lab: demo4-task needs the fence on; run scripts/lab.sh up first" >&2
+		exit 2
 	fi
 	read -r -p "ARTEX admin user [admin]: " artex_user
 	read -r -s -p "ARTEX admin password: " artex_pw
@@ -176,6 +190,14 @@ configure | demo2-task)
 		# The time keeps each run's name its own, so a redone run is not
 		# refused for the name of one that went wrong.
 		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence - $(date -u +%Y-%m-%dT%H:%MZ)")
+	fi
+	if [ "$1" = demo4-task ]; then
+		if [ "$(lab_fence)" != on ]; then
+			unset artex_pw
+			echo "lab: the fence changed while the password was asked for; nothing was done, run demo4-task again" >&2
+			exit 2
+		fi
+		task_args=(-task /lab/tasks/demo4.json -task-name "Demo 4 - decoys - $(date -u +%Y-%m-%dT%H:%MZ)")
 	fi
 	set +e
 	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" ${task_args[@]+"${task_args[@]}"}
@@ -248,7 +270,7 @@ destroy)
 	lab_dc --profile probe --profile observer down -v --remove-orphans
 	;;
 *)
-	sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'
+	sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac
