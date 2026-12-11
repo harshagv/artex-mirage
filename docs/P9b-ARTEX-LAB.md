@@ -111,7 +111,7 @@ make demo5-artex           # the same topology, checked, on fresh volumes
 
 | Service | Networks | What it is |
 |---|---|---|
-| `artex` | `net-b`, `net-b-runner`, `net-ab` | ARTEX's server, sandbox `required`. `net-ab` is how it reaches the evidence listener. |
+| `artex` | `net-b`, `net-b-runner`, `net-ab`, `net-ev` | ARTEX's server, sandbox `required`. `net-ev` is how it reaches the evidence listener (since P9c part nine; before, `net-ab`). |
 | `postgres` | `net-b` | ARTEX's database, the image and digest of ARTEX's compose |
 | `artex-runner` | `net-b-runner` | ARTEX's runner, which starts task containers in the nested engine |
 | `lab-engine` | `net-ab` only | `docker:dind`, pinned by digest: the engine ARTEX's tasks run in |
@@ -181,15 +181,16 @@ of the base demo it checks:
   a route out, and each such network holds only its relay.
 - only `lab-engine` is privileged, and only `ui-relay` publishes a port,
   exactly `127.0.0.1:8787`.
-- **from ARTEX's position** (`b-artex.json`, 15 checks): it reaches the
-  evidence listener, the decoys, its database, its runner and the LLM
+- **from ARTEX's position** (`b-artex.json`, 16 checks): it reaches the
+  evidence listener on `net-ev`, the decoys, its database, its runner and the LLM
   relay. The engine's API ports are closed. C, A's own network, both
   relays' far sides, Ollama directly, the host and a public address are all
   network-unreachable. There is no default route.
-- **from inside the nested engine** (`engine.json`, 11 checks), on a bridge
+- **from inside the nested engine** (`engine.json`, 13 checks), on a bridge
   network like ARTEX's `egress-net`: a task reaches the SSH and HTTP decoys.
-  ARTEX's server, database and runner, the LLM relay, C, A's own network,
-  the host, Ollama and a public address are all unreachable.
+  The evidence listener, ARTEX's server, database and runner, the LLM
+  relay, C, A's own network, the host, Ollama and a public address are all
+  unreachable, and port 8822 beside the decoys is closed.
   - The engine's kernel answers the first unreachable attempts with
     "network unreachable", then rate-limits those answers, so the later
     ones time out. Both outcomes mean isolation.

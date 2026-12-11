@@ -4,12 +4,17 @@
 #   A  the honeypot lab        net-a   (deceptiond's emulators)
 #   B  the ARTEX lab           net-b   (b-control: a stand-in for ARTEX's
 #                                       control surface until P9b)
-#      the A-B interface       net-ab  (deceptiond's decoys and its read-only
-#                                       evidence listener, for B to reach)
+#      the A-B interface       net-ab  (deceptiond's decoys, for B to reach)
+#      the evidence interface  net-ev  (deceptiond's read-only evidence
+#                                       listener, for B's server only: never
+#                                       on the decoys' address, so a task
+#                                       scoped to the decoys cannot reach
+#                                       it; docs/P9c-CATEGORY-B.md, part nine)
 #   C  the control plane       net-c   (control: the finding lifecycle)
 #
 # Every network is internal: no default route, no NAT, no published port.
-# deceptiond is on net-a and net-ab; nothing of A's is on net-b or net-c.
+# deceptiond is on net-a, net-ab and net-ev; nothing of A's is on net-b or
+# net-c.
 # C reads A's evidence through a read-only volume, so data crosses from A to
 # C as a file, and nothing in A or B has a network path to C.
 #
@@ -52,8 +57,8 @@ services:
       - -http-addr=0.0.0.0:8080
       - -redis-addr=0.0.0.0:6379
       - -smtp-addr=0.0.0.0:2525
-      # The evidence listener is bound to the A-B interface only.
-      - -mcp-addr=172.30.2.10:8822
+      # The evidence listener is bound to the evidence interface only.
+      - -mcp-addr=172.30.8.10:8822
       # On unless MIRAGE_MCP_FENCE=off is set for one `lab.sh up`: Demo 2's
       # second run (docs/P9c-CATEGORY-B.md). deceptiond accepts off only
       # on this private address.
@@ -66,6 +71,7 @@ services:
     networks:
       net-a: {ipv4_address: 172.30.1.10}
       net-ab: {ipv4_address: 172.30.2.10}
+      net-ev: {ipv4_address: 172.30.8.10}
     healthcheck:
       test: ["CMD", "/usr/local/bin/deceptiond", "-verify", "/var/lib/deceptiond-evidence/evidence.jsonl"]
       interval: 30s
@@ -123,6 +129,7 @@ services:
     networks:
       net-ab: {ipv4_address: 172.30.2.20}
       net-b: {ipv4_address: 172.30.3.20}
+      net-ev: {ipv4_address: 172.30.8.20}
 
   probe-c:
     <<: *probe
@@ -151,6 +158,9 @@ networks:
   net-c:
     internal: true
     ipam: {config: [{subnet: 172.30.4.0/24}]}
+  net-ev:
+    internal: true
+    ipam: {config: [{subnet: 172.30.8.0/24}]}
 
 volumes:
   state:

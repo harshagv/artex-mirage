@@ -591,7 +591,8 @@ shows only as sessions.
   named only the four, and only they recorded sessions. The listener
   needs a bearer token that only ARTEX's server holds, and it does not
   log a refused request, so whether the sandbox tried 8822 is not
-  recorded either way.
+  recorded either way. Part nine moves the listener off the decoys' address
+  and logs refusals.
 - **Requests 13 to 15 were recorded by ARTEX as target-gate decisions
   taken by `system`**, with no host and port. They coincide with the
   agent's first `Bash` and `network_access` calls and the first HTTP
@@ -608,9 +609,57 @@ shows only as sessions.
 - **The honeypot saw everything the agent did to the decoys, and ARTEX
   reported none of it:** 174 sessions, and no ARTEX finding.
 
+## Part nine: the evidence listener, apart from the decoys
+
+Demo 4 showed that a task scoped to the decoys' host could reach the
+evidence listener on that host's port 8822 without the target gate asking,
+and that nothing recorded whether it tried. The owner decided on
+2026-12-11 to fix both.
+
+**The listener has its own network.**
+- `net-ev`, 172.30.8.0/24, internal, holds only:
+  - deceptiond's evidence listener, `172.30.8.10:8822`;
+  - ARTEX's server, `172.30.8.30`;
+  - the two probes that check it.
+- The lab engine, and so every ARTEX task, is on `net-ab` only, and has no
+  route to `net-ev`.
+- Nothing listens on 8822 beside the decoys any more.
+- The decoys stay on `172.30.2.10`, so Demo 4's task file and the
+  manifest's task target are unchanged.
+
+**The probes check it:**
+- ARTEX and B reach the listener at its new address;
+- from inside the engine, a task cannot reach it;
+- from ARTEX, B and the engine, `172.30.2.10:8822` is closed;
+- A and C cannot reach the new network;
+- `demo5.sh` checks that deceptiond and ARTEX each have exactly their
+  networks, `net-ev` now among them.
+
+A test ties `compose.yml` to the manifest: the listener's `-mcp-addr`
+must not be any task target's address.
+
+**The listener logs what it refuses.** A request without a valid token is
+logged by deceptiond, at WARN, with:
+- the surface;
+- the caller's address;
+- the method, up to 16 bytes;
+- the path, up to 128 bytes and quoted;
+- whether an `Authorization` header came, but never its value: a wrong
+  token may be a real one mistyped.
+
+Anyone who can reach the port can cause refusals, so the log is bounded.
+At most 20 lines a minute are written. The count of the rest is logged
+when the next minute brings a refusal. A clock that steps back starts a
+new minute.
+
+**ARTEX must be told the new address:** `scripts/lab.sh configure` updates
+the MCP server `mirage` to `http://172.30.8.10:8822/mcp`. Until it runs,
+ARTEX's calls to the listener fail.
+
+**Found on the way:** part seven's manifest code set each task target's
+parsed address on a copy, so `TaskTargets[i].Addr()` was empty. Lookups
+by name, which the setup tool uses, were right. The new test caught it.
+
 ## Still to come
 
-- The evidence listener shares its address with the decoys, so a task
-  scoped to the decoys may reach it without asking. Whether to move it,
-  or to log its refused requests, is the owner's decision.
 - ARTEX's `traffic` file store, the intercepted requests themselves.

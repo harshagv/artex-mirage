@@ -3,6 +3,8 @@ package labmanifest
 import (
 	"errors"
 	"net/netip"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +32,7 @@ func TestTheCommittedTaskTargets(t *testing.T) {
 	if slices.Contains(d.Ports, 8822) {
 		t.Error("the evidence listener is a task target")
 	}
-	if len(m.TaskTargets) != 1 {
+	if len(m.TaskTargets) != 1 || m.TaskTargets[0].Addr() != d.Addr() {
 		t.Errorf("task targets %+v", m.TaskTargets)
 	}
 	if _, err := m.TaskTarget("artex-web"); !errors.Is(err, ErrNotInLab) {
@@ -106,5 +108,35 @@ func TestTaskTargetRefusals(t *testing.T) {
 	}
 	if _, err := m.TaskTarget("decoys-ab"); !errors.Is(err, ErrNotInLab) {
 		t.Errorf("%v", err)
+	}
+}
+
+// The evidence listener is never on a task target's address: a task scoped
+// to the decoys would reach it without the target gate asking (Demo 4,
+// docs/P9c-CATEGORY-B.md, part nine).
+func TestTheEvidenceListenerIsNoTaskTarget(t *testing.T) {
+	m, err := Load("../../deploy/lab/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile("../../deploy/lab/compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := regexp.MustCompile(`(?m)^\s*- -mcp-addr=(\S+)\s*$`).FindAllStringSubmatch(string(b), -1)
+	if len(found) != 1 {
+		t.Fatalf("compose.yml has %d -mcp-addr lines, want 1", len(found))
+	}
+	ap, err := netip.ParseAddrPort(found[0][1])
+	if err != nil {
+		t.Fatalf("-mcp-addr %q: %v", found[0][1], err)
+	}
+	for _, x := range m.TaskTargets {
+		if x.Addr() == ap.Addr() {
+			t.Errorf("the evidence listener %s is on task target %s", ap, x.Name)
+		}
+	}
+	if ap.Addr() != netip.MustParseAddr("172.30.8.10") {
+		t.Errorf("the evidence listener moved to %s: update the netcheck plans and the setup tool's -mcp-url", ap)
 	}
 }

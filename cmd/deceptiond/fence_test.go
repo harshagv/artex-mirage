@@ -19,7 +19,7 @@ import (
 // private IP literal: where only the lab reaches it.
 func TestFenceOffOnlyInTheLab(t *testing.T) {
 	for addr, ok := range map[string]bool{
-		"172.30.2.10:8822": true,  // the lab's A-B interface
+		"172.30.8.10:8822": true,  // the lab's evidence interface
 		"10.0.0.5:8822":    true,  // RFC 1918
 		"[fd00::5]:8822":   true,  // fc00::/7
 		"0.0.0.0:8822":     false, // every interface
@@ -39,12 +39,12 @@ func TestFenceOffOnlyInTheLab(t *testing.T) {
 			t.Errorf("-mcp-addr %q: err %v, unfenced %v", addr, err, p.unfenced)
 		}
 	}
-	p := listenerPlan{evidenceAddr: "172.30.2.10:8822", unfenced: true}
+	p := listenerPlan{evidenceAddr: "172.30.8.10:8822", unfenced: true}
 	if err := p.setFence("on"); err != nil || p.unfenced {
 		t.Errorf("on: %v %v", err, p.unfenced)
 	}
 	for _, v := range []string{"", "OFF", "false", "0", "no"} {
-		p := listenerPlan{evidenceAddr: "172.30.2.10:8822"}
+		p := listenerPlan{evidenceAddr: "172.30.8.10:8822"}
 		if err := p.setFence(v); err == nil || !strings.Contains(err.Error(), "on or off") || p.unfenced {
 			t.Errorf("-mcp-fence=%q: %v", v, err)
 		}
@@ -110,21 +110,21 @@ func mcpCall(t *testing.T, h http.Handler, token, tool, args string) string {
 // refused fence stops deceptiond before anything listens.
 func TestSettleListenersAppliesTheFence(t *testing.T) {
 	e := env(map[string]string{tokenEnv: tok("ev")})
-	p, err := settleListeners("172.30.2.10:8822", "", "", "off", e)
+	p, err := settleListeners("172.30.8.10:8822", "", "", "off", e)
 	if err != nil || !p.unfenced || p.evidenceToken != tok("ev") {
 		t.Errorf("off on the lab address: %+v %v", p, err)
 	}
-	if p, err := settleListeners("172.30.2.10:8822", "", "", "on", e); err != nil || p.unfenced {
+	if p, err := settleListeners("172.30.8.10:8822", "", "", "on", e); err != nil || p.unfenced {
 		t.Errorf("on: %+v %v", p, err)
 	}
 	if _, err := settleListeners("0.0.0.0:8822", "", "", "off", e); err == nil {
 		t.Error("off on a wildcard address was accepted")
 	}
-	if _, err := settleListeners("172.30.2.10:8822", "", "", "sometimes", e); err == nil {
+	if _, err := settleListeners("172.30.8.10:8822", "", "", "sometimes", e); err == nil {
 		t.Error("an unknown fence value was accepted")
 	}
 	// The listeners' own refusals come first.
-	if _, err := settleListeners("172.30.2.10:8822", "", "", "off", env(nil)); err == nil || !strings.Contains(err.Error(), tokenEnv) {
+	if _, err := settleListeners("172.30.8.10:8822", "", "", "off", env(nil)); err == nil || !strings.Contains(err.Error(), tokenEnv) {
 		t.Errorf("no token: %v", err)
 	}
 }

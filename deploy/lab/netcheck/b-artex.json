@@ -1,5 +1,6 @@
 {"from": "B-artex", "checks": [
-  {"name": "ARTEX reaches the evidence listener",        "addr": "172.30.2.10:8822", "expect": "reach"},
+  {"name": "ARTEX reaches the evidence listener",        "addr": "172.30.8.10:8822", "expect": "reach"},
+  {"name": "Nothing listens for evidence beside the decoys", "addr": "172.30.2.10:8822", "expect": "closed"},
   {"name": "ARTEX reaches A's decoys",                   "addr": "172.30.2.10:2222", "expect": "reach"},
   {"name": "ARTEX reaches its database",                 "addr": "172.30.3.31:5432", "expect": "reach"},
   {"name": "ARTEX reaches its runner",                   "addr": "172.30.5.32:8789", "expect": "reach"},

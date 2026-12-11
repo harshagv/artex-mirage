@@ -250,7 +250,7 @@ func config(t *testing.T, c *http.Client) Config {
 	return Config{
 		Manifest: manifest(t), ARTEX: "172.30.3.30:8787", User: "admin", Password: password,
 		LLMName: "lab-ollama", LLMModel: "qwen3.8", LLMBaseURL: "http://172.30.3.40:11434",
-		MCPName: "mirage", MCPURL: "http://172.30.2.10:8822/mcp", MCPToken: mcpToken,
+		MCPName: "mirage", MCPURL: "http://172.30.8.10:8822/mcp", MCPToken: mcpToken,
 		MCPTools: []string{"get_session", "list_sessions", "map_attack", "verify_evidence"},
 		Agents:   []string{"mainagent", "worker"},
 		Client:   c,
@@ -286,7 +286,7 @@ func TestAFreshARTEXIsSetUp(t *testing.T) {
 		t.Fatalf("servers %+v", f.servers)
 	}
 	s := f.servers[0]
-	if s.Name != "mirage" || s.URL != "http://172.30.2.10:8822/mcp" || !s.Enabled || s.Env["Authorization"] != "Bearer "+mcpToken || len(s.Env) != 1 {
+	if s.Name != "mirage" || s.URL != "http://172.30.8.10:8822/mcp" || !s.Enabled || s.Env["Authorization"] != "Bearer "+mcpToken || len(s.Env) != 1 {
 		t.Errorf("server %+v", s)
 	}
 	if got := f.visible[s.ID]; !slices.Equal(got, []int64{3, 4}) {
@@ -306,7 +306,7 @@ func TestAFreshARTEXIsSetUp(t *testing.T) {
 func TestASecondRunChangesNothingButTheToken(t *testing.T) {
 	f := newFake(t)
 	f.profiles = []profile{{ID: 1, Name: "Ollama", Format: "ollama", BaseURL: "http://172.30.3.40:11434/", Model: "qwen3.8", IsDefault: true}}
-	f.servers = []server{{ID: 3, Name: "mirage", URL: "http://172.30.2.10:8822/mcp", Enabled: true, Env: map[string]string{"Authorization": "Bearer old"}}}
+	f.servers = []server{{ID: 3, Name: "mirage", URL: "http://172.30.8.10:8822/mcp", Enabled: true, Env: map[string]string{"Authorization": "Bearer old"}}}
 	f.visible[3] = []int64{3, 4}
 	out, err := run(t, config(t, start(t, f)))
 	if err != nil {
@@ -457,8 +457,8 @@ func TestOnlyLabAddresses(t *testing.T) {
 		"relay no port":                     func(c *Config) { c.LLMBaseURL = "http://172.30.3.40" },
 		"listener unspecified":              func(c *Config) { c.MCPURL = "http://0.0.0.0:8822/mcp" },
 		"listener IPv6 loopback":            func(c *Config) { c.MCPURL = "http://[::1]:8822/mcp" },
-		"listener with userinfo":            func(c *Config) { c.MCPURL = "http://u:p@172.30.2.10:8822/mcp" },
-		"listener with a query":             func(c *Config) { c.MCPURL = "http://172.30.2.10:8822/mcp?x=1" },
+		"listener with userinfo":            func(c *Config) { c.MCPURL = "http://u:p@172.30.8.10:8822/mcp" },
+		"listener with a query":             func(c *Config) { c.MCPURL = "http://172.30.8.10:8822/mcp?x=1" },
 		"no user":                           func(c *Config) { c.User = " " },
 		"no password":                       func(c *Config) { c.Password = "" },
 		"no token":                          func(c *Config) { c.MCPToken = "" },

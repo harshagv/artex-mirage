@@ -87,6 +87,9 @@ type Server struct {
 
 	mu       sync.Mutex
 	sessions map[string]time.Time
+
+	refusals refusals
+	now      func() time.Time // the clock; tests set it
 }
 
 // NewServer validates the configuration and returns a server.
@@ -137,6 +140,7 @@ func NewServer(cfg Config) (*Server, error) {
 		agents:   cfg.Agents,
 		tokenRaw: []byte(cfg.Token),
 		sessions: map[string]time.Time{},
+		now:      time.Now,
 	}, nil
 }
 
@@ -148,6 +152,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// No detail: an unauthenticated caller learns nothing about whether
 		// the path, the method or the token was wrong — nor whether the token
 		// it tried belongs to an agent that exists but was revoked.
+		s.refused(r)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="artex-mirage"`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return

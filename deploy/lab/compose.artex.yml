@@ -11,9 +11,12 @@
 #   net-b         internal   artex, postgres, and the inside ends of the relays
 #   net-b-runner  internal   artex and artex-runner only, as in ARTEX's own
 #                            compose (its runner-net)
-#   net-ab        internal   the A-B interface: artex reaches the evidence
-#                            listener here, and the nested engine reaches the
-#                            decoys. It is the only network the engine is on.
+#   net-ab        internal   the A-B interface: the nested engine reaches the
+#                            decoys here. It is the only network the engine
+#                            is on.
+#   net-ev        internal   the evidence interface (compose.yml): artex
+#                            reaches the evidence listener here, and the
+#                            engine, on net-ab only, has no route to it
 #   net-llm       NOT internal: llm-relay's outside end only
 #   net-ui        NOT internal: ui-relay's outside end only
 #
@@ -160,6 +163,7 @@ services:
       net-b: {ipv4_address: 172.30.3.30}
       net-b-runner: {ipv4_address: 172.30.5.30}
       net-ab: {ipv4_address: 172.30.2.30}
+      net-ev: {ipv4_address: 172.30.8.30}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/api/ready"]
       interval: 10s
@@ -224,6 +228,7 @@ services:
       net-b: {ipv4_address: 172.30.3.21}
       net-b-runner: {ipv4_address: 172.30.5.21}
       net-ab: {ipv4_address: 172.30.2.21}
+      net-ev: {ipv4_address: 172.30.8.21}
 
   # Team 2's position in B: Category B scenarios run from here, against the
   # lab instance the manifest names, and nothing else (internal/labmanifest).

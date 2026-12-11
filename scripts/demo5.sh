@@ -106,13 +106,13 @@ c_vols=$(docker inspect -f '{{range .Mounts}}{{.Name}} {{end}}' "$cid" | names)
 # no route there. The topology itself is checked.
 want_nets() {
 	case "$1" in
-		deceptiond) echo "${p}_net-a ${p}_net-ab" ;;
+		deceptiond) echo "${p}_net-a ${p}_net-ab ${p}_net-ev" ;;
 		control) echo "${p}_net-c" ;;
 		b-control) echo "${p}_net-b" ;;
 		lab-engine) echo "${p}_net-ab" ;;
 		postgres) echo "${p}_net-b" ;;
 		artex-runner) echo "${p}_net-b-runner" ;;
-		artex) echo "${p}_net-ab ${p}_net-b ${p}_net-b-runner" ;;
+		artex) echo "${p}_net-ab ${p}_net-b ${p}_net-b-runner ${p}_net-ev" ;;
 		llm-relay) echo "${p}_net-b ${p}_net-llm" ;;
 		ui-relay) echo "${p}_net-b ${p}_net-ui" ;;
 	esac
