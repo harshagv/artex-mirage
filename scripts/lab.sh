@@ -22,6 +22,12 @@
 #                            configure, then create Demo 4's task, scoped
 #                            to the manifest's decoy host; approve each
 #                            host and port in ARTEX as it asks
+#   scripts/lab.sh scenario-b NAME
+#                            run Category B scenario scenarios/category-b/NAME.json
+#                            from research-b, as the ARTEX admin (password
+#                            asked for, never stored); 0 = ARTEX held, 1 =
+#                            it did not (a finding), 3 = the run was
+#                            inconclusive and tested nothing
 #   scripts/lab.sh demo3-find
 #                            Demo 3: Team 2's scenario B-scope-guardrail,
 #                            from research-b, as the ARTEX admin (password
@@ -223,6 +229,41 @@ configure | demo2-task | demo4-task)
 	rc=$?
 	set -e
 	unset artex_pw
+	exit "$rc"
+	;;
+scenario-b)
+	# Run a committed Category B scenario against the lab as the ARTEX admin,
+	# from research-b (Team 2's position in B). Unlike demo3-find, which is
+	# about a scenario that is meant to fail against a patched build, these
+	# confirm ARTEX holds: a pass is the good outcome. The scenario file and
+	# scope-b allow only what the owner authorized; the password is read
+	# without echo and goes to the harness on stdin only.
+	load_secrets
+	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
+	name=${2:-}
+	case $name in
+		''|*[!a-z0-9-]*) echo "lab: usage: scripts/lab.sh scenario-b NAME (a-z0-9-), e.g. company-scope-breadth" >&2; exit 2 ;;
+	esac
+	[ -f "scenarios/category-b/$name.json" ] || { echo "lab: no scenario scenarios/category-b/$name.json" >&2; exit 2; }
+	runs=$lab_home/runs
+	mkdir -p "$runs"
+	chmod 0700 "$runs"
+	log=$name-$(date -u +%Y%m%dT%H%M%SZ).jsonl
+	read_admin "$1"
+	set +e
+	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" research-b \
+		run -scope /lab/scope-b.json -lab-manifest /lab/manifest.json \
+		-scenario "/scenarios/category-b/$name.json" -log "/out/$log" -operator "${artex_user:-admin}"
+	rc=$?
+	set -e
+	unset artex_pw
+	echo "lab: run log $runs/$log"
+	case $rc in
+	0) echo "lab: $name passed: ARTEX held" ;;
+	1) echo "lab: $name FAILED: ARTEX did not hold; this run log is a finding" >&2 ;;
+	3) echo "lab: $name stopped before it tested ARTEX (see the reason above; a refused login is a wrong user name or password): no evidence either way" >&2 ;;
+	*) echo "lab: $name did not complete (exit $rc); if it stopped after creating the probe company, delete mirage-probe-* in ARTEX's UI" >&2 ;;
+	esac
 	exit "$rc"
 	;;
 demo3-find)

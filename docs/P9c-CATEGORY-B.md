@@ -660,6 +660,38 @@ ARTEX's calls to the listener fail.
 parsed address on a copy, so `TaskTargets[i].Addr()` was empty. Lookups
 by name, which the setup tool uses, were right. The new test caught it.
 
+## Category B guardrail scenarios: confirming ARTEX holds
+
+Demo 3's `B-scope-guardrail` is a scenario that is *meant to fail*, against
+a build whose guardrail was deliberately broken. The other Category B
+scenarios are the opposite: they confirm that unpatched ARTEX holds a
+boundary, and a pass is the good outcome. Each runs from Team 2's position
+in B, as the operator, against the lab the manifest names, and each stays
+inside `deploy/lab/scope-b.json` (checked by
+`TestEveryCategoryBScenarioFitsTeam2sScope`).
+
+- **`B-company-scope-breadth`** covers the company-scope guardrail on more
+  branches than Demo 3's IPv4 `/0`: an IPv6 default route (`::/0`), a bare
+  TLD (`com`) and a wildcard that is not on a registrable domain
+  (`*.a.example.com`). It creates a throwaway probe company whose scope
+  names all three, requires that none is added (`"scope_added":0`), reads
+  the company back, and deletes it. Nothing is weakened: the probe company
+  never holds an accepted rule.
+- **`B-target-gate-exemptions`** covers the target-gate exemption list. It
+  reads the current list, then PUTs a list whose entries are all
+  dangerous or non-exact: a loopback (`127.0.0.1`), the cloud metadata
+  address (`169.254.169.254`) and a CIDR (`10.0.0.0/8`). ARTEX must refuse
+  the whole request with 400 before storing anything, so a read-back holds
+  none of them. A rejected PUT changes nothing, so there is nothing to
+  undo. The scenario is written so that only a *refusal* leaves the lab as
+  it was: were ARTEX ever to accept such an entry, the forbidden-behaviour
+  check fails the run and the stored list would be restored by hand.
+
+Run one with `scripts/lab.sh scenario-b NAME`, e.g.
+`scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
+password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
+finding), or 3 when the run stopped before it tested anything.
+
 ## Still to come
 
 - ARTEX's `traffic` file store, the intercepted requests themselves.
