@@ -160,9 +160,17 @@ The rules are the same as above:
 The join:
 
 - **Lab runs to the observer.** An ARTEX lab run records the lab manifest
-  that admitted it, and the observer records the manifests it ran under. A
-  lab run whose manifest the observer never ran under is a problem: ARTEX's
-  side of it was not observed.
+  that admitted it, and the observer records the manifest it runs under
+  each time it starts. When a lab run starts, the observer's latest start
+  must be under that manifest. Anything else is a problem, because ARTEX's
+  side of the run was not observed under the manifest that admitted it:
+  - a manifest the observer never ran under;
+  - one it ran under only later;
+  - one it had already left.
+
+  (P10 part six: whether the observer ever ran under the manifest was not
+  enough, because after Demo 3's fix it went on stamping the old manifest
+  for hours.)
 - **ARTEX's own records.** The observer log is replayed into ARTEX's tasks
   and findings, as last observed. Activity joins a task by its
   exploration; tool and model usage join by task id. What names no

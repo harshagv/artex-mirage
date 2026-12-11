@@ -202,6 +202,23 @@ Both were real:
   closed, so this stays on record (`docs/P9d-DEMO3.md`). A lab finding's
   lifecycle should read a copy of the lab's own evidence log.
 
+Recreating the observers made the first problem disappear from the
+overview, and the console had been asking the wrong question. Its check
+was whether the observer had *ever* run under a run's manifest. The fixed
+manifest now had an observer start, so the verify run passed the check.
+But it had started at 10:10, while the observer was still stamping the
+patched manifest, which it did until 12:28. The check is now about time.
+When a run starts, the observer's latest start must be under the run's
+manifest.
+
+On the live snapshot it flags exactly the verify run: R-30310f79a92b78a3
+was admitted by 0f2d6179, but the observer was running under 9df2c4b2
+when it started. This stays on the record: ARTEX's side of Demo 3's
+verification was observed, but under a stale manifest stamp. The three
+earlier Demo 3 runs pass, because the observer stamped the patched
+manifest they ran under. `observer.OpenAt` takes the observer's clock,
+so tests can start an observer before their runs, as a real one does.
+
 The scenario table also showed QA's run that never logged in as "fail".
 Runs that stopped before judging the target are now shown as
 "inconclusive", on the overview and the ARTEX view and in

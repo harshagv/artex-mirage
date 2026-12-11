@@ -69,7 +69,9 @@ func observerLog(t *testing.T, dir, manifest string, batches ...[]observer.Row) 
 		}
 	}
 	path := filepath.Join(dir, "observer.jsonl")
-	o, err := observer.Open(path, manifest, commit)
+	// The observer starts at t0, before the fixture's runs, as a real one
+	// starts before the runs it watches.
+	o, err := observer.OpenAt(path, manifest, commit, func() time.Time { return t0 })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -271,3 +271,11 @@ finding's real evidence, are not affected, and every check above was made
 against them. The finding log is closed and append-only, so this is
 recorded here, not rewritten. Next time, a lab finding's lifecycle reads a
 copy of the lab's own evidence log.
+
+The console found a second flaw. The verify run, R-30310f79a92b78a3, ran
+while the observer was still stamping the patched manifest: the fix's
+`lab.sh up` did not recreate the observer. So ARTEX's side of the
+verification was observed under a stale manifest stamp. The verdict rests
+on the scenario's own read-back of ARTEX's API, which ran against the
+fixed lab, so it stands. The observer is now recreated whenever the
+manifest changes (`docs/P10-CONSOLE.md`, part six).

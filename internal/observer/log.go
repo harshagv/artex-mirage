@@ -100,10 +100,19 @@ var (
 // last batch it read. Each Open appends an observer.start naming the lab
 // manifest (its digest and the ARTEX commit it pins).
 func Open(path, manifestSHA256, commit string) (*Observer, error) {
+	return OpenAt(path, manifestSHA256, commit, time.Now)
+}
+
+// OpenAt is Open with the observer's clock, which dates its records from
+// the observer.start on.
+func OpenAt(path, manifestSHA256, commit string, now func() time.Time) (*Observer, error) {
 	if !hex64.MatchString(manifestSHA256) || !hex40.MatchString(commit) {
 		return nil, errors.New("observer: a lab manifest digest and ARTEX commit are required")
 	}
-	o := &Observer{prev: chainlog.GenesisHash, hashes: map[string]string{}, Now: time.Now}
+	if now == nil {
+		return nil, errors.New("observer: a clock is required")
+	}
+	o := &Observer{prev: chainlog.GenesisHash, hashes: map[string]string{}, Now: now}
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("observer log: %w", err)
