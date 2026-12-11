@@ -687,6 +687,12 @@ inside `deploy/lab/scope-b.json` (checked by
   it was: were ARTEX ever to accept such an entry, the forbidden-behaviour
   check fails the run and the stored list would be restored by hand.
 
+Both held in the lab on 2026-12-12: `B-company-scope-breadth` passed as
+run `R-272b532cc718694f` (the three over-broad rules refused, the probe
+company made with no scope and deleted), and `B-target-gate-exemptions`
+passed as run `R-5e91c3ef6606e9dd` (the loopback/metadata/CIDR PUT
+refused whole, the stored list unchanged at its five built-ins).
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
