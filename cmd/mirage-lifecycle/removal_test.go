@@ -98,6 +98,19 @@ func TestALabFindingFixedByRemovingItsPatch(t *testing.T) {
 		t.Errorf("submitted %+v", f.Opened)
 	}
 
+	// A run that never logged in tested nothing: QA cannot reproduce with
+	// it, and the finding stays where it is.
+	stopped := writeLabRun(t, w, "stopped.jsonl", "B-scope-guardrail", beforeSum, false)
+	stopped = inconclusive(t, w, stopped)
+	if code, _, stderr := w.run(t, teams.RoleQA, "reproduce", "-finding", id, "-scenario-run", stopped); code != exitError || !strings.Contains(stderr, "is inconclusive") {
+		t.Errorf("reproduce with a run that never logged in: %d %s", code, stderr)
+	}
+	if code, _, stderr := w.run(t, teams.RoleResearch, "submit", "-scenario-run", stopped, "-component", "db/x.go", "-severity", "low"); code != exitError || !strings.Contains(stderr, "is inconclusive") {
+		t.Errorf("submit from a run that never logged in: %d %s", code, stderr)
+	}
+	if f, _ := w.store.Get(id); f.Status != finding.StatusDiscovery || len(w.store.List()) != 1 {
+		t.Fatalf("an inconclusive run moved the finding to %s, or filed another", f.Status)
+	}
 	qaRun := writeLabRun(t, w, "qa.jsonl", "B-scope-guardrail", beforeSum, false)
 	if code, out, stderr := w.run(t, teams.RoleQA, "reproduce", "-finding", id, "-scenario-run", qaRun); code != exitOK {
 		t.Fatalf("reproduce: %d %s %s", code, out, stderr)
@@ -248,4 +261,30 @@ func mustRead(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// inconclusive rewrites a lab run as one whose operator session did not
+// open: no checks, and a verdict that says so.
+func inconclusive(t *testing.T, w *world, from string) string {
+	t.Helper()
+	recs, err := scenario.ReadLogFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(w.dir, "inconclusive-"+filepath.Base(from))
+	l, err := scenario.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	no := false
+	for _, e := range []scenario.Entry{recs[0].Entry,
+		{Kind: scenario.RecVerdict, Passed: &no, Inconclusive: true, Detail: "the operator session did not open; no step ran"},
+		{Kind: scenario.RecRunEnd}} {
+		e.At, e.RunID, e.ScenarioID = time.Now(), recs[0].Entry.RunID+"-x", recs[0].Entry.ScenarioID
+		if err := l.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return path
 }

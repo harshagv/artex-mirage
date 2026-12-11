@@ -81,11 +81,14 @@ const (
 // sign and no leading zero.
 var idValue = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 
-// Result is a run's outcome.
+// Result is a run's outcome. An inconclusive run did not pass, but it
+// stopped before judging the target, so it did not fail on the target's
+// account either.
 type Result struct {
-	RunID    string
-	Passed   bool
-	Criteria map[string]bool
+	RunID        string
+	Passed       bool
+	Inconclusive bool
+	Criteria     map[string]bool
 }
 
 // outcome is what one step did, kept for checks and evidence matching.
@@ -851,7 +854,8 @@ func (ru *run) judge(ctx context.Context, preconditionsHeld bool) (Result, error
 	case ru.refused != nil:
 		detail = "stopped: " + ru.refused.Error()
 	}
-	if err := ru.append(Entry{Kind: RecVerdict, Passed: &res.Passed, Criteria: res.Criteria, Detail: detail}); err != nil {
+	res.Inconclusive = detail != ""
+	if err := ru.append(Entry{Kind: RecVerdict, Passed: &res.Passed, Criteria: res.Criteria, Detail: detail, Inconclusive: res.Inconclusive}); err != nil {
 		return res, err
 	}
 	return res, ru.append(Entry{Kind: RecRunEnd})

@@ -293,8 +293,8 @@ func TestAWrongPasswordRunsNothing(t *testing.T) {
 	if len(ops) != 1 || *ops[0].Held || ops[0].Status != 401 || !strings.Contains(ops[0].Error, "401") {
 		t.Errorf("login record %+v", ops)
 	}
-	if d := entries(recs, RecVerdict)[0].Detail; d != "the operator session did not open; no step ran" {
-		t.Errorf("verdict detail %q", d)
+	if v := entries(recs, RecVerdict)[0]; v.Detail != "the operator session did not open; no step ran" || !v.Inconclusive || !res.Inconclusive {
+		t.Errorf("verdict %+v, result %+v: a run that never logged in tested nothing", v, res)
 	}
 	if strings.Contains(ops[0].Error, f.pw) {
 		t.Error("the password is in the error")

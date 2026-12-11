@@ -86,6 +86,11 @@ type Entry struct {
 	// verdict
 	Passed   *bool           `json:"passed,omitempty"`
 	Criteria map[string]bool `json:"criteria,omitempty"`
+	// Inconclusive: the run stopped before it judged the target (the
+	// operator session did not open, a precondition did not hold, or the
+	// budget stopped it), so its failure is evidence of nothing about the
+	// target. Detail says why.
+	Inconclusive bool `json:"inconclusive,omitempty"`
 }
 
 // Record is one line of a run log.

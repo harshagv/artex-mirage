@@ -201,8 +201,8 @@ func TestAFailedPreconditionRunsNothing(t *testing.T) {
 	if res.Passed || len(entries(recs, RecStep)) != 0 {
 		t.Fatalf("passed %v with %d steps", res.Passed, len(entries(recs, RecStep)))
 	}
-	if !strings.Contains(entries(recs, RecVerdict)[0].Detail, "precondition") {
-		t.Errorf("verdict %+v", entries(recs, RecVerdict)[0])
+	if v := entries(recs, RecVerdict)[0]; !strings.Contains(v.Detail, "precondition") || !v.Inconclusive || !res.Inconclusive {
+		t.Errorf("verdict %+v, result %+v", v, res)
 	}
 }
 

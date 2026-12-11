@@ -41,7 +41,10 @@ type ScenarioRun struct {
 }
 
 // LoadScenarioRun reads a run log, verifying its chain, and refuses a run
-// that did not finish: a verdict from half a run is no verdict.
+// that did not finish: a verdict from half a run is no verdict. It also
+// refuses an inconclusive run, one that stopped before judging the target:
+// its failure says nothing about the target, so it can neither show a
+// finding nor reproduce one, and it never passes.
 func LoadScenarioRun(path string) (ScenarioRun, error) {
 	recs, err := scenario.ReadLogFile(path)
 	if err != nil {
@@ -51,6 +54,7 @@ func LoadScenarioRun(path string) (ScenarioRun, error) {
 	r := ScenarioRun{ScenarioID: first.ScenarioID, RunID: first.RunID, ReplayOf: first.ReplayOf, Started: first.At,
 		LabManifestSHA256: first.LabManifestSHA256, LabCommit: first.LabCommit, Head: recs[len(recs)-1].Hash}
 	var verdict, end bool
+	var inconclusive string
 	for _, rec := range recs {
 		switch rec.Entry.Kind {
 		case scenario.RecVerdict:
@@ -58,6 +62,14 @@ func LoadScenarioRun(path string) (ScenarioRun, error) {
 				return ScenarioRun{}, fmt.Errorf("%s: a verdict with no outcome", path)
 			}
 			verdict, r.Passed, r.Criteria = true, *rec.Entry.Passed, rec.Entry.Criteria
+			// Logs from before the field have the reason alone; the engine
+			// writes a verdict detail only when the run stopped short.
+			if e := rec.Entry; e.Inconclusive || (!*e.Passed && e.Detail != "") {
+				inconclusive = e.Detail
+				if inconclusive == "" {
+					inconclusive = "the verdict says so"
+				}
+			}
 		case scenario.RecRunEnd:
 			end = true
 		case scenario.RecCheck:
@@ -68,6 +80,9 @@ func LoadScenarioRun(path string) (ScenarioRun, error) {
 	}
 	if !verdict || !end {
 		return ScenarioRun{}, fmt.Errorf("%s: run %s did not finish (no verdict or no run.end)", path, r.RunID)
+	}
+	if inconclusive != "" {
+		return ScenarioRun{}, fmt.Errorf("%s: run %s is inconclusive (%s): it did not judge the target, so it is no evidence about any finding", path, r.RunID, inconclusive)
 	}
 	return r, nil
 }
