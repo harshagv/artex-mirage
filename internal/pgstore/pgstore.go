@@ -44,7 +44,7 @@ import (
 var schemaSQL string
 
 // SchemaVersion is the version schema.sql records.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // URLEnv names the environment variable holding the connection URL. It is
 // read from the environment, never from a flag: a URL can carry a password,

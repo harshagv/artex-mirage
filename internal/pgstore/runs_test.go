@@ -380,7 +380,7 @@ func TestMigrateUpgradesAVersion2Database(t *testing.T) {
 		t.Fatalf("a second migrate: %v", err)
 	}
 	var versions string
-	if err := db.QueryRow(ctx, `SELECT string_agg(version::text, ',' ORDER BY version) FROM mirage_schema`).Scan(&versions); err != nil || versions != "1,2,3" {
+	if err := db.QueryRow(ctx, `SELECT string_agg(version::text, ',' ORDER BY version) FROM mirage_schema`).Scan(&versions); err != nil || versions != "1,2,3,4" {
 		t.Errorf("mirage_schema = %q %v", versions, err)
 	}
 	for _, k := range []Kind{Evidence, Findings} {

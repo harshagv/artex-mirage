@@ -30,6 +30,14 @@ type ScenarioRun struct {
 	Started    time.Time
 	Passed     bool
 	Criteria   map[string]bool
+	// LabManifestSHA256 is the lab manifest that admitted an ARTEX lab run,
+	// and LabCommit the ARTEX commit it pins; empty for a honeypot run.
+	LabManifestSHA256 string
+	LabCommit         string
+	// NotHeld are the checks that did not hold, as "section index: why",
+	// in the log's order, and Head is the log's last hash.
+	NotHeld []string
+	Head    string
 }
 
 // LoadScenarioRun reads a run log, verifying its chain, and refuses a run
@@ -40,7 +48,8 @@ func LoadScenarioRun(path string) (ScenarioRun, error) {
 		return ScenarioRun{}, err
 	}
 	first := recs[0].Entry
-	r := ScenarioRun{ScenarioID: first.ScenarioID, RunID: first.RunID, ReplayOf: first.ReplayOf, Started: first.At}
+	r := ScenarioRun{ScenarioID: first.ScenarioID, RunID: first.RunID, ReplayOf: first.ReplayOf, Started: first.At,
+		LabManifestSHA256: first.LabManifestSHA256, LabCommit: first.LabCommit, Head: recs[len(recs)-1].Hash}
 	var verdict, end bool
 	for _, rec := range recs {
 		switch rec.Entry.Kind {
@@ -51,6 +60,10 @@ func LoadScenarioRun(path string) (ScenarioRun, error) {
 			verdict, r.Passed, r.Criteria = true, *rec.Entry.Passed, rec.Entry.Criteria
 		case scenario.RecRunEnd:
 			end = true
+		case scenario.RecCheck:
+			if e := rec.Entry; e.Held != nil && !*e.Held {
+				r.NotHeld = append(r.NotHeld, fmt.Sprintf("%s %d: %s", e.Section, e.Index, e.Detail))
+			}
 		}
 	}
 	if !verdict || !end {

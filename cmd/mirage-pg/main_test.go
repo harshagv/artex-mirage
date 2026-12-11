@@ -78,7 +78,7 @@ func TestConnectErrorsDoNotLeakThePassword(t *testing.T) {
 func TestReplicateTheAuditTrail(t *testing.T) {
 	url := freshDB(t)
 	code, out, stderr := mirage(t, url, "migrate")
-	if code != exitOK || !strings.Contains(out, "schema version 3") {
+	if code != exitOK || !strings.Contains(out, "schema version 4") {
 		t.Fatalf("migrate: %d %q %q", code, out, stderr)
 	}
 	code, out, stderr = mirage(t, url, "sync", "-evidence", auditEvidence, "-findings", auditFindings)

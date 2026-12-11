@@ -57,6 +57,73 @@ func TestTheCommittedPatch(t *testing.T) {
 	}
 }
 
+// Every committed patch is the file the manifest pins, labelled as
+// deliberately introduced, and every image's tag names exactly the patches
+// applied to it. No patch file lies in deploy/lab/artex-patches that the
+// manifest does not list, so removing a patch from the manifest (Demo 3's
+// fix, docs/P9d-DEMO3.md) must remove its file too. With no patches, the
+// images carry the bare commit tag (TestTheCommittedManifest).
+func TestEveryCommittedPatch(t *testing.T) {
+	m, err := Load("../../deploy/lab/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, p := range m.ARTEXPatches {
+		listed[p.File] = true
+		b, err := os.ReadFile("../../deploy/lab/" + p.File)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(b)
+		if hex.EncodeToString(sum[:]) != p.SHA256 {
+			t.Errorf("%s has SHA-256 %x; the manifest pins %s", p.File, sum, p.SHA256)
+		}
+		if !strings.Contains(strings.SplitN(string(b), "\n", 2)[0], "DELIBERATELY INTRODUCED DEFECT") || !strings.Contains(string(b), "DEFECT, deliberately introduced") {
+			t.Errorf("%s is not labelled as deliberately introduced, in its header and in the code it adds", p.File)
+		}
+		for _, img := range p.Images {
+			if !strings.Contains(m.Images[img], ":"+m.ARTEXCommit[:7]+"-") || !strings.Contains(m.Images[img]+"-", "-"+p.Name+"-") {
+				t.Errorf("image %s is %q, whose tag does not name %s", img, m.Images[img], p.Name)
+			}
+		}
+	}
+	files, err := os.ReadDir("../../deploy/lab/artex-patches")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if !listed["artex-patches/"+f.Name()] {
+			t.Errorf("deploy/lab/artex-patches/%s is not in the manifest: a patch removed from the lab is removed from the repository", f.Name())
+		}
+	}
+}
+
+// Demo 3's patch, while the manifest lists it, is the defect it claims to
+// be: the server image only, and the one condition the scenario finds.
+func TestTheDemo3Patch(t *testing.T) {
+	m, err := Load("../../deploy/lab/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range m.ARTEXPatches {
+		if p.Name != "demo3-scope-guardrail" {
+			continue
+		}
+		b, err := os.ReadFile("../../deploy/lab/" + p.File)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(b), "DEMO 3: A DELIBERATELY INTRODUCED DEFECT.") || !strings.Contains(string(b), "+\t\t// DEMO 3 DEFECT") ||
+			!strings.Contains(string(b), "+\t\tif bits == 32 && ones > 0 && ones < 16 {") {
+			t.Error("the patch is not Demo 3's labelled change to the /16 guardrail")
+		}
+		if len(p.Images) != 1 || p.Images[0] != "artex" {
+			t.Errorf("images %v: the defect is in the server only", p.Images)
+		}
+	}
+}
+
 func TestPatchRules(t *testing.T) {
 	ok := withPatches(patch("demo3-x", "artex"))
 	ok["images"].(map[string]any)["artex"] = "artex-lab/artex:5967e8f-demo3-x"

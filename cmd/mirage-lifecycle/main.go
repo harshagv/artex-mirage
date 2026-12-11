@@ -4,11 +4,15 @@
 //
 //	list                                     any role
 //	show       -finding ID                   any role
+//	submit     -scenario-run S -component C -severity V
+//	                                         research: FINDING_SUBMITTED, an ARTEX lab finding built from a failed lab run
 //	reproduce  -finding IDs -probe-run R | -scenario-run S
 //	                                         qa: TEST_REQUEST, then FINDING_VALIDATED or TEST_RESULT
 //	remediate  -finding IDs -commit-msg M -commit-files F [-patch P -lab-manifest M | -artex-commit H]
+//	           [-removes-patch NAME -lab-manifest-before B]
 //	                                         remediation: REMEDIATION_SUBMITTED from the commit itself
 //	verify     -finding IDs -commit-msg M -commit-files F -probe-run R | -scenario-run S | -patch P
+//	           [-scenario-run S -lab-manifest-before B -lab-manifest A]  a removal
 //	                                         qa: VERIFICATION_PASSED or VERIFICATION_FAILED
 //	regress    -finding IDs -gate-report G   qa: TEST_RESULT or REGRESSION_DETECTED
 //	advance    -finding IDs -message T -text S
@@ -25,8 +29,15 @@
 // records the patch and its hash; verify with -patch checks
 // that the record, the commit and the file agree. It never passes a lab
 // fix on that alone: whether the patch fixes the lab needs a run against
-// the lab, which does not exist yet (P9), so a consistent trace leaves the
-// finding where it is and says so.
+// the lab, so a consistent trace leaves the finding where it is and says so.
+//
+// Since P9d a lab finding whose defect was introduced by one of the lab
+// manifest's patches (Demo 3) is fixed by removing it. remediate with
+// -removes-patch builds the record from the commit and the manifest before
+// it (make trace-commit writes both). verify holds the record against the
+// commit and the manifests before and after, and passes it only on a run
+// of the finding's scenario, started after the fix was submitted and
+// admitted by the manifest after it.
 package main
 
 import (
@@ -73,7 +84,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return fail("usage: mirage-lifecycle list|show|reproduce|remediate|verify|regress|advance [flags]")
+		return fail("usage: mirage-lifecycle list|show|submit|reproduce|remediate|verify|regress|advance [flags]")
 	}
 	cmd := args[0]
 	fl := flag.NewFlagSet("mirage-lifecycle "+cmd, flag.ContinueOnError)
@@ -89,7 +100,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		gateReport  = fl.String("gate-report", "", "qagate -report-json output")
 		patchPath   = fl.String("patch", "", "lab patch, as its path under lab/patches/ from the repository root (ARTEX lab findings)")
 		artexCommit = fl.String("artex-commit", "", "the pinned ARTEX commit the lab patch applies to, in full")
-		labManifest = fl.String("lab-manifest", "", "the ARTEX lab manifest, whose pinned commit the lab patch applies to")
+		labManifest = fl.String("lab-manifest", "", "the ARTEX lab manifest, whose pinned commit the lab patch applies to; for verifying a removal, the manifest after the fix")
+		before      = fl.String("lab-manifest-before", "", "the lab manifest as it was before the fix commit (make trace-commit writes it), for a removal")
+		removes     = fl.String("removes-patch", "", "the lab manifest patch the fix commit removes (ARTEX lab findings whose defect was introduced)")
+		component   = fl.String("component", "", "the ARTEX component the finding is against, a path in ARTEX (submit)")
+		severity    = fl.String("severity", "", "info, low, medium, high or critical (submit)")
 		message     = fl.String("message", "", "message type, for advance")
 		text        = fl.String("text", "", "reason or note, for advance")
 	)
@@ -118,16 +133,38 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	// Every input is read and judged before connecting, so a bad flag costs
 	// nothing on the server and leaves nothing in its log.
 	var (
-		err    error
-		run_   trace.Behaviour
-		commit trace.Commit
-		report readiness.Report
-		patch  []byte
+		err             error
+		run_            trace.Behaviour
+		commit          trace.Commit
+		report          readiness.Report
+		patch           []byte
+		lab             trace.ScenarioRun
+		mBefore, mAfter *labmanifest.Manifest
 	)
+	loadManifests := func(needAfter bool) error {
+		var err error
+		if mBefore, err = labmanifest.Load(*before); err != nil {
+			return fmt.Errorf("-lab-manifest-before: %w", err)
+		}
+		if needAfter {
+			if mAfter, err = labmanifest.Load(*labManifest); err != nil {
+				return fmt.Errorf("-lab-manifest: %w", err)
+			}
+		}
+		return nil
+	}
 	switch cmd {
 	case "list":
 	case "show":
 		err = needs(len(findingIDs) == 1, "exactly one -finding")
+	case "submit":
+		if err = needs(len(findingIDs) == 0 && *scenarioRun != "" && *component != "" && finding.ValidSeverity(finding.Severity(*severity)),
+			"-scenario-run, -component and a -severity of info, low, medium, high or critical, and no -finding"); err == nil {
+			lab, err = trace.LoadScenarioRun(*scenarioRun)
+		}
+		if err == nil {
+			err = submittable(lab)
+		}
 	case "reproduce":
 		if err = needs(len(findingIDs) > 0 && (*probeRun != "") != (*scenarioRun != ""), "-finding, and one of -probe-run and -scenario-run"); err == nil {
 			run_, err = loadBehaviour(*probeRun, *scenarioRun)
@@ -147,7 +184,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				}
 			}
 		}
-		if err == nil && (*patchPath != "") != (*artexCommit != "") {
+		if err == nil && *removes != "" {
+			switch {
+			case *patchPath != "" || *artexCommit != "": // -lab-manifest sets the ARTEX commit
+				err = errors.New("-removes-patch takes its ARTEX commit from -lab-manifest-before, and is not given with -patch, -lab-manifest or -artex-commit")
+			case *before == "":
+				err = errors.New("-removes-patch needs -lab-manifest-before: the record is built from the manifest that listed the patch")
+			default:
+				err = loadManifests(false)
+			}
+		}
+		if err == nil && *removes == "" && (*patchPath != "") != (*artexCommit != "") {
 			err = errors.New("remediate needs -patch and the ARTEX commit together (-lab-manifest or -artex-commit), for an ARTEX lab finding, or neither")
 		}
 		if err == nil && *patchPath != "" {
@@ -174,6 +221,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		if err == nil && *patchPath != "" {
 			patch, err = trace.LoadPatch(*patchPath)
+		}
+		if err == nil && (*before != "" || *labManifest != "") {
+			switch {
+			case *before == "" || *labManifest == "" || *scenarioRun == "" || *patchPath != "":
+				err = errors.New("verifying a removal takes -lab-manifest-before, -lab-manifest (the manifest after the fix) and -scenario-run, and no -patch")
+			default:
+				err = loadManifests(true)
+			}
 		}
 	case "regress":
 		if err = needs(len(findingIDs) > 0 && *gateReport != "", "-finding and -gate-report"); err == nil {
@@ -220,6 +275,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		return exitOK
 	}
+	if cmd == "submit" {
+		if err := s.submit(ctx, lab, *component, finding.Severity(*severity)); err != nil {
+			return fail("%v", err)
+		}
+		return exitOK
+	}
 	for _, id := range findingIDs {
 		var err error
 		switch cmd {
@@ -228,9 +289,17 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		case "reproduce":
 			worst(s.reproduce(ctx, id, run_))
 		case "remediate":
-			err = s.remediate(ctx, id, commit, *artexCommit, *patchPath, patch)
+			if *removes != "" {
+				err = s.remediateRemoval(ctx, id, commit, mBefore, *removes)
+			} else {
+				err = s.remediate(ctx, id, commit, *artexCommit, *patchPath, patch)
+			}
 		case "verify":
-			worst(s.verify(ctx, id, commit, run_, patch))
+			if mBefore != nil {
+				worst(s.verifyRemoval(ctx, id, commit, run_, mBefore, mAfter))
+			} else {
+				worst(s.verify(ctx, id, commit, run_, patch))
+			}
 		case "regress":
 			worst(s.regress(ctx, id, report))
 		case "advance":
@@ -410,6 +479,105 @@ func (s session) verify(ctx context.Context, id string, c trace.Commit, r trace.
 	return exitOK
 }
 
+// submittable refuses a run that is no evidence of a lab finding: one not
+// against the ARTEX lab, or one that passed.
+func submittable(r trace.ScenarioRun) error {
+	switch {
+	case r.LabManifestSHA256 == "":
+		return fmt.Errorf("run %s was not admitted by a lab manifest: submit files ARTEX lab findings from lab runs", r.RunID)
+	case r.Passed:
+		return fmt.Errorf("run %s of %s passed: there is nothing to submit", r.RunID, r.ScenarioID)
+	}
+	return nil
+}
+
+// submit is Team 2 filing an ARTEX lab finding from the run that found it.
+// Everything in it is taken from the verified run log: the scenario, which
+// the title names so that QA's runs of it are evidence about the finding,
+// the run and its log's head, the lab manifest that admitted it, and the
+// checks that did not hold. The server pins the evidence head.
+func (s session) submit(ctx context.Context, r trace.ScenarioRun, component string, sev finding.Severity) error {
+	why := "criteria " + fmt.Sprint(r.Criteria)
+	if len(r.NotHeld) > 0 {
+		why = "not held: " + strings.Join(r.NotHeld, "; ")
+	}
+	args := map[string]any{
+		"title":     fmt.Sprintf("%s fails against the ARTEX lab", r.ScenarioID),
+		"severity":  string(sev),
+		"target":    string(finding.TargetARTEXLab),
+		"component": component,
+		"summary": fmt.Sprintf("Scenario %s failed in run %s (log head %s), admitted by lab manifest %s, ARTEX %s. %s.",
+			r.ScenarioID, r.RunID, r.Head, r.LabManifestSHA256, r.LabCommit, why),
+		"reproduction": []string{
+			fmt.Sprintf("run scenario %s against the lab instance the manifest names, from Team 2's position in B", r.ScenarioID),
+			fmt.Sprintf("its verdict fails; run %s is the original, and mirage-scenario verify-log checks its chain", r.RunID),
+		},
+	}
+	text, err := s.c.CallTool(ctx, "submit_finding", args)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		FindingID string `json:"finding_id"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil || out.FindingID == "" {
+		return fmt.Errorf("submit_finding: no finding id in the answer")
+	}
+	fmt.Fprintf(s.out, "  %-22s %-20s -> %-18s (from run %s)\n", out.FindingID, "FINDING_SUBMITTED", finding.StatusDiscovery, r.RunID)
+	return nil
+}
+
+// remediateRemoval is Team 3 submitting the commit that removes an
+// introduced lab patch. The record is built from the commit and from the
+// manifest before it.
+func (s session) remediateRemoval(ctx context.Context, id string, c trace.Commit, before *labmanifest.Manifest, name string) error {
+	r, err := c.LabRemoval(before, name)
+	if err != nil {
+		return err
+	}
+	_, err = s.call(ctx, map[string]any{
+		"finding_id":  id,
+		"message":     string(teams.MsgRemediationSubmitted),
+		"text":        fmt.Sprintf("lab patch %s removed in %s, against ARTEX %s", name, c.ID, before.ARTEXCommit),
+		"remediation": r,
+	})
+	return err
+}
+
+// verifyRemoval rules on a removal: the record true to the commit and to the
+// manifests before and after it, and a run of the finding's scenario on the
+// fixed lab passing.
+func (s session) verifyRemoval(ctx context.Context, id string, c trace.Commit, r trace.Behaviour, before, after *labmanifest.Manifest) int {
+	f, err := s.get(ctx, id)
+	if err != nil {
+		return s.errorf(id, err)
+	}
+	if rec := f.LatestRemediation(); rec == nil || rec.RemovesPatch == "" {
+		return s.errorf(id, errors.New("its latest remediation does not remove a lab patch; a lab patch is verified with -patch"))
+	}
+	run, ok := r.(trace.ScenarioRun)
+	if !ok {
+		return s.errorf(id, errors.New("a removal is verified by a scenario run against the lab"))
+	}
+	problems := trace.CheckLabRemoval(f, c, before, after)
+	fixed, why := run.LabFixed(f, after)
+	if !fixed {
+		problems = append(problems, why)
+	}
+	if len(problems) > 0 {
+		if _, err := s.advance(ctx, id, teams.MsgVerificationFailed, strings.Join(problems, "; ")); err != nil {
+			return s.errorf(id, err)
+		}
+		return exitNegative
+	}
+	if _, err := s.advance(ctx, id, teams.MsgVerificationPassed, fmt.Sprintf(
+		"commit %s removes lab patch %s as its record says, names this finding, and leaves the lab manifest otherwise unchanged; %s",
+		c.ID, f.LatestRemediation().RemovesPatch, why)); err != nil {
+		return s.errorf(id, err)
+	}
+	return exitOK
+}
+
 // verifyLab holds a lab finding's record against the commit and the patch.
 // Disagreement fails verification. Agreement proves only that the record is
 // true; it does not prove the lab is fixed, so the finding is left where it
@@ -424,7 +592,7 @@ func (s session) verifyLab(ctx context.Context, f finding.Finding, c trace.Commi
 		}
 		return exitNegative
 	}
-	fmt.Fprintf(s.out, "  %-22s lab patch true to its record and commit %s; passing it needs a run against the ARTEX lab, which does not exist yet, so it stays in %s\n",
+	fmt.Fprintf(s.out, "  %-22s lab patch true to its record and commit %s; passing it needs a run against the ARTEX lab with the patch applied, so it stays in %s\n",
 		f.ID, c.ID, f.Status)
 	return exitNegative
 }
