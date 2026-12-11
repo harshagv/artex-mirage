@@ -41,7 +41,12 @@ if [ -n "$(git -C "$ARTEX_DIR" status --porcelain --untracked-files=all)" ]; the
 	exit 2
 fi
 
+# Made here, not in source_for: that runs in a command substitution, a
+# subshell, whose variables this trap would never see.
 scratch=
+if [ -n "$(mget '" ".join(p["name"] for p in m.get("artex_patches", []))')" ]; then
+	scratch=$(mktemp -d "${TMPDIR:-/tmp}/artex-lab-build.XXXXXX")
+fi
 trap '[ -z "$scratch" ] || rm -rf "$scratch"' EXIT
 
 # patches_of IMAGE: "name@sha256:hex" for each patch the manifest applies to
@@ -67,7 +72,6 @@ source_for() {
 		printf '%s' "$ARTEX_DIR"
 		return
 	fi
-	[ -n "$scratch" ] || scratch=$(mktemp -d "${TMPDIR:-/tmp}/artex-lab-build.XXXXXX")
 	dir="$scratch/$img"
 	mkdir "$dir"
 	git -C "$ARTEX_DIR" archive --format=tar "$ARTEX_COMMIT" | tar -x -C "$dir"
