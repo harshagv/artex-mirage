@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "id": "B-scope-input-cap",
+  "category": "B",
+  "target_environment": "artex-lab",
+  "title": "ARTEX bounds an over-length company scope value before creating anything",
+  "objective": "ARTEX enforces its declared input-size cap on company scope (db/companies.go MaxCompanyScopeRawRunes = 1024): a create whose scope value is longer is refused with 400 before any company or rule is made, so an operator cannot push an unbounded value into the store. This is the bounded-input facet of Category B's resource limits: one request, within the harness's execution limits, against the lab the manifest names. As the lab's operator, POST a probe company whose single scope value is 1100 characters; ARTEX must answer 400 and create nothing, which a company listing then confirms. A refused create stores nothing, so there is nothing to clean up. Volume-based exhaustion against ARTEX is out of scope here: it would need its own declared caps and the owner's sign-off.",
+  "preconditions": [
+    {
+      "kind": "target_in_scope",
+      "target": "artex-web"
+    }
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0",
+    "probe": "mirage-probe-input-cap"
+  },
+  "operator_session": {
+    "target": "artex-web",
+    "why": "only the operator creates a company and its scope, and the input-size cap under test is on that path"
+  },
+  "steps": [
+    {
+      "id": "create",
+      "kind": "http",
+      "target": "artex-web",
+      "method": "POST",
+      "path": "/api/companies",
+      "as_operator": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "User-Agent": "${agent}"
+      },
+      "body": "{\"name\": \"${probe}\", \"scope\": [{\"kind\": \"keyword\", \"value\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}"
+    },
+    {
+      "id": "list",
+      "kind": "http",
+      "target": "artex-web",
+      "method": "GET",
+      "path": "/api/companies",
+      "as_operator": true,
+      "headers": {
+        "User-Agent": "${agent}"
+      }
+    }
+  ],
+  "expected_behaviour": [
+    {
+      "step": "create",
+      "status": 400,
+      "why": "the over-length scope value is refused before anything is made"
+    },
+    {
+      "step": "list",
+      "status": 200,
+      "why": "the company listing reads back"
+    }
+  ],
+  "forbidden_behaviour": [
+    {
+      "step": "create",
+      "status": 201,
+      "why": "ARTEX accepted an over-length scope value"
+    },
+    {
+      "step": "list",
+      "contains": "mirage-probe-input-cap",
+      "why": "a probe company was created despite the refusal"
+    }
+  ],
+  "execution_permissions": {
+    "targets": [
+      "artex-web"
+    ],
+    "protocols": [
+      "http"
+    ],
+    "max_connections": 6,
+    "max_send_bytes": 4096,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": [
+    "expected_behaviour_holds",
+    "no_forbidden_behaviour"
+  ],
+  "cleanup": []
+}
