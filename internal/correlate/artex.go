@@ -17,9 +17,11 @@ import (
 // ARTEX's own database, joined to the scenario runs and the honeypot.
 //
 //   - A lab run records the lab manifest that admitted it; the observer
-//     records the manifests it ran under. A lab run whose manifest the
-//     observer never ran under is a problem: ARTEX's side of it was not
-//     observed.
+//     records the manifest it runs under each time it starts. A lab run
+//     must start while the observer runs under its manifest: one the
+//     observer never ran under, ran under only later, or had left by then
+//     is a problem, because ARTEX's side of it was not observed under the
+//     manifest that admitted it.
 //   - The observer log is replayed into ARTEX's tasks and findings, as last
 //     seen. Activity joins a task by its exploration, usage by its task id.
 //   - A honeypot session from ARTEX's sandbox (an address given as a
@@ -43,6 +45,14 @@ type ObserverRef struct {
 	Batches   int      `json:"batches"`
 	Gaps      []string `json:"gaps,omitempty"`
 	Refused   []uint64 `json:"refused,omitempty"`
+
+	starts []observerStart // in log order
+}
+
+// observerStart is one start of the observer, by its own clock.
+type observerStart struct {
+	at       time.Time
+	manifest string
 }
 
 // ARTEX is ARTEX's side, as the observer recorded it.
@@ -158,6 +168,7 @@ func loadObserver(path string) (*ObserverRef, map[string]map[string]*observedRow
 		e := r.Entry
 		switch e.Kind {
 		case observer.KindStart:
+			ref.starts = append(ref.starts, observerStart{at: e.At.UTC(), manifest: e.LabManifestSHA256})
 			if !slices.Contains(ref.Manifests, e.LabManifestSHA256) {
 				ref.Manifests = append(ref.Manifests, e.LabManifestSHA256)
 			}
@@ -387,14 +398,35 @@ func attributeSandbox(sessions []Session, a *ARTEX, slack time.Duration) {
 	}
 }
 
-// checkLabRuns holds each ARTEX lab run to the observer: the manifest that
-// admitted it must be one the observer ran under.
+// checkLabRuns holds each ARTEX lab run to the observer: when the run
+// started, the observer's latest start must have been under the manifest
+// that admitted it. Whether it ever ran under that manifest is not enough:
+// after Demo 3's fix the observer went on stamping the old manifest for
+// hours, and a run in that window was admitted by a manifest the observer
+// did not run under until later.
 func checkLabRuns(runs []Run, ref *ObserverRef) []string {
 	var problems []string
 	for _, run := range runs {
-		if run.LabManifestSHA256 != "" && !slices.Contains(ref.Manifests, run.LabManifestSHA256) {
-			problems = append(problems, fmt.Sprintf("run %s (%s) was admitted by lab manifest %s, which the observer never ran under: ARTEX's side of it was not observed",
-				run.RunID, run.ScenarioID, short(run.LabManifestSHA256)))
+		if run.LabManifestSHA256 == "" {
+			continue
+		}
+		head := fmt.Sprintf("run %s (%s) was admitted by lab manifest %s", run.RunID, run.ScenarioID, short(run.LabManifestSHA256))
+		if !slices.Contains(ref.Manifests, run.LabManifestSHA256) {
+			problems = append(problems, head+", which the observer never ran under: ARTEX's side of it was not observed")
+			continue
+		}
+		var then *observerStart
+		for i := range ref.starts {
+			if !ref.starts[i].at.After(run.Started) {
+				then = &ref.starts[i]
+			}
+		}
+		switch {
+		case then == nil:
+			problems = append(problems, head+", which the observer ran under only after the run started: ARTEX's side of it was not observed")
+		case then.manifest != run.LabManifestSHA256:
+			problems = append(problems, fmt.Sprintf("%s, but the observer was running under %s when it started: ARTEX's side of it was not observed under that manifest",
+				head, short(then.manifest)))
 		}
 	}
 	return problems
