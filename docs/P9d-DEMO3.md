@@ -237,3 +237,26 @@ Now:
   existed;
 - `lab.sh` refuses a user name holding a space or a control character
   before it asks for the password.
+
+## The result: F-ZovHni0MoU20ihdm, from finding to close
+
+| Step | Who | Evidence |
+|---|---|---|
+| Found | Team 2, `mirage-lifecycle submit` | run R-febde0204eefd51e failed: both rules added, the stored scope held 0.0.0.0/0 (lab manifest 9df2c4b2, the patched build) |
+| Reproduced | QA | its own run, R-eaf65c3b95b4682c, failed the same four checks |
+| Fixed | Team 3, commit 88d6d05 | deletes `deploy/lab/artex-patches/demo3-scope-guardrail.patch`, removes its manifest entry, and puts the server image back to `artex-lab/artex:5967e8f`; nothing else |
+| Verified | QA | the record true to the commit and both manifests; run R-30310f79a92b78a3 passed on the redeployed lab, admitted by the fixed manifest 0f2d6179 |
+| Regression | QA, commit d581285 | the release gate READY at d581285: 718 tests, one deliberate weakening on the owner's waiver (below) |
+| Closed | operator | the finding log's chain verifies: 7 records |
+
+The fix failed exactly one test, Team 1's `TestTheCommittedPatch`, which
+asserted the defect. QA's commit replaced it with
+`TestTheLabRunsARTEXAsPinned`: no patch, every ARTEX image tagged with the
+pinned commit alone, and no file left in `deploy/lab/artex-patches`. It
+fails if the patched manifest, the patch file or a stray file returns.
+The owner approved the removal's waiver as qa-1.
+
+The lab now runs ARTEX's own build at the pinned commit. Demo 3's
+behaviour can be shown again only by restoring the patch, its manifest
+entry and the patched image tag (all in 88d6d05's parent), and rebuilding
+with `scripts/build-artex-lab.sh`.

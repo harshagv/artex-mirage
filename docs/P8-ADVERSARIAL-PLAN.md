@@ -309,6 +309,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
   operator session and captured id.
 - Part three's code done: the lifecycle for a fix that removes an
   introduced lab patch, verified only on a run against the fixed lab.
+- **Demo 3 done (2026-12-11):** F-ZovHni0MoU20ihdm was found, reproduced,
+  fixed by removing the patch (88d6d05), verified on the unpatched lab,
+  regression-tested and closed. See `docs/P9d-DEMO3.md`.
 
 **P10. `mirage-console`.**
 - The dashboard's five views (request section 8), over the logs and the
