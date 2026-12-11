@@ -1,19 +1,4 @@
 {
   "version": 1,
-  "waivers": [
-    {
-      "kind": "test_removed",
-      "key": "internal/scenario.TestSSHAuthScenarioFindsTheAcceptAfterDiscrepancy",
-      "reason": "It asserted the bug: that A-ssh-auth fails because sshpot accepted the AcceptAfter-th attempt. With the fix it is replaced by TestSSHAuthScenarioHoldsTheDocumentedAcceptAfter, which requires the scenario to pass with exactly three refusals before the accepted fourth guess -- stricter than what it replaces.",
-      "approved_by": "qa-1",
-      "finding": "F-tLviWtDxlgLfCXd2"
-    },
-    {
-      "kind": "test_removed",
-      "key": "internal/labmanifest.TestTheCommittedPatch",
-      "reason": "It asserted the defect: that the lab manifest applies exactly one patch, Demo 3's demo3-scope-guardrail, and that the server image is the patched build. With the fix that patch is removed, and the test is replaced by TestTheLabRunsARTEXAsPinned, which requires no patch, every ARTEX image tagged with the pinned commit alone, and no file left in deploy/lab/artex-patches -- it fails if the defect returns in any of those places.",
-      "approved_by": "qa-1",
-      "finding": "F-ZovHni0MoU20ihdm"
-    }
-  ]
+  "waivers": []
 }
