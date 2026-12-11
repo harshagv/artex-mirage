@@ -703,6 +703,17 @@ company made with no scope and deleted), and `B-target-gate-exemptions`
 passed as run `R-5e91c3ef6606e9dd` (the loopback/metadata/CIDR PUT
 refused whole, the stored list unchanged at its five built-ins). `B-scope-malformed-input` passed as run `R-639420a4f1b1b0ac` (the unsupported kind, empty CIDR and whitespace keyword each counted invalid, none stored).
 
+- **`B-scope-input-cap`** is the bounded-input facet of the same path.
+  ARTEX enforces a declared 1024-rune cap on a company scope value
+  (`MaxCompanyScopeRawRunes`): a create whose value is longer is refused
+  with 400 *before* any company or rule is made, so an operator cannot
+  push an unbounded value into the store. The scenario sends one request,
+  within the harness's execution limits, with a 1100-character value, and
+  a company listing confirms nothing was created. A refused create stores
+  nothing, so there is nothing to undo. Volume-based exhaustion against
+  ARTEX is deliberately left out: it would need its own declared caps and
+  the owner's sign-off.
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
