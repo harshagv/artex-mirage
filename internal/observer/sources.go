@@ -126,6 +126,17 @@ var Sources = []Source{
 		Why:     "resource usage: model calls and tokens",
 	},
 	{
+		Schema: "public", Name: "intercept_pending", Key: []string{"id"}, Mode: Snapshot,
+		Columns: []string{"id", "task_id", "agent_name", "tool_name", "target_key", "status", "decision_source", "decided_by", "created_at", "decided_at"},
+		Why:     "the tool calls ARTEX's approval gate held, the host and port each asked for, and how each was settled: never the call's input, the decision's reason or its audit",
+		// As ARTEX's schema and code write them; anything else is refused,
+		// so the correlation never reads a decision it does not know.
+		Values: map[string]string{
+			"status":     `^(pending|allowed|denied|timeout)$`,
+			"decided_by": `^(|human|rule|model|system)$`,
+		},
+	},
+	{
 		Schema: ViewSchema, Name: "canary_sightings", Key: []string{"id"}, Mode: Appended,
 		Columns: []string{"id", "exploration_id", "worker", "kind", "tool", "tool_use_id", "created_at", "canaries", "fenced"},
 		Why:     "the activity rows whose detail holds a canary token, which tokens, and whether the detail is inside this project's fence: never the detail itself",

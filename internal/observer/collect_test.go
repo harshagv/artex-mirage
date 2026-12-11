@@ -22,6 +22,9 @@ func TestTheGrantsAreExactlyTheSources(t *testing.T) {
 	if _, err := c.Exec(ctx, "SELECT id, status, worker FROM findings"); err != nil {
 		t.Errorf("an observed column: %v", err)
 	}
+	if _, err := c.Exec(ctx, "SELECT id, task_id, target_key, status, decided_by FROM intercept_pending"); err != nil {
+		t.Errorf("an observed column of the approval gate: %v", err)
+	}
 	for _, q := range []string{
 		"SELECT summary FROM findings",
 		"SELECT evidence FROM findings",
@@ -34,6 +37,10 @@ func TestTheGrantsAreExactlyTheSources(t *testing.T) {
 		"SELECT id FROM user_sessions",
 		"SELECT api_key FROM llm_profiles",
 		"SELECT secret FROM task_credentials",
+		"SELECT tool_input FROM intercept_pending",
+		"SELECT reason FROM intercept_pending",
+		"SELECT audit FROM intercept_pending",
+		"UPDATE intercept_pending SET status = 'allowed'",
 		"INSERT INTO findings (vulnclass) VALUES ('x')",
 		"UPDATE findings SET status = 'fixed'",
 		"DELETE FROM tasks",
@@ -296,7 +303,8 @@ func TestCollectCaps(t *testing.T) {
 // source reads a column that carries agents' free text or secrets.
 func TestSourcesAreNarrow(t *testing.T) {
 	never := []string{"summary", "evidence", "report", "detail", "metadata", "payload", "session_id",
-		"password", "password_hash", "api_key", "secret", "token", "unclaim_token", "profile_name", "description", "goal"}
+		"password", "password_hash", "api_key", "secret", "token", "unclaim_token", "profile_name", "description", "goal",
+		"tool_input", "reason", "audit"}
 	for _, s := range Sources {
 		if !Ident.MatchString(s.Name) {
 			t.Errorf("source %q", s.Name)
