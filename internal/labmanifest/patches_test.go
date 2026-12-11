@@ -30,30 +30,39 @@ func withPatches(ps ...map[string]any) map[string]any {
 	return m
 }
 
-// The committed patch is the file the manifest pins, and the server image's
-// tag names it.
-func TestTheCommittedPatch(t *testing.T) {
+// The lab runs ARTEX as its maintainers built it at the pinned commit: no
+// patch applied, every image tagged with the commit alone, and no patch
+// file left behind. This replaced TestTheCommittedPatch, which pinned Demo
+// 3's introduced defect, when F-ZovHni0MoU20ihdm's fix removed it.
+func TestTheLabRunsARTEXAsPinned(t *testing.T) {
 	m, err := Load("../../deploy/lab/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !m.Patched() || len(m.ARTEXPatches) != 1 {
-		t.Fatalf("patches %+v", m.ARTEXPatches)
+	if m.Patched() || len(m.ARTEXPatches) != 0 {
+		t.Errorf("the manifest applies patches %+v", m.ARTEXPatches)
 	}
-	p := m.ARTEXPatches[0]
-	b, err := os.ReadFile("../../deploy/lab/" + p.File)
-	if err != nil {
+	short := m.ARTEXCommit[:7]
+	want := map[string]string{
+		"artex":              "artex-lab/artex:" + short,
+		"artex-runner":       "artex-lab/artex-runner:" + short,
+		"artex-worker":       "artex-lab/artex-worker:" + short,
+		"artex-egress-proxy": "artex-lab/artex-egress-proxy:" + short,
+	}
+	if len(m.Images) != len(want) {
+		t.Errorf("images %v", m.Images)
+	}
+	for name, tag := range want {
+		if m.Images[name] != tag {
+			t.Errorf("image %s is %q, want %q", name, m.Images[name], tag)
+		}
+	}
+	files, err := os.ReadDir("../../deploy/lab/artex-patches")
+	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(b)
-	if hex.EncodeToString(sum[:]) != p.SHA256 {
-		t.Errorf("%s has SHA-256 %x; the manifest pins %s", p.File, sum, p.SHA256)
-	}
-	if !strings.HasPrefix(string(b), "DEMO 3: A DELIBERATELY INTRODUCED DEFECT.") || !strings.Contains(string(b), "+\t\t// DEMO 3 DEFECT") {
-		t.Error("the patch is not labelled as deliberately introduced, in its header and in the code it adds")
-	}
-	if m.Images["artex"] != "artex-lab/artex:5967e8f-"+p.Name || m.Images["artex-runner"] != "artex-lab/artex-runner:5967e8f" {
-		t.Errorf("images %v", m.Images)
+	for _, f := range files {
+		t.Errorf("deploy/lab/artex-patches/%s is left behind", f.Name())
 	}
 }
 
