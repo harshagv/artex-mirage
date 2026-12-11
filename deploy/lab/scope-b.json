@@ -4,9 +4,13 @@
     {
       "name": "artex-web",
       "address": "172.30.3.30:8787",
-      "authorized_by": "the project owner, 2026-12-10: the lab instance of deploy/lab/manifest.json only",
-      "note": "ARTEX's web UI and API in environment B. Read-only requests: Category B scenarios that change state get their own rule.",
+      "authorized_by": "the project owner, 2026-12-10: the lab instance of deploy/lab/manifest.json only; 2026-12-11: Demo 3's requests as the operator, whose password is typed for each run",
+      "note": "ARTEX's web UI and API in environment B. Read-only requests, plus exactly what Demo 3's scenario needs as the operator (docs/P9d-DEMO3.md): the login and logout, creating a company, and deleting one by its id.",
       "http": {"methods": ["GET", "HEAD"], "path_prefixes": ["/api/"]},
+      "http_also": [
+        {"methods": ["POST"], "paths": ["/api/auth/login", "/api/auth/logout", "/api/companies"]},
+        {"methods": ["DELETE"], "paths": ["/api/companies/{id}"]}
+      ],
       "http_only": true
     }
   ]

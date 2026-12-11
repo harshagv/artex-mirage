@@ -37,6 +37,12 @@ eleven fields, with the steps as a twelfth:
 | `evidence_requirements` | Records the target must have written: service, kind, detail substrings, a minimum count, and optionally the step whose connection wrote them |
 | `success_criteria` | Which of `expected_behaviour_holds`, `no_forbidden_behaviour` and `evidence_captured` decide the verdict. `no_forbidden_behaviour` is mandatory |
 | `cleanup` | Steps that run after the others, whatever happened to them, unless the scope refused something |
+| `operator_session` | P9d, ARTEX lab scenarios only: a `target` and a `why`. The run logs in to that target as the lab's operator before the steps, and out after the cleanup. An `http` step marked `as_operator` is sent with the session |
+
+Since P9d an `http` step may also carry `capture`, a `name` and a `field`.
+It takes one decimal id from that top-level field of a successful JSON answer.
+A later step may use the id as `{{name}}`, as one whole segment of its path
+and nowhere else.
 
 ## What the harness guarantees, whatever a scenario says
 
@@ -46,7 +52,14 @@ eleven fields, with the steps as a twelfth:
   static test fails if the package gains any other way out (`net.Dial`,
   `ssh.Dial`, `http.Get`, its own `http.Transport`, `os/exec`, and so on).
 - **The HTTP allow-list** (new in `internal/scope`). A target may carry
-  `"http": {"methods": [...], "path_prefixes": [...]}`. A request must be
+  `"http": {"methods": [...], "path_prefixes": [...]}`. Since P9d a rule may
+  list exact `paths` instead of, or as well as, prefixes. An exact path
+  allows nothing under it. A whole segment written `{id}` stands for one
+  decimal id: `/api/companies/{id}` allows `/api/companies/12`, and not
+  `/api/companies/12/scope`. A target may also carry `http_also`, more
+  rules of the same form, so a mostly read-only target can allow one write
+  on one path. A request needs one rule that allows both its method and its
+  path. A request must be
   plain `http` to the target's own address, with an allowed method. Its path
   must be inside an allowed prefix as sent, and as every decoding of it
   would resolve. So `/api/../admin`, `/api/%2e%2e/admin` and the
@@ -58,8 +71,23 @@ eleven fields, with the steps as a twelfth:
 - **A scope refusal stops the run.** No later step runs, no cleanup runs,
   and the verdict says why.
 - **No uncontrolled payloads.** Every byte sent is in the scenario file,
-  which is reviewed like code. Nothing is generated, fetched or taken from a
-  response.
+  which is reviewed like code. Nothing is generated or fetched. Two
+  exceptions, both since P9d and both narrow:
+  - A captured id is taken from a response. It is 1 to 19 digits with no
+    sign, and goes only into a path segment the scope's exact rule allows.
+    A step whose id was not captured is not sent.
+  - The operator's name and password come from whoever runs the harness:
+    `-operator NAME`, with the password on the first line of standard
+    input. They never come from the file, the environment or an argument.
+    The password and the session token are never written to the run log:
+    - a login or logout is recorded as an `operator` record, with its
+      status and addresses only;
+    - an `as_operator` step records the request it sent, without the
+      `Authorization` header;
+    - both are struck out of anything recorded that was received.
+    A scenario with an operator session is refused if the harness was given
+    no operator. If the login fails, no step runs. The logout happens
+    whatever happened before it, on its own 10-second clock.
 - **Category B runs only through the lab manifest** (P9b,
   `docs/P9b-ARTEX-LAB.md`, part four). Without `-lab-manifest`, every ARTEX
   lab scenario is refused. With it, a scenario may name only the manifest's
@@ -109,6 +137,12 @@ is today, and runs it again. The new log names the original
 
 An SSH step is recorded as its intent (user, passwords, commands), because
 the bytes on the wire are encrypted under a fresh key on every run.
+
+A replay captures its own ids, so a step that used one sent a different
+path. The comparison puts the path back as written (`{{name}}`) before
+comparing what was sent. It does so only when the path is exactly the
+written one with that step's recorded ids in place, so anything else still
+counts as a `determinism` difference.
 
 ## Category A
 

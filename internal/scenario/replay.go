@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 )
 
 // Difference kinds, from most to least serious.
@@ -65,13 +66,14 @@ func Compare(original, replay []Record) []Difference {
 	}
 	a, av := steps(original)
 	b, bv := steps(replay)
+	paths := templates(original)
 	var diffs []Difference
 	if len(a) != len(b) {
 		diffs = append(diffs, Difference{DiffDeterminism, "", fmt.Sprintf("the original ran %d steps, the replay %d", len(a), len(b))})
 	}
 	for i := 0; i < min(len(a), len(b)); i++ {
 		x, y := a[i], b[i]
-		if x.Step != y.Step || x.StepKind != y.StepKind || !bytes.Equal(x.Sent, y.Sent) {
+		if x.Step != y.Step || x.StepKind != y.StepKind || !bytes.Equal(asWritten(x, paths), asWritten(y, paths)) {
 			diffs = append(diffs, Difference{DiffDeterminism, x.Step, fmt.Sprintf("step %d sent %d bytes as %s/%s in the original and %d as %s/%s in the replay",
 				i+1, len(x.Sent), x.Step, x.StepKind, len(y.Sent), y.Step, y.StepKind)})
 			continue
@@ -92,6 +94,56 @@ func Compare(original, replay []Record) []Difference {
 			deref(av.Passed), av.Criteria, deref(bv.Passed), bv.Criteria)})
 	}
 	return diffs
+}
+
+// templates maps each http step that uses a captured id to its path as
+// written, from the scenario the original log recorded.
+func templates(recs []Record) map[string]string {
+	out := map[string]string{}
+	if len(recs) == 0 {
+		return out
+	}
+	sc, err := Parse(recs[0].Entry.ScenarioFile)
+	if err != nil {
+		return out
+	}
+	for _, st := range append(append([]Step(nil), sc.Steps...), sc.Cleanup...) {
+		if st.Kind == StepHTTP && capturePattern.MatchString(st.Path) {
+			out[st.ID] = st.Path
+		}
+	}
+	return out
+}
+
+// asWritten is what a step sent, with the path of its request line put
+// back as written when it used captured ids: a replay captures ids of its
+// own, and only a difference beyond them is the harness's. A path that is
+// not the template with the step's recorded ids in place is left as sent,
+// so that it differs.
+func asWritten(e Entry, paths map[string]string) []byte {
+	tmpl, ok := paths[e.Step]
+	if !ok || len(e.Uses) == 0 {
+		return e.Sent
+	}
+	end := bytes.Index(e.Sent, []byte("\r\n"))
+	if end < 0 {
+		return e.Sent
+	}
+	parts := strings.SplitN(string(e.Sent[:end]), " ", 3)
+	if len(parts) != 3 {
+		return e.Sent
+	}
+	filled := capturePattern.ReplaceAllStringFunc(tmpl, func(m string) string {
+		if v, ok := e.Uses[m[2:len(m)-2]]; ok {
+			return v
+		}
+		return m
+	})
+	if parts[1] != filled {
+		return e.Sent
+	}
+	parts[1] = tmpl
+	return append([]byte(strings.Join(parts, " ")), e.Sent[end:]...)
 }
 
 func sameBool(a, b *bool) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }

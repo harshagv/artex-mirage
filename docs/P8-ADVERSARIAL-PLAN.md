@@ -305,6 +305,8 @@ logs, and views that put a run's cited evidence beside the evidence table.
 6. The lifecycle closes the finding, and the full chain verifies.
 - Part one done (`docs/P9d-DEMO3.md`): the defect, a patch to the lab's
   server image only, pinned in the manifest.
+- Part two done: Team 2's scenario, as the operator, with the harness's
+  operator session and captured id.
 
 **P10. `mirage-console`.**
 - The dashboard's five views (request section 8), over the logs and the

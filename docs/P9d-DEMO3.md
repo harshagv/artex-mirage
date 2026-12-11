@@ -81,3 +81,70 @@ runs the patched server. Its manifest check now also confirms:
 The existing test that every image tag ends in the bare commit was changed,
 deliberately: it now requires each tag to be the commit plus exactly the
 patches applied to that image.
+
+**Deployed (2026-12-11).** The patched server image was built, and
+`lab.sh up` runs it. The manifest check confirms the patch file's SHA-256,
+and the label on every image. The first build left its scratch export
+behind: the directory was made in a subshell, which the clean-up trap
+cannot see. It is now made in the main shell, and a rebuild leaves nothing.
+
+## Part two: Team 2's scenario, as the operator
+
+`scenarios/category-b/scope-guardrail.json`, `B-scope-guardrail`, as the
+lab's operator. It creates a probe company, `mirage-probe-scope-guardrail`,
+whose scope names `0.0.0.0/0` and `10.0.0.0/8`, then reads it back, and
+deletes it in the cleanup.
+- **Expected:** the company is made with no scope at all, both rules
+  refused (`"scope_added":0`, `"scope_invalid":2`).
+- **Forbidden:** any rule added, or `0.0.0.0/0` in the stored scope.
+
+The two rules tell the builds apart:
+- in the pinned build both are refused, and the run passes;
+- in the patched build the `/0` is added and the `/8` is still refused, so
+  the run fails on exactly the patched condition. That failure, and its run
+  log, is the finding.
+
+It runs from research-b, Team 2's position in B:
+
+```bash
+scripts/lab.sh demo3-find
+```
+
+The script asks for the ARTEX admin user and password, the password without
+echo, and passes the password to the harness on standard input. The run
+log goes to `$MIRAGE_LAB_HOME/runs/demo3-find-<time>.jsonl`. The script
+exits 1 when the guardrail does not hold.
+
+The harness needed three things it did not have; each is as narrow as the
+demo allows. `docs/P8-SCENARIOS.md` has the details.
+
+- **An operator session.** A scenario may declare `operator_session`, in
+  the ARTEX lab only. The operator's name is given with `-operator`, and
+  the password comes on standard input. Neither is ever in the file.
+  - The run logs in before the steps and out after the cleanup, whatever
+    happened, on its own clock.
+  - The run log keeps the login and the logout as `operator` records,
+    with their status only.
+  - A step marked `as_operator` is recorded without its `Authorization`
+    header, and the password and token are struck out of everything
+    received. A test checks every decoded record for both.
+  - A wrong password runs nothing.
+- **One captured id.** The create step captures the company's `id`, a
+  decimal of 1 to 19 digits. The read and the delete use it as one path
+  segment, `{{company_id}}`. A capture is refused anywhere else: in a body,
+  a header, a check, or smuggled in through synthetic data. If the id is
+  not captured, the delete is not sent.
+- **A scope rule for exactly these writes.** Team 2's scope
+  (`deploy/lab/scope-b.json`) was read-only. It gains, through `http_also`
+  and exact `paths`:
+  - `POST` on `/api/auth/login`, `/api/auth/logout` and `/api/companies`;
+  - `DELETE` on `/api/companies/{id}`.
+
+  A test checks that this allows every request the scenario makes, and
+  still refuses, among others, adding scope to a company that exists
+  (`POST /api/companies/7/scope`). A prefix rule could not have refused
+  that.
+
+If a run stops after the create and before the cleanup, the probe company
+stays in ARTEX. A second run is then refused by name (409), and the company
+is deleted by hand in ARTEX's UI. The script says so.
