@@ -173,10 +173,44 @@ The request lists agent permission test results and evidence integrity test resu
 
 Checked live over the repository's real `.qa`. The section shows 617 tests in 48 packages, the two files agree, and every package in the three groups passed.
 
+## Part six: live ARTEX lab data
+
+The console was run over a live snapshot of the lab, taken after Demo 3.
+`scripts/lab.sh verdict` copied the evidence and observer logs out of the
+running containers; the snapshot also held the lab's five scenario runs
+and Demo 3's finding log. It read 607 evidence records and 1810 observer
+records (388 batches), and it put two problems at the top of the overview.
+Both were real:
+
+- **The observer stamped a manifest the lab no longer ran.** The observer
+  records the manifest's digest when it starts. Demo 3's fix changed only
+  the manifest, so `lab.sh up` recreated ARTEX but not the observer pair,
+  whose image and configuration were unchanged. From the fix on, the
+  observer went on claiming the patched manifest. The verify run had been
+  admitted by the fixed manifest, so the console said ARTEX's side of that
+  run was not observed, and it was right.
+
+  The fix: `scripts/lab-common.sh` exports the manifest's digest, and every
+  long-running service that reads the manifest carries it as a label, so a
+  manifest change recreates them. One test requires the label on each such
+  service (only the probe-profile services, run once, are exempt). Another
+  sources the script and requires it to export the digest `labmanifest`
+  computes.
+- **Demo 3's finding pins an evidence log that is not the lab's.** Its
+  lifecycle listener was started over a copy of the P8 lifecycle's evidence
+  log, so the pin names that log's head. The finding log is append-only and
+  closed, so this stays on record (`docs/P9d-DEMO3.md`). A lab finding's
+  lifecycle should read a copy of the lab's own evidence log.
+
+The scenario table also showed QA's run that never logged in as "fail".
+Runs that stopped before judging the target are now shown as
+"inconclusive", on the overview and the ARTEX view and in
+`mirage-correlate`'s report. The rule is `scenario.Entry.StoppedShort`,
+which the lifecycle uses too.
+
 ## Still to come
 
 - **More of ARTEX's side:** the intercept history and the LLM records from P9c, beside ARTEX's tasks.
-- **Live ARTEX lab data:** lab runs and observer batches from a working lab, once the ARTEX admin account and LLM provider exist.
 
 ## Running it
 

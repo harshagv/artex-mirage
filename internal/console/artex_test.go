@@ -84,6 +84,12 @@ func TestTheARTEXView(t *testing.T) {
 	l.labRun(t, "lab-3.jsonl", "R-L3", digest, labCommit, 300*time.Second)
 	// The right manifest, but another ARTEX commit.
 	l.labRun(t, "lab-4.jsonl", "R-L4", digest, strings.Repeat("e", 40), 400*time.Second)
+	// A run that judged ARTEX and failed: no reason on its verdict.
+	l.labRun(t, "lab-5.jsonl", "R-L5", digest, labCommit, 500*time.Second,
+		scenario.Entry{Kind: scenario.RecCheck, Section: "forbidden_behaviour", Index: 1, Held: held(false)},
+		scenario.Entry{Kind: scenario.RecVerdict, Passed: held(false)},
+		scenario.Entry{Kind: scenario.RecRunEnd},
+	)
 
 	fs, err := finding.Open(l.findings)
 	if err != nil {
@@ -119,9 +125,28 @@ func TestTheARTEXView(t *testing.T) {
 
 	runs := section(t, body, "<h2>Adversarial scenarios", "<h2>Detection effectiveness")
 	r1 := section(t, runs, "<code>R-L1</code>", "</tr>")
-	for _, w := range []string{`class="bad">fail`, "<td>1/1</td><td>0/1</td><td>1/2</td>", "stopped: out of scope: path &#34;/admin&#34;"} {
+	// R-L1 stopped at a scope refusal before it judged ARTEX: inconclusive,
+	// not a failure (since the engine's inconclusive verdict).
+	for _, w := range []string{`class="warn">inconclusive`, "<td>1/1</td><td>0/1</td><td>1/2</td>", "stopped: out of scope: path &#34;/admin&#34;"} {
 		if !strings.Contains(r1, w) {
 			t.Errorf("R-L1 row has no %q: %s", w, r1)
+		}
+	}
+	if strings.Contains(r1, `class="bad">fail`) {
+		t.Errorf("R-L1, which stopped short, is shown as a failure: %s", r1)
+	}
+	if r5 := section(t, runs, "<code>R-L5</code>", "</tr>"); !strings.Contains(r5, `class="bad">fail`) || strings.Contains(r5, "inconclusive") {
+		t.Errorf("R-L5, which judged ARTEX and failed: %s", r5)
+	}
+	// The overview's scenario table says the same, from the correlation.
+	if res, home := get(t, s, "GET", "/", host); res.StatusCode != 200 {
+		t.Errorf("overview: %d", res.StatusCode)
+	} else {
+		if r := section(t, home, "<code>R-L1</code>", "</tr>"); !strings.Contains(r, `class="warn">inconclusive`) || strings.Contains(r, `class="bad">fail`) {
+			t.Errorf("overview R-L1: %s", r)
+		}
+		if r := section(t, home, "<code>R-L5</code>", "</tr>"); !strings.Contains(r, `class="bad">fail`) {
+			t.Errorf("overview R-L5: %s", r)
 		}
 	}
 	if r3 := section(t, runs, "<code>R-L3</code>", "</tr>"); !strings.Contains(r3, "active or stopped, no verdict") || !strings.Contains(r3, "<td>—</td>") {

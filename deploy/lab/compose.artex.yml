@@ -299,6 +299,9 @@ services:
     # The fixed flags are in the entrypoint, so `run observer-collect -once`
     # adds to them rather than replacing them.
     entrypoint: ["/usr/local/bin/mirage-observer", "collect", "-lab-manifest=/lab/manifest.json", "-db-host=172.30.3.31", "-spool=/var/lib/mirage-observer-spool", "-state=/var/lib/mirage-observer-collect"]
+    labels:
+      # Recreated when the manifest changes (scripts/lab-common.sh).
+      artex-mirage.lab-manifest-sha256: ${LAB_MANIFEST_SHA256:?set LAB_MANIFEST_SHA256 (scripts/lab-common.sh does)}
     environment:
       MIRAGE_OBSERVER_DB_PASSWORD: ${MIRAGE_OBSERVER_DB_PASSWORD:?set MIRAGE_OBSERVER_DB_PASSWORD (scripts/lab.sh and demo5 do)}
     volumes:
@@ -323,6 +326,9 @@ services:
     stop_signal: SIGINT
     network_mode: none
     entrypoint: ["/usr/local/bin/mirage-observer", "chain", "-lab-manifest=/lab/manifest.json", "-spool=/spool", "-log=/var/lib/mirage-observer/observer.jsonl"]
+    labels:
+      # Recreated when the manifest changes (scripts/lab-common.sh).
+      artex-mirage.lab-manifest-sha256: ${LAB_MANIFEST_SHA256:?set LAB_MANIFEST_SHA256 (scripts/lab-common.sh does)}
     volumes:
       - observer-spool:/spool:ro
       - observer-log:/var/lib/mirage-observer

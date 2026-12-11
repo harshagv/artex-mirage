@@ -17,6 +17,13 @@ ENGINE_IMAGES=$(manifest_get '" ".join(m["images"][k] for k in ("artex-worker", 
 # compose.artex.yml runs the server image the manifest names.
 ARTEX_IMAGE=$(manifest_get 'm["images"]["artex"]')
 export ARTEX_IMAGE
+# The manifest's digest (labmanifest's Digest is the file's SHA-256). The
+# long-running services that stamp it into their records carry it as a
+# label, so a change to the manifest alone changes their configuration and
+# compose recreates them: otherwise they go on stamping the manifest they
+# started under (the observer did, after Demo 3's fix).
+LAB_MANIFEST_SHA256=$(shasum -a 256 "$LAB_MANIFEST" | cut -d' ' -f1)
+export LAB_MANIFEST_SHA256
 
 lab_dc() { docker compose -p "$LAB_PROJECT" $LAB_FILES "$@"; }
 

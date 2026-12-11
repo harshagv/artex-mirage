@@ -53,6 +53,7 @@ type RunCheck struct {
 	Forbidden     Tally
 	Evidence      Tally
 	Stopped       string // why the run stopped early, as its verdict says
+	Inconclusive  bool   // it stopped before it judged the target
 }
 
 // Refusal is one action this project's runner refused because the scope did
@@ -98,6 +99,7 @@ func readRuns(paths []string) ([]RunCheck, []Refusal, error) {
 			case scenario.RecVerdict:
 				c.Finished = true
 				c.Passed = e.Passed != nil && *e.Passed
+				c.Inconclusive = e.StoppedShort()
 				c.Stopped = clipText(e.Detail)
 			}
 		}

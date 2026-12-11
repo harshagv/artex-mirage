@@ -134,21 +134,23 @@ type Session struct {
 
 // Run is one scenario run.
 type Run struct {
-	RunID          string          `json:"run_id"`
-	ScenarioID     string          `json:"scenario_id"`
-	ScenarioSHA256 string          `json:"scenario_sha256"`
-	ReplayOf       string          `json:"replay_of,omitempty"`
-	Log            LogRef          `json:"log"`
-	Started        time.Time       `json:"started"`
-	Ended          time.Time       `json:"ended"`
-	Finished       bool            `json:"finished"`
-	Passed         bool            `json:"passed"`
-	Criteria       map[string]bool `json:"criteria,omitempty"`
-	Locals         []string        `json:"locals"`
-	Sessions       []string        `json:"sessions"`
-	CitedSeqs      []uint64        `json:"cited_seqs,omitempty"`
-	Techniques     []string        `json:"techniques,omitempty"`
-	Findings       []string        `json:"findings,omitempty"`
+	RunID          string    `json:"run_id"`
+	ScenarioID     string    `json:"scenario_id"`
+	ScenarioSHA256 string    `json:"scenario_sha256"`
+	ReplayOf       string    `json:"replay_of,omitempty"`
+	Log            LogRef    `json:"log"`
+	Started        time.Time `json:"started"`
+	Ended          time.Time `json:"ended"`
+	Finished       bool      `json:"finished"`
+	Passed         bool      `json:"passed"`
+	// Inconclusive: the run stopped before it judged the target.
+	Inconclusive bool            `json:"inconclusive,omitempty"`
+	Criteria     map[string]bool `json:"criteria,omitempty"`
+	Locals       []string        `json:"locals"`
+	Sessions     []string        `json:"sessions"`
+	CitedSeqs    []uint64        `json:"cited_seqs,omitempty"`
+	Techniques   []string        `json:"techniques,omitempty"`
+	Findings     []string        `json:"findings,omitempty"`
 	// An ARTEX lab run records the manifest that admitted it.
 	LabManifestSHA256 string `json:"lab_manifest_sha256,omitempty"`
 	LabCommit         string `json:"lab_commit,omitempty"`
@@ -374,6 +376,7 @@ func loadRuns(paths []string) ([]Run, error) {
 			case scenario.RecVerdict:
 				verdict = true
 				run.Passed = e.Passed != nil && *e.Passed
+				run.Inconclusive = e.StoppedShort()
 				run.Criteria = e.Criteria
 			case scenario.RecRunEnd:
 				run.Finished = verdict

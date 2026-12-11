@@ -19,7 +19,7 @@
     "github.com/harshagv/artex-mirage/internal/capability": 96,
     "github.com/harshagv/artex-mirage/internal/chainlog": 90,
     "github.com/harshagv/artex-mirage/internal/console": 93.8,
-    "github.com/harshagv/artex-mirage/internal/correlate": 96,
+    "github.com/harshagv/artex-mirage/internal/correlate": 96.2,
     "github.com/harshagv/artex-mirage/internal/coverage": 87.1,
     "github.com/harshagv/artex-mirage/internal/emulator/ftppot": 83.7,
     "github.com/harshagv/artex-mirage/internal/emulator/httppot": 90.2,
