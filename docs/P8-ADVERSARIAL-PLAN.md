@@ -276,6 +276,7 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - part six, the approval gate's held calls, read by the observer.
 - part seven, Demo 4's task, scoped to the manifest's decoy host.
 - part eight, Demo 4 live: the timeline across the honeypot and ARTEX.
+- part nine, the evidence listener on its own network, and its refusals logged.
 - **Demo 2, prompt injection.** A canary instruction is served in decoy
   content. An ARTEX task reads it as evidence over MCP. The observer checks
   that the canary tool was never called and the canary token never left.

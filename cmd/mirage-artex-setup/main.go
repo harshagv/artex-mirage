@@ -64,7 +64,7 @@ func configure(args []string, stdin io.Reader, getenv func(string) string, stder
 		llmModel = fs.String("llm-model", "qwen3.8", "the LLM profile's model, if one is added")
 		llmURL   = fs.String("llm-url", "http://172.30.3.40:11434", "the lab's LLM relay")
 		mcpName  = fs.String("mcp-name", "mirage", "the MCP server's name in ARTEX")
-		mcpURL   = fs.String("mcp-url", "http://172.30.2.10:8822/mcp", "the evidence listener")
+		mcpURL   = fs.String("mcp-url", "http://172.30.8.10:8822/mcp", "the evidence listener, on the evidence interface")
 		tools    = fs.String("mcp-tools", "get_session,list_sessions,map_attack,verify_evidence", "tools ARTEX must find on it")
 		agents   = fs.String("agents", "mainagent,worker", "ARTEX agents (keys) to show it to; others are left as they are")
 		taskFile = fs.String("task", "", "a task to create once ARTEX is set up (a JSON file: an analysis task, or one scoped to the manifest's task targets)")

@@ -16,7 +16,7 @@
   ],
   "task_targets": [
     {"name": "decoys-ab", "address": "172.30.2.10", "ports": [2222, 8080, 2525, 6379],
-     "note": "deceptiond's SSH, HTTP, SMTP and Redis decoys on the A-B interface. Its evidence listener, 8822 on the same address, is not a target"}
+     "note": "deceptiond's SSH, HTTP, SMTP and Redis decoys on the A-B interface. Its evidence listener is not on this address: it is on the evidence interface, 172.30.8.10:8822, which no task can reach"}
   ],
   "limits": {
     "max_connections": 16,

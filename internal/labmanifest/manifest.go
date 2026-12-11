@@ -228,7 +228,8 @@ func (m *Manifest) validate() error {
 
 	m.targets = map[string]TaskTarget{}
 	addrs := map[netip.Addr]string{}
-	for _, t := range m.TaskTargets {
+	for i := range m.TaskTargets {
+		t := &m.TaskTargets[i]
 		if !namePattern.MatchString(t.Name) || m.targets[t.Name].Name != "" || names[t.Name] {
 			return fmt.Errorf("task target name %q is not a lower-case name, or is used twice", t.Name)
 		}
@@ -262,7 +263,7 @@ func (m *Manifest) validate() error {
 		}
 		t.addr = a
 		addrs[a] = t.Name
-		m.targets[t.Name] = t
+		m.targets[t.Name] = *t
 	}
 
 	l := m.Limits

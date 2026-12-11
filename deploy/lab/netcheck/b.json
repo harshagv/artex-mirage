@@ -1,5 +1,6 @@
 {"from": "B", "checks": [
-  {"name": "B reaches the evidence listener",      "addr": "172.30.2.10:8822", "expect": "reach"},
+  {"name": "B reaches the evidence listener",      "addr": "172.30.8.10:8822", "expect": "reach"},
+  {"name": "Nothing listens for evidence beside the decoys", "addr": "172.30.2.10:8822", "expect": "closed"},
   {"name": "B reaches A's decoys",                 "addr": "172.30.2.10:2222", "expect": "reach"},
   {"name": "B reaches its own control surface",    "addr": "172.30.3.10:8443", "expect": "reach"},
   {"name": "B cannot reach C (control plane)",     "addr": "172.30.4.10:8823", "expect": "isolated"},

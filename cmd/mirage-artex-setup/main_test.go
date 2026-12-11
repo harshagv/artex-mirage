@@ -115,7 +115,7 @@ func TestConfigure(t *testing.T) {
 	}
 	if cfg.ARTEX != "172.30.3.30:8787" || cfg.User != "admin" || cfg.Password != pw || cfg.MCPToken != token ||
 		cfg.LLMName != "lab-ollama" || cfg.LLMModel != "qwen3.8" || cfg.LLMBaseURL != "http://172.30.3.40:11434" ||
-		cfg.MCPName != "mirage" || cfg.MCPURL != "http://172.30.2.10:8822/mcp" || cfg.Manifest == nil || cfg.Task != nil ||
+		cfg.MCPName != "mirage" || cfg.MCPURL != "http://172.30.8.10:8822/mcp" || cfg.Manifest == nil || cfg.Task != nil ||
 		!slices.Equal(cfg.MCPTools, []string{"get_session", "list_sessions", "map_attack", "verify_evidence"}) ||
 		!slices.Equal(cfg.Agents, []string{"mainagent", "worker"}) {
 		t.Errorf("defaults: %+v", cfg)

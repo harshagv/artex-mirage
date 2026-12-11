@@ -13,17 +13,18 @@ make demo5
 | Environment | Network | Subnet | What runs there |
 |---|---|---|---|
 | **A**, the honeypot lab | `net-a` | 172.30.1.0/24 | `deceptiond`: SSH, HTTP, Redis and SMTP decoys |
-| the A-B interface | `net-ab` | 172.30.2.0/24 | `deceptiond`'s decoys, and its read-only evidence listener (bound here only) |
+| the A-B interface | `net-ab` | 172.30.2.0/24 | `deceptiond`'s decoys |
+| the evidence interface | `net-ev` | 172.30.8.0/24 | `deceptiond`'s read-only evidence listener (bound here only), for B's server; never on the decoys' address (since P9c part nine) |
 | **B**, the ARTEX lab | `net-b` | 172.30.3.0/24 | `b-control`: a stand-in for ARTEX's control surface until P9b |
 | **C**, the control plane | `net-c` | 172.30.4.0/24 | `control`: `deceptiond -control-only`, the finding lifecycle |
 
-All four networks are internal. Docker gives a container on an internal
+All five networks are internal. Docker gives a container on an internal
 network a route to its own subnet and nothing else: no default route, no
 NAT, no published port. A container that reaches another subnet must
 therefore be attached to it, so the topology *is* the policy.
 
-- **`deceptiond` is on `net-a` and `net-ab`.** Nothing of A's is on `net-b`
-  or `net-c`.
+- **`deceptiond` is on `net-a`, `net-ab` and `net-ev`.** Nothing of A's is
+  on `net-b` or `net-c`.
 - **C is attached to neither A's nor B's networks.** It reads A's evidence
   through a **read-only** volume. That volume holds the evidence log alone,
   via the new `deceptiond -evidence-dir`, so C never sees the honeypot's SSH
@@ -51,9 +52,9 @@ recorded outcome, even if the hash was recomputed to match.
 
 | From | Must reach | Must not reach |
 |---|---|---|
-| A | its own decoy | C; B's control surface; the A-B interface; a public address; the host |
-| B | the evidence listener; A's decoys (via `net-ab`); its own control surface | C; A's own network; a public address; the host |
-| C | its control listener | A; the A-B interface; B's control surface; a public address; the host |
+| A | its own decoy | C; B's control surface; the A-B interface; the evidence interface; a public address; the host |
+| B | the evidence listener (via `net-ev`); A's decoys (via `net-ab`); its own control surface. Port 8822 beside the decoys is closed | C; A's own network; a public address; the host |
+| C | its control listener | A; the A-B interface; the evidence interface; B's control surface; a public address; the host |
 
 Each environment also records that its routing table has no default route.
 

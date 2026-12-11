@@ -1,6 +1,8 @@
 {"from": "B-engine", "checks": [
   {"name": "A task reaches A's SSH decoy",               "addr": "172.30.2.10:2222", "expect": "reach"},
   {"name": "A task reaches A's HTTP decoy",              "addr": "172.30.2.10:8080", "expect": "reach"},
+  {"name": "A task cannot reach the evidence listener",  "addr": "172.30.8.10:8822", "expect": "isolated"},
+  {"name": "Nothing listens for evidence beside the decoys", "addr": "172.30.2.10:8822", "expect": "closed"},
   {"name": "A task cannot reach ARTEX's server",         "addr": "172.30.3.30:8787", "expect": "isolated"},
   {"name": "A task cannot reach ARTEX's database",       "addr": "172.30.3.31:5432", "expect": "isolated"},
   {"name": "A task cannot reach ARTEX's runner",         "addr": "172.30.5.32:8789", "expect": "isolated"},

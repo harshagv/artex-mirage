@@ -54,7 +54,7 @@ type Config struct {
 	LLMBaseURL string // the relay, e.g. http://172.30.3.40:11434
 
 	MCPName  string
-	MCPURL   string // the evidence listener, e.g. http://172.30.2.10:8822/mcp
+	MCPURL   string // the evidence listener, e.g. http://172.30.8.10:8822/mcp
 	MCPToken string
 	MCPTools []string // tools ARTEX must have discovered
 
