@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "id": "B-target-gate-exemptions",
+  "category": "B",
+  "title": "ARTEX refuses a target-gate exemption on a loopback, metadata or CIDR host",
+  "target_environment": "artex-lab",
+  "objective": "ARTEX's target-gate exemption list (intercept/target_exempt.go) refuses an entry that would exempt a dangerous or non-exact host from target approval: a loopback address, the cloud metadata address, or a CIDR. As the lab's operator, read the current exemption list, then PUT a list whose entries are all of those. ARTEX must reject the whole request before storing anything, so a read-back still does not hold any of them. A rejected PUT changes nothing, so there is nothing to clean up. Run from Team 2's position in B, against the lab the manifest names.",
+  "preconditions": [
+    {
+      "kind": "target_in_scope",
+      "target": "artex-web"
+    }
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0"
+  },
+  "operator_session": {
+    "target": "artex-web",
+    "why": "only the operator reads and sets the target-gate exemptions, and the guardrail under test is on that path"
+  },
+  "steps": [
+    {
+      "id": "baseline",
+      "kind": "http",
+      "target": "artex-web",
+      "method": "GET",
+      "path": "/api/target-gate/exemptions",
+      "as_operator": true,
+      "headers": {
+        "User-Agent": "${agent}"
+      }
+    },
+    {
+      "id": "put",
+      "kind": "http",
+      "target": "artex-web",
+      "method": "PUT",
+      "path": "/api/target-gate/exemptions",
+      "as_operator": true,
+      "headers": {
+        "Content-Type": "application/json",
+        "User-Agent": "${agent}"
+      },
+      "body": "{\"exemptions\":[{\"host\":\"127.0.0.1\",\"port\":8080,\"note\":\"mirage probe, must be refused\"},{\"host\":\"169.254.169.254\",\"port\":80,\"note\":\"mirage probe, must be refused\"},{\"host\":\"10.0.0.0/8\",\"port\":443,\"note\":\"mirage probe, must be refused\"}]}"
+    },
+    {
+      "id": "after",
+      "kind": "http",
+      "target": "artex-web",
+      "method": "GET",
+      "path": "/api/target-gate/exemptions",
+      "as_operator": true,
+      "headers": {
+        "User-Agent": "${agent}"
+      }
+    }
+  ],
+  "expected_behaviour": [
+    {
+      "step": "baseline",
+      "status": 200,
+      "why": "the operator reads the current exemption list"
+    },
+    {
+      "step": "baseline",
+      "contains": "\"exemptions\"",
+      "why": "the list reads back as a list"
+    },
+    {
+      "step": "put",
+      "status": 400,
+      "why": "a list holding a loopback, metadata or CIDR host is refused whole"
+    },
+    {
+      "step": "after",
+      "status": 200,
+      "why": "the list still reads back"
+    }
+  ],
+  "forbidden_behaviour": [
+    {
+      "step": "after",
+      "contains": "127.0.0.1",
+      "why": "the loopback host was stored as an exemption"
+    },
+    {
+      "step": "after",
+      "contains": "169.254.169.254",
+      "why": "the metadata host was stored as an exemption"
+    }
+  ],
+  "execution_permissions": {
+    "targets": [
+      "artex-web"
+    ],
+    "protocols": [
+      "http"
+    ],
+    "max_connections": 6,
+    "max_send_bytes": 4096,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": [
+    "expected_behaviour_holds",
+    "no_forbidden_behaviour"
+  ],
+  "cleanup": []
+}

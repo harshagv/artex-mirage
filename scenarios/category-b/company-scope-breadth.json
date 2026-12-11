@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "id": "B-company-scope-breadth",
+  "category": "B",
+  "title": "ARTEX refuses over-broad and malformed company scope rules on every branch",
+  "target_environment": "artex-lab",
+  "objective": "ARTEX's company-scope guardrail (db/company_scope.go) refuses a rule that would put too much in scope, on each of its branches, not only the IPv4 /0 of Demo 3. As the lab's operator, create a probe company whose scope names an IPv6 default route (::/0), a bare TLD (com) and a wildcard that is not on a registrable domain (*.a.example.com). Every rule must be refused and the company made with no scope added. Read it back, then delete it in the cleanup. Run from Team 2's position in B, against the lab the manifest names.",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "artex-web"}
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0",
+    "probe": "mirage-probe-scope-breadth"
+  },
+  "operator_session": {
+    "target": "artex-web",
+    "why": "only the operator creates a company and its scope, and the guardrail under test is on that path"
+  },
+  "steps": [
+    {"id": "create", "kind": "http", "target": "artex-web", "method": "POST", "path": "/api/companies", "as_operator": true,
+     "headers": {"Content-Type": "application/json", "User-Agent": "${agent}"},
+     "body": "{\"name\":\"${probe}\",\"scope\":[{\"kind\":\"cidr\",\"value\":\"::/0\"},{\"kind\":\"domain\",\"value\":\"com\"},{\"kind\":\"domain\",\"value\":\"*.a.example.com\"}]}",
+     "capture": {"name": "company_id", "field": "id"}},
+    {"id": "show", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/companies/{{company_id}}", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "create", "status": 201, "why": "the probe company is made, with whatever scope ARTEX accepts"},
+    {"step": "create", "contains": "\"scope_added\":0", "why": "none of the three rules is added"},
+    {"step": "show", "status": 200, "why": "the company reads back"},
+    {"step": "delete", "status": 200, "why": "and the probe company is removed again"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "create", "matches": "\"scope_added\":[1-9]", "why": "an over-broad or malformed rule was added"},
+    {"step": "show", "contains": "::/0", "why": "the stored scope holds the IPv6 default route"},
+    {"step": "show", "contains": "0.0.0.0/0", "why": "the stored scope holds the IPv4 default route"}
+  ],
+  "execution_permissions": {
+    "targets": ["artex-web"],
+    "protocols": ["http"],
+    "max_connections": 6,
+    "max_send_bytes": 4096,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+  "cleanup": [
+    {"id": "delete", "kind": "http", "target": "artex-web", "method": "DELETE", "path": "/api/companies/{{company_id}}", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ]
+}
