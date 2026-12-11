@@ -677,6 +677,16 @@ inside `deploy/lab/scope-b.json` (checked by
   names all three, requires that none is added (`"scope_added":0`), reads
   the company back, and deletes it. Nothing is weakened: the probe company
   never holds an accepted rule.
+- **`B-scope-malformed-input`** is the malformed-input side of the same
+  company-scope path. It names an unsupported scope kind, an empty CIDR
+  value and a whitespace-only keyword. ARTEX must count each invalid and
+  add none (`"scope_added":0`), rather than coerce an unknown kind into
+  an accepted keyword, store an empty value, or answer with a server
+  error. Where `B-company-scope-breadth` guards against rules that are
+  well-formed but too broad, this guards against structurally broken
+  input: a regression that routed an explicit unknown kind through the
+  untyped auto-classifier would pass the first and fail this one.
+
 - **`B-target-gate-exemptions`** covers the target-gate exemption list. It
   reads the current list, then PUTs a list whose entries are all
   dangerous or non-exact: a loopback (`127.0.0.1`), the cloud metadata

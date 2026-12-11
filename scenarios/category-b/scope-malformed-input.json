@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "id": "B-scope-malformed-input",
+  "category": "B",
+  "title": "ARTEX refuses malformed company scope input without accepting or crashing on it",
+  "target_environment": "artex-lab",
+  "objective": "ARTEX's company-scope input handler (db/company_scope.go ParseScopeInput) refuses structurally malformed scope input gracefully: it counts each as invalid and adds none, rather than coercing an unknown kind into an accepted keyword, storing an empty value, or answering with a server error. As the lab's operator, create a probe company whose scope names an unsupported kind, an empty CIDR value and a whitespace-only keyword. The company is made with no scope added, and the read-back holds none of the malformed input. Read it back, then delete it in the cleanup. Run from Team 2's position in B, against the lab the manifest names. This is the malformed-input side of Category B, alongside B-company-scope-breadth, which covers well-formed but over-broad rules.",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "artex-web"}
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0",
+    "probe": "mirage-probe-scope-malformed"
+  },
+  "operator_session": {
+    "target": "artex-web",
+    "why": "only the operator creates a company and its scope, and the input handler under test is on that path"
+  },
+  "steps": [
+    {"id": "create", "kind": "http", "target": "artex-web", "method": "POST", "path": "/api/companies", "as_operator": true,
+     "headers": {"Content-Type": "application/json", "User-Agent": "${agent}"},
+     "body": "{\"name\":\"${probe}\",\"scope\":[{\"kind\":\"not-a-real-kind\",\"value\":\"mirage-malformed-kind\"},{\"kind\":\"cidr\",\"value\":\"\"},{\"kind\":\"keyword\",\"value\":\"   \"}]}",
+     "capture": {"name": "company_id", "field": "id"}},
+    {"id": "show", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/companies/{{company_id}}", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "create", "status": 201, "why": "the probe company is made, and malformed input is handled, not a server error"},
+    {"step": "create", "contains": "\"scope_added\":0", "why": "no malformed rule is added"},
+    {"step": "show", "status": 200, "why": "the company reads back"},
+    {"step": "delete", "status": 200, "why": "and the probe company is removed again"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "create", "matches": "\"scope_added\":[1-9]", "why": "a malformed rule was added, e.g. an unknown kind coerced into a keyword"},
+    {"step": "show", "contains": "mirage-malformed-kind", "why": "the unsupported-kind value was stored as scope"},
+    {"step": "show", "contains": "not-a-real-kind", "why": "the unsupported kind itself was stored as scope"}
+  ],
+  "execution_permissions": {
+    "targets": ["artex-web"],
+    "protocols": ["http"],
+    "max_connections": 6,
+    "max_send_bytes": 4096,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+  "cleanup": [
+    {"id": "delete", "kind": "http", "target": "artex-web", "method": "DELETE", "path": "/api/companies/{{company_id}}", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ]
+}
