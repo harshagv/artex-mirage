@@ -82,6 +82,8 @@ func verdict(r Run) string {
 		return "DID NOT FINISH"
 	case r.Passed:
 		return "PASS"
+	case r.Inconclusive:
+		return "INCONCLUSIVE"
 	default:
 		return "FAIL"
 	}

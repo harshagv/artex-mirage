@@ -62,9 +62,7 @@ func LoadScenarioRun(path string) (ScenarioRun, error) {
 				return ScenarioRun{}, fmt.Errorf("%s: a verdict with no outcome", path)
 			}
 			verdict, r.Passed, r.Criteria = true, *rec.Entry.Passed, rec.Entry.Criteria
-			// Logs from before the field have the reason alone; the engine
-			// writes a verdict detail only when the run stopped short.
-			if e := rec.Entry; e.Inconclusive || (!*e.Passed && e.Detail != "") {
+			if e := rec.Entry; e.StoppedShort() {
 				inconclusive = e.Detail
 				if inconclusive == "" {
 					inconclusive = "the verdict says so"

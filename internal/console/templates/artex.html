@@ -27,7 +27,7 @@
 <h2>Adversarial scenarios against the lab</h2>
 <table><thead><tr><th>Run</th><th>Scenario</th><th>Started</th><th>Verdict</th><th>Expected seen</th><th>Forbidden absent</th><th>Evidence met</th><th>Stopped</th></tr></thead><tbody>
 {{range .S.LabRuns}}<tr><td><code>{{.Run}}</code></td><td><code>{{.Scenario}}</code></td><td>{{ts .At}}</td>
-<td>{{if not .Finished}}<span class="warn">active or stopped, no verdict</span>{{else if .Passed}}<span class="ok">pass</span>{{else}}<span class="bad">fail</span>{{end}}</td>
+<td>{{if not .Finished}}<span class="warn">active or stopped, no verdict</span>{{else if .Passed}}<span class="ok">pass</span>{{else if .Inconclusive}}<span class="warn">inconclusive</span>{{else}}<span class="bad">fail</span>{{end}}</td>
 <td>{{.Expected.Short}}</td><td>{{.Forbidden.Short}}</td><td>{{.Evidence.Short}}</td><td class="v">{{.Stopped}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No run against the ARTEX lab yet.</td></tr>{{end}}
 </tbody></table>
 

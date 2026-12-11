@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"os"
+	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -143,5 +146,53 @@ func TestEndpointsAndLimits(t *testing.T) {
 	}
 	if m2.Digest() == m.Digest() {
 		t.Error("different bytes, same digest")
+	}
+}
+
+// Every service in compose.artex.yml that reads the manifest and keeps
+// running carries the manifest's digest as a label, so changing the
+// manifest recreates it. Only the probe-profile services, which are run
+// once with `compose run --rm` and read the file afresh each time, may go
+// without. Before this, the observer went on stamping the patched
+// manifest after Demo 3's fix had removed the patch.
+func TestServicesThatReadTheManifestFollowIt(t *testing.T) {
+	b, err := os.ReadFile("../../deploy/lab/compose.artex.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const label = "artex-mirage.lab-manifest-sha256: ${LAB_MANIFEST_SHA256:?"
+	services := strings.Split(strings.SplitN(string(b), "\nservices:\n", 2)[1], "\nnetworks:\n")[0]
+	readers := 0
+	for _, block := range regexp.MustCompile(`(?m)^  [a-z][a-z0-9-]*:\n`).Split(services, -1)[1:] {
+		if !strings.Contains(block, "./manifest.json:/lab/manifest.json:ro") {
+			continue
+		}
+		readers++
+		once := strings.Contains(block, `profiles: ["probe"]`)
+		labelled := strings.Contains(block, label)
+		if !once && !labelled {
+			t.Errorf("a long-running service reads the manifest without its digest label:\n%s", block)
+		}
+	}
+	if readers < 4 {
+		t.Errorf("%d services read the manifest; the observer pair, research-b and artex-setup do", readers)
+	}
+}
+
+// scripts/lab-common.sh exports the digest the observers' label carries,
+// and it is the digest this package computes: the one the observer stamps.
+func TestTheScriptsExportTheManifestDigest(t *testing.T) {
+	m, err := Load("../../deploy/lab/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", ". scripts/lab-common.sh && env")
+	cmd.Dir = "../.."
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("sourcing lab-common.sh: %v", err)
+	}
+	if want := "LAB_MANIFEST_SHA256=" + m.Digest(); !slices.Contains(strings.Split(string(out), "\n"), want) {
+		t.Errorf("lab-common.sh does not export %s", want)
 	}
 }

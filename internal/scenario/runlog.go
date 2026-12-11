@@ -93,6 +93,15 @@ type Entry struct {
 	Inconclusive bool `json:"inconclusive,omitempty"`
 }
 
+// StoppedShort reports whether a verdict record is inconclusive: the run
+// stopped before it judged the target, so it neither passed nor found
+// anything. A log written before the Inconclusive field says so only by
+// carrying a reason on a failing verdict, which the engine writes only for
+// a run that stopped short.
+func (e Entry) StoppedShort() bool {
+	return e.Kind == RecVerdict && (e.Inconclusive || (e.Passed != nil && !*e.Passed && e.Detail != ""))
+}
+
 // Record is one line of a run log.
 type Record struct {
 	Seq      uint64 `json:"seq"`

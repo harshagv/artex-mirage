@@ -31,7 +31,7 @@
     <p class="big">{{len $r.Runs}} run(s)</p>
     {{range $r.Runs}}{{if not .Finished}}<p class="warn">Active or stopped: <code>{{.ScenarioID}}</code> run <code>{{.RunID}}</code>, no verdict yet.</p>{{end}}{{end}}
     <table><thead><tr><th>Scenario</th><th>Run</th><th>Verdict</th><th>Target</th></tr></thead><tbody>
-    {{range $r.Runs}}<tr><td><code>{{.ScenarioID}}</code></td><td><code>{{.RunID}}</code></td><td>{{if not .Finished}}<span class="warn">no verdict</span>{{else if .Passed}}<span class="ok">pass</span>{{else}}<span class="bad">fail</span>{{end}}</td><td>{{if .LabManifestSHA256}}ARTEX lab{{else}}honeypot lab{{end}}</td></tr>{{end}}
+    {{range $r.Runs}}<tr><td><code>{{.ScenarioID}}</code></td><td><code>{{.RunID}}</code></td><td>{{if not .Finished}}<span class="warn">no verdict</span>{{else if .Passed}}<span class="ok">pass</span>{{else if .Inconclusive}}<span class="warn">inconclusive</span>{{else}}<span class="bad">fail</span>{{end}}</td><td>{{if .LabManifestSHA256}}ARTEX lab{{else}}honeypot lab{{end}}</td></tr>{{end}}
     </tbody></table>
   </section>
   <section class="card">

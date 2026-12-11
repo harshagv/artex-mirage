@@ -260,3 +260,14 @@ The lab now runs ARTEX's own build at the pinned commit. Demo 3's
 behaviour can be shown again only by restoring the patch, its manifest
 entry and the patched image tag (all in 88d6d05's parent), and rebuilding
 with `scripts/build-artex-lab.sh`.
+
+### A flaw in the record: the evidence pin
+
+The console later found that the finding's evidence pin names the wrong
+log (`docs/P10-CONSOLE.md`, part six). The Demo 3 lifecycle listener was
+started over a copy of the P8 lifecycle's evidence log, not the lab's, so
+the head the server pinned is that log's. The run logs, which are the
+finding's real evidence, are not affected, and every check above was made
+against them. The finding log is closed and append-only, so this is
+recorded here, not rewritten. Next time, a lab finding's lifecycle reads a
+copy of the lab's own evidence log.
