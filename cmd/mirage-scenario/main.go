@@ -47,6 +47,10 @@ const (
 	exitOK       = 0
 	exitNegative = 1
 	exitError    = 2
+	// exitInconclusive: the run stopped before it judged the target, so it
+	// neither passed nor found anything. Its log is kept, but it is no
+	// finding's evidence.
+	exitInconclusive = 3
 )
 
 func main() {
@@ -196,6 +200,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if cmd == "replay" {
 			return compare(stdout, orig, recs)
 		}
+		if res.Inconclusive {
+			return exitInconclusive
+		}
 		if !res.Passed {
 			return exitNegative
 		}
@@ -207,8 +214,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 func report(w io.Writer, recs []scenario.Record, res scenario.Result) {
 	e := recs[0].Entry
 	verdict := "FAIL"
-	if res.Passed {
+	switch {
+	case res.Passed:
 		verdict = "PASS"
+	case res.Inconclusive:
+		verdict = "INCONCLUSIVE"
 	}
 	fmt.Fprintf(w, "%s  %s  run %s  (%d records, head %.16s)\n", verdict, e.ScenarioID, res.RunID, len(recs), recs[len(recs)-1].Hash)
 	keys := make([]string, 0, len(res.Criteria))

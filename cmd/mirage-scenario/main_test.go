@@ -80,6 +80,17 @@ func TestRunReplayAndVerify(t *testing.T) {
 	if code != exitNegative || !strings.Contains(out, "FAIL") || !strings.Contains(out, "not held: check 1 expected_behaviour") {
 		t.Errorf("a failing run: %d %s", code, out)
 	}
+	if recs, err := scenario.ReadLogFile(e.path("fail.jsonl")); err != nil || recs[len(recs)-2].Entry.Inconclusive {
+		t.Errorf("a run that judged the target and failed is conclusive: %v", err)
+	}
+	// A run that stops before judging the target is neither a pass nor a
+	// failure: its own verdict, and its own exit code.
+	closed := e.write(t, "closed-scope.json", `{"version":1,"targets":[{"name":"web","address":"127.0.0.1:1","authorized_by":"test",
+		"http":{"methods":["GET"],"path_prefixes":["/"]}}]}`)
+	code, out, stderr = mirage("run", "-scope", closed, "-scenario", pass, "-log", e.path("stopped.jsonl"))
+	if code != exitInconclusive || !strings.HasPrefix(out, "INCONCLUSIVE  A-cli") || !strings.Contains(out, "a precondition did not hold; no step ran") {
+		t.Errorf("a run that stopped short: %d %s %s", code, out, stderr)
+	}
 	if code, _, stderr := mirage("run", "-scope", e.scope, "-scenario", pass, "-log", e.path("pass.jsonl")); code != exitError || !strings.Contains(stderr, "file exists") {
 		t.Errorf("a run over an existing log: %d %s", code, stderr)
 	}

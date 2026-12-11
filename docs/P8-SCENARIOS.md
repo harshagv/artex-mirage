@@ -16,7 +16,11 @@ mirage-scenario verify-log runs/redis.jsonl
 
 Exit status: 0 for a pass (or valid files, or a log that verifies), 1 for a
 failed run or a replay that differs in what it sent or in its verdict, 2 when
-the command could not do what was asked.
+the command could not do what was asked, and 3 for an inconclusive run: one
+that stopped before it judged the target (the operator session did not
+open, a precondition did not hold, or the budget stopped it). Its report
+says INCONCLUSIVE, and its verdict record has `"inconclusive": true` and the
+reason. It did not pass, but it found nothing either.
 
 ## The format
 
@@ -206,6 +210,11 @@ Commit 4bf558c makes the record name each waived weakening.
 as a probe run. A run counts as evidence about a finding only if:
 
 - its log verifies and the run finished (a verdict and `run.end`);
+- it is not inconclusive. A run that never reached the target is evidence
+  of nothing: it cannot file, reproduce or verify a finding. A log written
+  before the `inconclusive` field is read as inconclusive when its failing
+  verdict carries a reason, which the engine writes only for a run that
+  stopped short;
 - the finding names the scenario's ID as a whole word in its title,
   summary or reproduction steps. Without that rule, any passing scenario
   would "verify" any fix.

@@ -215,3 +215,25 @@ lab patch must be:
 
 The removal tests use a copy of today's manifest as a fixture, so they keep
 running after the fix.
+
+## The live run, and a run that tested nothing
+
+Team 2's first live run (R-febde0204eefd51e) failed as expected: both rules
+were added, and the stored scope held 0.0.0.0/0. It was filed as
+F-ZovHni0MoU20ihdm.
+
+QA's first attempt (R-73c1a1df043d1506) never reached the guardrail. A
+stray Escape at the user name prompt went to ARTEX as part of the name, the
+login was refused with 401, and no step ran. The engine's verdict said so,
+but its exit status was the same 1 as a real failure. So `lab.sh` called the
+run "the finding's evidence", and `reproduce` would have accepted it,
+because it asked only whether the run failed.
+
+Now:
+- such a run is **inconclusive**: a verdict field, exit status 3, and the
+  report says INCONCLUSIVE;
+- the lifecycle refuses it as evidence for `submit`, `reproduce` and
+  `verify`, which also covers that run's log, written before the field
+  existed;
+- `lab.sh` refuses a user name holding a space or a control character
+  before it asks for the password.

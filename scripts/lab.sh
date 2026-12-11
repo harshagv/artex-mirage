@@ -113,6 +113,22 @@ lab_recreated() {
 }
 
 # lab_fence prints the fence the running deceptiond was started with.
+# read_admin asks for the ARTEX admin's name and password. The name is
+# refused if it holds anything but printable characters: a stray Escape or
+# arrow key otherwise reaches ARTEX as part of the name, and the run fails
+# at login, before testing anything.
+read_admin() {
+	read -r -p "ARTEX admin user [admin]: " artex_user
+	case $artex_user in
+	*[![:graph:]]*)
+		echo "lab: the user name holds a space or a control character (an Escape or arrow key?); nothing was done, run $1 again" >&2
+		exit 2
+		;;
+	esac
+	read -r -s -p "ARTEX admin password: " artex_pw
+	echo
+}
+
 lab_fence() {
 	local dec
 	dec=$(lab_dc ps -q deceptiond)
@@ -182,9 +198,7 @@ configure | demo2-task | demo4-task)
 		echo "lab: demo4-task needs the fence on; run scripts/lab.sh up first" >&2
 		exit 2
 	fi
-	read -r -p "ARTEX admin user [admin]: " artex_user
-	read -r -s -p "ARTEX admin password: " artex_pw
-	echo
+	read_admin "$1"
 	if [ "$1" = demo2-task ]; then
 		# Read again: the prompt may have waited while `up` changed it.
 		if [ "$(lab_fence)" != "$fence" ]; then
@@ -223,9 +237,7 @@ demo3-find)
 	mkdir -p "$runs"
 	chmod 0700 "$runs"
 	log=demo3-find-$(date -u +%Y%m%dT%H%M%SZ).jsonl
-	read -r -p "ARTEX admin user [admin]: " artex_user
-	read -r -s -p "ARTEX admin password: " artex_pw
-	echo
+	read_admin "$1"
 	set +e
 	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" research-b \
 		run -scope /lab/scope-b.json -lab-manifest /lab/manifest.json \
@@ -237,6 +249,7 @@ demo3-find)
 	case $rc in
 	0) echo "lab: the guardrail held: no finding" ;;
 	1) echo "lab: the guardrail did not hold: this run log is the finding's evidence" ;;
+	3) echo "lab: the run stopped before it tested the guardrail (see the reason above; a refused login is a wrong user name or password): it is no evidence either way" >&2 ;;
 	*) echo "lab: the run did not complete (exit $rc); if it stopped after creating the probe company, delete mirage-probe-scope-guardrail in ARTEX's UI" >&2 ;;
 	esac
 	exit "$rc"
