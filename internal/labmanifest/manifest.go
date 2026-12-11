@@ -49,9 +49,14 @@ type Manifest struct {
 	AuthorizedBy string            `json:"authorized_by"`
 	ARTEXCommit  string            `json:"artex_commit"`
 	Images       map[string]string `json:"images"`
-	LabNetworks  []string          `json:"lab_networks"`
-	Endpoints    []Endpoint        `json:"endpoints"`
-	Limits       Limits            `json:"limits"`
+	// ARTEXPatches are changes made to ARTEX's source for the lab build
+	// only: Demo 3's deliberately introduced defect. An image a patch
+	// applies to is tagged with the commit and the patch's name, so a
+	// patched build never passes for the pinned one.
+	ARTEXPatches []Patch    `json:"artex_patches,omitempty"`
+	LabNetworks  []string   `json:"lab_networks"`
+	Endpoints    []Endpoint `json:"endpoints"`
+	Limits       Limits     `json:"limits"`
 	// TaskTargets are the hosts an ARTEX task in the lab may be scoped to,
 	// each with the only ports a task may be pointed at. None: every ARTEX
 	// task is an analysis task with no target.
@@ -82,6 +87,18 @@ func (t TaskTarget) Addr() netip.Addr { return t.addr }
 // maxTargetPorts bounds the ports of one task target.
 const maxTargetPorts = 16
 
+// Patch is one change to ARTEX's source, applied by
+// scripts/build-artex-lab.sh to the images it names. The file is
+// deploy/lab/artex-patches/<name>.patch; its SHA-256 is pinned here, and
+// the build and scripts/lab.sh check it.
+type Patch struct {
+	Name   string   `json:"name"`
+	File   string   `json:"file"`
+	SHA256 string   `json:"sha256"`
+	Images []string `json:"images"`
+	Note   string   `json:"note"`
+}
+
 // Endpoint is one address of the lab instance.
 type Endpoint struct {
 	Name    string `json:"name"`
@@ -98,6 +115,7 @@ type Limits struct {
 
 var (
 	commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	namePattern   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	// private is where a lab network may be: RFC 1918 and IPv6 unique local
 	// addresses. Loopback is not a lab: an instance there is this machine.
@@ -160,6 +178,36 @@ func (m *Manifest) validate() error {
 	if len(m.Images) == 0 {
 		return errors.New("images is empty: name the images the lab runs")
 	}
+	// Each image's tag is the commit, then the name of every patch that
+	// applies to it, in the manifest's order.
+	wantTag := map[string]string{}
+	for name := range m.Images {
+		wantTag[name] = m.ARTEXCommit[:7]
+	}
+	patchNames := map[string]bool{}
+	for _, p := range m.ARTEXPatches {
+		switch {
+		case !namePattern.MatchString(p.Name) || patchNames[p.Name]:
+			return fmt.Errorf("patch name %q is not a lower-case name, or is used twice", p.Name)
+		case p.File != "artex-patches/"+p.Name+".patch":
+			return fmt.Errorf("patch %s: file %q is not artex-patches/%s.patch", p.Name, p.File, p.Name)
+		case !sha256Pattern.MatchString(p.SHA256):
+			return fmt.Errorf("patch %s: sha256 %q is not 64 lower-case hex digits", p.Name, p.SHA256)
+		case len(p.Images) == 0:
+			return fmt.Errorf("patch %s: images is empty: name the images it is applied to", p.Name)
+		case strings.TrimSpace(p.Note) == "":
+			return fmt.Errorf("patch %s: note is empty: say what it changes and why", p.Name)
+		}
+		patchNames[p.Name] = true
+		seen := map[string]bool{}
+		for _, img := range p.Images {
+			if _, ok := m.Images[img]; !ok || seen[img] {
+				return fmt.Errorf("patch %s: image %q is not in images, or is named twice", p.Name, img)
+			}
+			seen[img] = true
+			wantTag[img] += "-" + p.Name
+		}
+	}
 	for name, ref := range m.Images {
 		if !namePattern.MatchString(name) {
 			return fmt.Errorf("image name %q is not a lower-case name", name)
@@ -168,8 +216,8 @@ func (m *Manifest) validate() error {
 		if !ok || repo == "" || strings.ContainsAny(repo, "@ ") {
 			return fmt.Errorf("image %s: %q is not repository:tag", name, ref)
 		}
-		if tag != m.ARTEXCommit[:7] {
-			return fmt.Errorf("image %s: tag %q is not the pinned commit %s", name, tag, m.ARTEXCommit[:7])
+		if tag != wantTag[name] {
+			return fmt.Errorf("image %s: tag %q is not the pinned commit with the patches applied to it, %s", name, tag, wantTag[name])
 		}
 	}
 
@@ -290,6 +338,9 @@ func (m *Manifest) inLab(a netip.Addr) bool {
 	}
 	return false
 }
+
+// Patched reports whether any ARTEX image is built with a patch.
+func (m *Manifest) Patched() bool { return len(m.ARTEXPatches) > 0 }
 
 // Digest is the SHA-256 of the manifest's bytes, for the run log.
 func (m *Manifest) Digest() string { return m.digest }

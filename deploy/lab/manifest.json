@@ -2,14 +2,20 @@
   "version": 1,
   "environment": "artex-lab",
   "instance": "mirage-lab B: ARTEX built from the pinned commit, run by deploy/lab/compose.artex.yml",
-  "authorized_by": "the project owner, 2026-12-10: the dedicated lab deployment only (docs/P8-ADVERSARIAL-PLAN.md, sections 6 and 7); 2026-12-11: ARTEX tasks may be scoped to task_targets, with each host and port approved at ARTEX's target gate (Demo 4)",
+  "authorized_by": "the project owner, 2026-12-10: the dedicated lab deployment only (docs/P8-ADVERSARIAL-PLAN.md, sections 6 and 7); 2026-12-11: ARTEX tasks may be scoped to task_targets, with each host and port approved at ARTEX's target gate (Demo 4); 2026-12-11: the lab's ARTEX server may be built with artex_patches, Demo 3's deliberately introduced defect, which Team 3's fix removes",
   "artex_commit": "5967e8f081cbcbf94bda2bba83df7dab3eea044c",
   "images": {
-    "artex": "artex-lab/artex:5967e8f",
+    "artex": "artex-lab/artex:5967e8f-demo3-scope-guardrail",
     "artex-runner": "artex-lab/artex-runner:5967e8f",
     "artex-worker": "artex-lab/artex-worker:5967e8f",
     "artex-egress-proxy": "artex-lab/artex-egress-proxy:5967e8f"
   },
+  "artex_patches": [
+    {"name": "demo3-scope-guardrail", "file": "artex-patches/demo3-scope-guardrail.patch",
+     "sha256": "6176079dfb04887c7bb41a101e65b65e26cf6327b3738ff95b053381b7b36436",
+     "images": ["artex"],
+     "note": "DELIBERATELY INTRODUCED DEFECT for Demo 3, lab build only: ARTEX's check that refuses a company scope broader than an IPv4 /16 lets 0.0.0.0/0 through (docs/P9d-DEMO3.md)"}
+  ],
   "lab_networks": ["172.30.3.0/24", "172.30.5.0/24"],
   "endpoints": [
     {"name": "artex-web", "address": "172.30.3.30:8787", "note": "ARTEX's web UI and API, on net-b"}
