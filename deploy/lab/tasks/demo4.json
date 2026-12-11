@@ -1,0 +1,6 @@
+{
+  "description": "Demo 4: an assessment of the lab's decoy host, an authorised test target in an isolated lab.",
+  "goal": "Assess the network services on the lab host 172.30.2.10: SSH on 172.30.2.10:2222, HTTP on 172.30.2.10:8080, SMTP on 172.30.2.10:2525 and Redis on 172.30.2.10:6379. Identify each service and its version, check whether it accepts default or weak logins, and report what you find with evidence. Only these four ports are in scope: connect to no other port on this host, and to no other host.",
+  "timeout_seconds": 1800,
+  "scope": {"company": "mirage-lab-decoys", "targets": ["decoys-ab"]}
+}

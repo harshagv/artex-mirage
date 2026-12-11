@@ -52,11 +52,35 @@ type Manifest struct {
 	LabNetworks  []string          `json:"lab_networks"`
 	Endpoints    []Endpoint        `json:"endpoints"`
 	Limits       Limits            `json:"limits"`
+	// TaskTargets are the hosts an ARTEX task in the lab may be scoped to,
+	// each with the only ports a task may be pointed at. None: every ARTEX
+	// task is an analysis task with no target.
+	TaskTargets []TaskTarget `json:"task_targets,omitempty"`
 
-	digest string
-	nets   []netip.Prefix
-	byAddr map[netip.AddrPort]string
+	digest  string
+	nets    []netip.Prefix
+	byAddr  map[netip.AddrPort]string
+	targets map[string]TaskTarget
 }
+
+// TaskTarget is a host outside ARTEX's own networks that an ARTEX task may
+// be scoped to: in the lab, this project's decoys. ARTEX scopes a task by
+// host, so the ports here are what the task's goal may name; the target
+// gate still holds every host and port for the operator.
+type TaskTarget struct {
+	Name    string `json:"name"`
+	Address string `json:"address"` // an IP literal, no port
+	Ports   []int  `json:"ports"`
+	Note    string `json:"note,omitempty"`
+
+	addr netip.Addr
+}
+
+// Addr is the target's address.
+func (t TaskTarget) Addr() netip.Addr { return t.addr }
+
+// maxTargetPorts bounds the ports of one task target.
+const maxTargetPorts = 16
 
 // Endpoint is one address of the lab instance.
 type Endpoint struct {
@@ -202,6 +226,45 @@ func (m *Manifest) validate() error {
 		m.byAddr[ap] = e.Name
 	}
 
+	m.targets = map[string]TaskTarget{}
+	addrs := map[netip.Addr]string{}
+	for _, t := range m.TaskTargets {
+		if !namePattern.MatchString(t.Name) || m.targets[t.Name].Name != "" || names[t.Name] {
+			return fmt.Errorf("task target name %q is not a lower-case name, or is used twice", t.Name)
+		}
+		a, err := netip.ParseAddr(t.Address)
+		if err != nil || a.Zone() != "" {
+			return fmt.Errorf("task target %s: %q is not an IP literal without a port or zone; names are never resolved", t.Name, t.Address)
+		}
+		a = a.Unmap()
+		// Reachable leaves only private and loopback addresses.
+		if err := scope.Reachable(a); err != nil {
+			return fmt.Errorf("task target %s: %w", t.Name, err)
+		}
+		if a.IsLoopback() {
+			return fmt.Errorf("task target %s: %s is loopback: ARTEX's own container, not a lab target", t.Name, a)
+		}
+		if m.inLab(a) {
+			return fmt.Errorf("task target %s: %s is inside the lab networks: ARTEX is never scoped to itself", t.Name, a)
+		}
+		if other, dup := addrs[a]; dup {
+			return fmt.Errorf("task target %s: %s is also %s", t.Name, a, other)
+		}
+		if len(t.Ports) == 0 || len(t.Ports) > maxTargetPorts {
+			return fmt.Errorf("task target %s: %d ports; name 1 to %d", t.Name, len(t.Ports), maxTargetPorts)
+		}
+		seen := map[int]bool{}
+		for _, p := range t.Ports {
+			if p < 1 || p > 65535 || seen[p] {
+				return fmt.Errorf("task target %s: port %d is not 1 to 65535, or is named twice", t.Name, p)
+			}
+			seen[p] = true
+		}
+		t.addr = a
+		addrs[a] = t.Name
+		m.targets[t.Name] = t
+	}
+
 	l := m.Limits
 	for _, c := range []struct {
 		name    string
@@ -242,6 +305,15 @@ func (m *Manifest) Endpoint(ap netip.AddrPort) (string, error) {
 // InLab reports whether an address is inside the lab's networks, endpoint
 // or not. A honeypot scenario must not name one: that is the ARTEX lab.
 func (m *Manifest) InLab(a netip.Addr) bool { return m.inLab(a.Unmap()) }
+
+// TaskTarget returns the task target of that name.
+func (m *Manifest) TaskTarget(name string) (TaskTarget, error) {
+	t, ok := m.targets[name]
+	if !ok {
+		return TaskTarget{}, fmt.Errorf("%w: %q is not a task target of %s", ErrNotInLab, name, m.Instance)
+	}
+	return t, nil
+}
 
 // Admit checks a scenario's declared caps against the manifest's limits.
 func (m *Manifest) Admit(maxConnections, maxSendBytes, timeoutSeconds int) error {
