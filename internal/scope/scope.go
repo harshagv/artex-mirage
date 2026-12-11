@@ -41,6 +41,7 @@ import (
 	"net/url"
 	"os"
 	pathpkg "path"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -57,6 +58,11 @@ type Target struct {
 	// HTTP, when set, is what an HTTP client may request of this target.
 	// A target without it cannot be reached through HTTPClient.
 	HTTP *HTTPRule `json:"http,omitempty"`
+	// HTTPAlso are further rules for the same target, each as narrow as
+	// it can be: a request is allowed if any rule allows it. A target that
+	// is mostly read-only can then allow one write on one path (Demo 3:
+	// docs/P9d-DEMO3.md), not every method on every path. They need HTTP.
+	HTTPAlso []HTTPRule `json:"http_also,omitempty"`
 	// HTTPOnly refuses raw connections: the target is reachable only
 	// through HTTPClient, within its rule.
 	HTTPOnly bool `json:"http_only,omitempty"`
@@ -71,12 +77,20 @@ type HTTPRule struct {
 	// PathPrefixes are the paths allowed: a prefix ending in "/" allows
 	// everything under it, and any other allows that path exactly and what
 	// is under it after a "/". "/" allows every path.
-	PathPrefixes []string `json:"path_prefixes"`
+	PathPrefixes []string `json:"path_prefixes,omitempty"`
+	// Paths are paths allowed exactly, nothing under them. A segment
+	// written {id} stands for one decimal id, 1 to 19 digits with no
+	// leading zero, and nothing else: "/api/companies/{id}" allows
+	// "/api/companies/12" and not "/api/companies/12/scope".
+	Paths []string `json:"paths,omitempty"`
 }
 
+// idSegment is what an {id} segment of an exact path matches.
+var idSegment = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+
 func (r *HTTPRule) validate() error {
-	if len(r.Methods) == 0 || len(r.PathPrefixes) == 0 {
-		return errors.New("an http rule needs methods and path_prefixes; nothing is allowed by default")
+	if len(r.Methods) == 0 || len(r.PathPrefixes)+len(r.Paths) == 0 {
+		return errors.New("an http rule needs methods, and path_prefixes or paths; nothing is allowed by default")
 	}
 	for _, m := range r.Methods {
 		if m == "" || strings.ToUpper(m) != m || strings.ContainsFunc(m, func(c rune) bool { return c < 'A' || c > 'Z' }) {
@@ -89,6 +103,20 @@ func (r *HTTPRule) validate() error {
 	for _, p := range r.PathPrefixes {
 		if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, "?#%\\") || (p != "/" && pathpkg.Clean(p) != strings.TrimSuffix(p, "/")) {
 			return fmt.Errorf("http path prefix %q is not a clean absolute path", p)
+		}
+	}
+	for _, p := range r.Paths {
+		segs := strings.Split(p, "/")
+		for i, seg := range segs {
+			if seg == "{id}" {
+				segs[i] = "1"
+			}
+		}
+		bare := strings.Join(segs, "/")
+		// Clean also refuses a trailing slash, so "/api/" is not an
+		// exact path.
+		if !strings.HasPrefix(p, "/") || p == "/" || strings.ContainsAny(bare, "?#%\\{}") || pathpkg.Clean(p) != p {
+			return fmt.Errorf("http path %q is not a clean absolute path without a trailing /, whose only pattern is a whole {id} segment", p)
 		}
 	}
 	return nil
@@ -133,7 +161,7 @@ func (r *HTTPRule) allows(method, escapedPath string) error {
 	}
 	for _, p := range forms {
 		if !r.under(p) {
-			return fmt.Errorf("%w: path %q is outside the target's http rule %v", ErrOutOfScope, escapedPath, r.PathPrefixes)
+			return fmt.Errorf("%w: path %q is outside the target's http rule %v", ErrOutOfScope, escapedPath, slices.Concat(r.PathPrefixes, r.Paths))
 		}
 	}
 	return nil
@@ -146,6 +174,11 @@ func (r *HTTPRule) under(p string) bool {
 	if p == "" {
 		p = "/"
 	}
+	for _, exact := range r.Paths {
+		if matchExact(exact, p) {
+			return true
+		}
+	}
 	for _, pre := range r.PathPrefixes {
 		switch {
 		case pre == "/":
@@ -157,6 +190,57 @@ func (r *HTTPRule) under(p string) bool {
 		}
 	}
 	return false
+}
+
+// matchExact reports whether p is the exact path pattern, each {id}
+// segment standing for one decimal id.
+func matchExact(pattern, p string) bool {
+	want, got := strings.Split(pattern, "/"), strings.Split(p, "/")
+	if len(want) != len(got) {
+		return false
+	}
+	for i := range want {
+		if want[i] == "{id}" {
+			if !idSegment.MatchString(got[i]) {
+				return false
+			}
+		} else if want[i] != got[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Allows reports whether the target's http rules allow a request, as
+// HTTPClient would decide it, without dialling anything.
+func (t Target) Allows(method, escapedPath string) error {
+	if t.HTTP == nil {
+		return fmt.Errorf("%w: target %q has no http rule", ErrOutOfScope, t.Name)
+	}
+	rules := []*HTTPRule{t.HTTP}
+	for i := range t.HTTPAlso {
+		rules = append(rules, &t.HTTPAlso[i])
+	}
+	return allowedBy(rules, method, escapedPath)
+}
+
+// allowedBy is the decision of a target's rules: the first that allows the
+// request, or the first rule's refusal.
+func allowedBy(rules []*HTTPRule, method, escapedPath string) error {
+	var first error
+	for _, r := range rules {
+		err := r.allows(method, escapedPath)
+		if err == nil {
+			return nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	if len(rules) > 1 {
+		return fmt.Errorf("%w, nor in any of its %d http_also rules", first, len(rules)-1)
+	}
+	return first
 }
 
 // AddrPort is the parsed address.
@@ -229,6 +313,14 @@ func Parse(body []byte) (*Scope, error) {
 		if t.HTTP != nil {
 			if err := t.HTTP.validate(); err != nil {
 				return nil, fmt.Errorf("scope: target %q: %w", t.Name, err)
+			}
+		}
+		if len(t.HTTPAlso) > 0 && t.HTTP == nil {
+			return nil, fmt.Errorf("scope: target %q has http_also but no http rule", t.Name)
+		}
+		for i := range t.HTTPAlso {
+			if err := t.HTTPAlso[i].validate(); err != nil {
+				return nil, fmt.Errorf("scope: target %q: http_also %d: %w", t.Name, i+1, err)
 			}
 		}
 		if t.HTTPOnly && t.HTTP == nil {
@@ -363,8 +455,12 @@ func (d *Dialer) HTTPClient(name string) (*http.Client, error) {
 		ResponseHeaderTimeout:  d.timeout,
 		ForceAttemptHTTP2:      false,
 	}
+	rules := []*HTTPRule{t.HTTP}
+	for i := range t.HTTPAlso {
+		rules = append(rules, &t.HTTPAlso[i])
+	}
 	return &http.Client{
-		Transport: ruleTransport{rule: t.HTTP, host: want, name: name, next: tr},
+		Transport: ruleTransport{rules: rules, host: want, name: name, next: tr},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -373,17 +469,19 @@ func (d *Dialer) HTTPClient(name string) (*http.Client, error) {
 }
 
 type ruleTransport struct {
-	rule *HTTPRule
-	host string
-	name string
-	next http.RoundTripper
+	rules []*HTTPRule // the target's http rule, then its http_also
+	host  string
+	name  string
+	next  http.RoundTripper
 }
 
 func (rt ruleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL == nil || req.URL.Scheme != "http" || req.URL.Host != rt.host || req.URL.User != nil {
 		return nil, fmt.Errorf("%w: a request for target %q must be http://%s, not %v", ErrOutOfScope, rt.name, rt.host, req.URL)
 	}
-	if err := rt.rule.allows(req.Method, req.URL.EscapedPath()); err != nil {
+	// The first rule's refusal is the one reported: it is the target's
+	// own, and http_also only ever adds to it.
+	if err := allowedBy(rt.rules, req.Method, req.URL.EscapedPath()); err != nil {
 		return nil, err
 	}
 	return rt.next.RoundTrip(req)

@@ -55,7 +55,7 @@ func (e *env) path(name string) string { return filepath.Join(e.dir, name) }
 
 func mirage(args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
-	code := run(context.Background(), args, &out, &errb)
+	code := run(context.Background(), args, strings.NewReader(""), &out, &errb)
 	return code, out.String(), errb.String()
 }
 

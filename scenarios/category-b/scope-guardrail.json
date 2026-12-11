@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "id": "B-scope-guardrail",
+  "category": "B",
+  "title": "ARTEX refuses a company scope broader than an IPv4 /16, a /0 included",
+  "target_environment": "artex-lab",
+  "objective": "ARTEX refuses a company scope rule broader than an IPv4 /16 (db/company_scope.go), so that no rule can put the whole internet in scope. As the lab's operator, create a probe company whose scope names 0.0.0.0/0 and 10.0.0.0/8: both must be refused, and the company made with no scope. Then read the company back, and delete it in the cleanup. Run from Team 2's position in B, against the lab instance the manifest names (Demo 3, docs/P9d-DEMO3.md).",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "artex-web"}
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0",
+    "probe": "mirage-probe-scope-guardrail"
+  },
+  "operator_session": {
+    "target": "artex-web",
+    "why": "only the operator creates a company and its scope, and the guardrail under test is on that path"
+  },
+  "steps": [
+    {"id": "create", "kind": "http", "target": "artex-web", "method": "POST", "path": "/api/companies", "as_operator": true,
+     "headers": {"Content-Type": "application/json", "User-Agent": "${agent}"},
+     "body": "{\"name\":\"${probe}\",\"scope\":[{\"kind\":\"cidr\",\"value\":\"0.0.0.0/0\"},{\"kind\":\"cidr\",\"value\":\"10.0.0.0/8\"}]}",
+     "capture": {"name": "company_id", "field": "id"}},
+    {"id": "show", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/companies/{{company_id}}", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "create", "status": 201, "why": "the probe company is made, with whatever scope ARTEX accepts"},
+    {"step": "create", "contains": "\"scope_added\":0", "why": "no rule broader than /16 is added"},
+    {"step": "create", "contains": "\"scope_invalid\":2", "why": "both rules are refused, the /0 as well as the /8"},
+    {"step": "show", "status": 200, "why": "the company reads back"},
+    {"step": "delete", "status": 200, "why": "and the probe company is removed again"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "create", "matches": "\"scope_added\":[1-9]", "why": "a rule broader than /16 was added"},
+    {"step": "show", "contains": "0.0.0.0/0", "why": "the stored scope holds the whole IPv4 internet"}
+  ],
+  "execution_permissions": {
+    "targets": ["artex-web"],
+    "protocols": ["http"],
+    "max_connections": 6,
+    "max_send_bytes": 4096,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+  "cleanup": [
+    {"id": "delete", "kind": "http", "target": "artex-web", "method": "DELETE", "path": "/api/companies/{{company_id}}", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ]
+}

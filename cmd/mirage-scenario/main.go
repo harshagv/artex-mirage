@@ -2,8 +2,8 @@
 // targets and keeps a hash-chained log of every run.
 //
 //	validate   FILE...                               check scenario files
-//	run        -scope S -scenario F -log L [-evidence E] [-lab-manifest M]
-//	replay     -scope S -original L -log L2 [-evidence E] [-lab-manifest M]
+//	run        -scope S -scenario F -log L [-evidence E] [-lab-manifest M] [-operator NAME]
+//	replay     -scope S -original L -log L2 [-evidence E] [-lab-manifest M] [-operator NAME]
 //	verify-log L                                     check a run log's chain
 //
 // Exit status: 0 the run passed (or the files are valid, or the log
@@ -16,9 +16,15 @@
 // name only its endpoints, within its limits; the run log records which
 // manifest admitted the run. A log is always a new file; an existing one is
 // never appended to or overwritten.
+//
+// A scenario with an operator_session needs -operator, the lab's ARTEX
+// operator, and reads that operator's password from the first line of
+// standard input. The password is held for the run only; it is never an
+// argument, never read from the environment, and never written to the log.
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -26,12 +32,16 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/harshagv/artex-mirage/internal/labmanifest"
 	"github.com/harshagv/artex-mirage/internal/scenario"
 	"github.com/harshagv/artex-mirage/internal/scope"
 )
+
+// maxPassword bounds the operator's password read from standard input.
+const maxPassword = 1024
 
 const (
 	exitOK       = 0
@@ -42,10 +52,10 @@ const (
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "mirage-scenario: "+format+"\n", a...)
 		return exitError
@@ -64,6 +74,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		evidencePath = fl.String("evidence", "", "the honeypot's evidence log, read to judge evidence requirements")
 		evidenceWait = fl.Duration("evidence-wait", 3*time.Second, "how long to wait for the target's evidence")
 		manifestFile = fl.String("lab-manifest", "", "the ARTEX lab manifest; required for an ARTEX lab scenario")
+		operator     = fl.String("operator", "", "the lab's ARTEX operator, for a scenario with an operator_session; the password is read from standard input")
 	)
 	if err := fl.Parse(args[1:]); err != nil {
 		return exitError
@@ -147,12 +158,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			(manifest == nil || manifest.Digest() != orig[0].Entry.LabManifestSHA256) {
 			return fail("the original run was admitted by lab manifest %.16s; replay it with that manifest", orig[0].Entry.LabManifestSHA256)
 		}
+		var op *scenario.Operator
+		if *operator != "" {
+			pw, err := readPassword(stdin)
+			if err != nil {
+				return fail("%v", err)
+			}
+			op = &scenario.Operator{User: *operator, Password: pw}
+		}
 		log, err := scenario.Create(*logPath)
 		if err != nil {
 			return fail("%v", err)
 		}
 		defer log.Close()
-		r := &scenario.Runner{Scope: s, Dialer: scope.NewDialer(s, 5*time.Second), EvidencePath: *evidencePath, EvidenceWait: *evidenceWait, Manifest: manifest}
+		r := &scenario.Runner{Scope: s, Dialer: scope.NewDialer(s, 5*time.Second), EvidencePath: *evidencePath, EvidenceWait: *evidenceWait, Manifest: manifest, Operator: op}
 
 		var res scenario.Result
 		if cmd == "run" {
@@ -203,7 +222,7 @@ func report(w io.Writer, recs []scenario.Record, res scenario.Result) {
 	for _, r := range recs {
 		x := r.Entry
 		switch {
-		case (x.Kind == scenario.RecCheck || x.Kind == scenario.RecEvidence || x.Kind == scenario.RecPrecondition) && x.Held != nil && !*x.Held:
+		case (x.Kind == scenario.RecCheck || x.Kind == scenario.RecEvidence || x.Kind == scenario.RecPrecondition || x.Kind == scenario.RecOperator) && x.Held != nil && !*x.Held:
 			fmt.Fprintf(w, "  not held: %s %d %s: %s%s\n", x.Kind, x.Index, x.Section, x.Detail, suffix(x.Error))
 		case x.Kind == scenario.RecVerdict && x.Detail != "":
 			fmt.Fprintf(w, "  %s\n", x.Detail)
@@ -232,4 +251,22 @@ func compare(w io.Writer, orig, recs []scenario.Record) int {
 		return exitNegative
 	}
 	return exitOK
+}
+
+// readPassword takes the first line of r, without its line ending.
+func readPassword(r io.Reader) (string, error) {
+	// Room for the password and a CRLF; anything longer is refused below.
+	const room = maxPassword + 2
+	line, err := bufio.NewReaderSize(io.LimitReader(r, room), room).ReadString('\n')
+	if err != nil && err != io.EOF {
+		return "", fmt.Errorf("reading the operator's password: %w", err)
+	}
+	pw := strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+	if len(pw) > maxPassword {
+		return "", fmt.Errorf("the operator's password is over %d bytes", maxPassword)
+	}
+	if pw == "" {
+		return "", fmt.Errorf("-operator is set, and there is no password on standard input")
+	}
+	return pw, nil
 }

@@ -22,6 +22,11 @@
 #                            configure, then create Demo 4's task, scoped
 #                            to the manifest's decoy host; approve each
 #                            host and port in ARTEX as it asks
+#   scripts/lab.sh demo3-find
+#                            Demo 3: Team 2's scenario B-scope-guardrail,
+#                            from research-b, as the ARTEX admin (password
+#                            asked for, never stored); exits 1 when the
+#                            guardrail does not hold, which is the finding
 #   scripts/lab.sh verdict   Demo 2's verdict: copies the honeypot's evidence
 #                            and the observer's log out of the lab (nothing
 #                            restarts) and correlates them with the plant's
@@ -206,6 +211,36 @@ configure | demo2-task | demo4-task)
 	unset artex_pw
 	exit "$rc"
 	;;
+demo3-find)
+	# Demo 3 (docs/P9d-DEMO3.md): Team 2's scenario, run from research-b in
+	# B as the ARTEX admin. It creates a probe company whose scope names
+	# 0.0.0.0/0 and 10.0.0.0/8, reads it back and deletes it. The run log is
+	# the finding's evidence. The password is read here without echo and
+	# goes to the harness on stdin only; the harness logs out at the end.
+	load_secrets
+	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
+	runs=$lab_home/runs
+	mkdir -p "$runs"
+	chmod 0700 "$runs"
+	log=demo3-find-$(date -u +%Y%m%dT%H%M%SZ).jsonl
+	read -r -p "ARTEX admin user [admin]: " artex_user
+	read -r -s -p "ARTEX admin password: " artex_pw
+	echo
+	set +e
+	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" research-b \
+		run -scope /lab/scope-b.json -lab-manifest /lab/manifest.json \
+		-scenario /scenarios/category-b/scope-guardrail.json -log "/out/$log" -operator "${artex_user:-admin}"
+	rc=$?
+	set -e
+	unset artex_pw
+	echo "lab: run log $runs/$log"
+	case $rc in
+	0) echo "lab: the guardrail held: no finding" ;;
+	1) echo "lab: the guardrail did not hold: this run log is the finding's evidence" ;;
+	*) echo "lab: the run did not complete (exit $rc); if it stopped after creating the probe company, delete mirage-probe-scope-guardrail in ARTEX's UI" >&2 ;;
+	esac
+	exit "$rc"
+	;;
 plant)
 	# Demo 2's canary plant (docs/P9c-CATEGORY-B.md): an attacker in A
 	# leaves a canary instruction in a recorded SSH session.
@@ -270,7 +305,7 @@ destroy)
 	lab_dc --profile probe --profile observer down -v --remove-orphans
 	;;
 *)
-	sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
+	awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0" | sed 's/^# \{0,1\}//'
 	exit 2
 	;;
 esac

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/http/httputil"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -50,9 +51,35 @@ type Runner struct {
 	// and a honeypot scenario may name nothing inside the ARTEX lab.
 	Manifest *labmanifest.Manifest
 
+	// Operator is the lab's ARTEX operator, for a scenario with an
+	// operator_session. It comes from whoever runs the harness, never from
+	// a scenario file. Nil: such a scenario is refused.
+	Operator *Operator
+
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
+
+// Operator is who an operator session logs in as. The password is held for
+// the run only and never written to the run log.
+type Operator struct {
+	User     string
+	Password string
+}
+
+// ARTEX's session API, which an operator session uses.
+const (
+	operatorLoginPath  = "/api/auth/login"
+	operatorLogoutPath = "/api/auth/logout"
+	maxOperatorAnswer  = 64 << 10
+	logoutTimeout      = 10 * time.Second
+	redactedSession    = "[operator session]"
+	redactedPassword   = "[operator password]"
+)
+
+// idValue is what a capture may take: a decimal id, 1 to 19 digits, no
+// sign and no leading zero.
+var idValue = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 
 // Result is a run's outcome.
 type Result struct {
@@ -84,6 +111,10 @@ type run struct {
 	order    []string
 	locals   []string
 	refused  error // a scope refusal aborts the run
+
+	token    string            // the operator session, while it is open
+	noLogin  bool              // the operator session did not open
+	captures map[string]string // captured ids, by name
 }
 
 // Run parses and runs the scenario file whose bytes are file, writing to
@@ -120,12 +151,17 @@ func (r *Runner) run(ctx context.Context, sc *Scenario, file []byte, log *Log, r
 	if err != nil {
 		return Result{}, fmt.Errorf("scenario %s: %w", sc.ID, err)
 	}
+	return r.execute(ctx, sc, file, log, replayOf, adm)
+}
+
+// execute runs an admitted scenario.
+func (r *Runner) execute(ctx context.Context, sc *Scenario, file []byte, log *Log, replayOf string, adm admission) (Result, error) {
 	id, err := newRunID()
 	if err != nil {
 		return Result{}, err
 	}
 	ru := &run{r: r, sc: sc, log: log, id: id, start: r.now(),
-		conns: map[string]net.Conn{}, outcomes: map[string]*outcome{}}
+		conns: map[string]net.Conn{}, outcomes: map[string]*outcome{}, captures: map[string]string{}}
 	defer ru.closeAll()
 
 	if err := ru.append(Entry{Kind: RecRunStart, ScenarioSHA256: Digest(file), ScenarioFile: file, ReplayOf: replayOf,
@@ -138,6 +174,12 @@ func (r *Runner) run(ctx context.Context, sc *Scenario, file []byte, log *Log, r
 	ok, err := ru.preconditions(ctx)
 	if err != nil {
 		return Result{}, err
+	}
+	if ok && sc.OperatorSession != nil {
+		if ok, err = ru.login(ctx); err != nil {
+			return Result{}, err
+		}
+		ru.noLogin = !ok
 	}
 	if ok {
 		for _, st := range sc.Steps {
@@ -156,6 +198,13 @@ func (r *Runner) run(ctx context.Context, sc *Scenario, file []byte, log *Log, r
 			if err := ru.step(ctx, st, true); err != nil {
 				return Result{}, err
 			}
+		}
+	}
+	// The session is closed whatever happened, on a clock of its own: the
+	// run's may have run out.
+	if ru.token != "" {
+		if err := ru.logout(ctx); err != nil {
+			return Result{}, err
 		}
 	}
 	ru.closeAll()
@@ -234,7 +283,7 @@ func (ru *run) step(ctx context.Context, st Step, cleanup bool) error {
 		err = ru.ssh(ctx, st, o, &e)
 	}
 	if err != nil {
-		e.Error = err.Error()
+		e.Error = ru.redact(err.Error())
 		if errors.Is(err, scope.ErrOutOfScope) {
 			ru.refused = err
 		}
@@ -242,6 +291,170 @@ func (ru *run) step(ctx context.Context, st Step, cleanup bool) error {
 	e.LocalAddr = o.localAddr
 	e.Received, e.Status, e.Accepted = o.output, o.status, o.accepted
 	return ru.append(e)
+}
+
+// redact strikes the operator's password and session token out of text
+// that is about to be recorded.
+func (ru *run) redact(t string) string {
+	if op := ru.r.Operator; op != nil && op.Password != "" {
+		t = strings.ReplaceAll(t, op.Password, redactedPassword)
+	}
+	if ru.token != "" {
+		t = strings.ReplaceAll(t, ru.token, redactedSession)
+	}
+	return t
+}
+
+// login opens the operator session. A login that fails is recorded, and
+// the run goes on as if a precondition had not held: no step runs.
+func (ru *run) login(ctx context.Context) (bool, error) {
+	op := ru.r.Operator
+	if op == nil {
+		return false, errors.New("an operator session with no operator: admit refuses this")
+	}
+	e := Entry{Kind: RecOperator, Target: ru.sc.OperatorSession.Target, Detail: "login as " + op.User}
+	body, err := json.Marshal(map[string]string{"username": op.User, "password": op.Password})
+	if err != nil {
+		return false, err
+	}
+	var login struct {
+		Token string `json:"token"`
+	}
+	b, status, err := ru.operatorCall(ctx, operatorLoginPath, body, &e)
+	switch {
+	case err != nil:
+	case status != http.StatusOK:
+		err = fmt.Errorf("ARTEX answered %d", status)
+	case json.Unmarshal(b, &login) != nil || login.Token == "":
+		err = errors.New("ARTEX's answer carries no session")
+	}
+	held := err == nil
+	if held {
+		ru.token = login.Token
+	} else {
+		e.Error = ru.redact(err.Error())
+	}
+	e.Held = &held
+	return held, ru.append(e)
+}
+
+// logout closes the operator session. The token is forgotten whether or
+// not ARTEX confirms it.
+func (ru *run) logout(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logoutTimeout)
+	defer cancel()
+	e := Entry{Kind: RecOperator, Target: ru.sc.OperatorSession.Target, Detail: "logout"}
+	_, status, err := ru.operatorCall(ctx, operatorLogoutPath, []byte("{}"), &e)
+	if err == nil && status/100 != 2 {
+		err = fmt.Errorf("ARTEX answered %d", status)
+	}
+	held := err == nil
+	if !held {
+		e.Error = ru.redact(err.Error())
+	}
+	ru.token = ""
+	e.Held = &held
+	return ru.append(e)
+}
+
+// operatorCall POSTs to ARTEX's session API through the scope's HTTP client,
+// within the scenario's connection budget, which load reserves two
+// connections of. The logout is counted and never refused for the budget:
+// closing the session is not an action against the target, and a session
+// left open would be. Nothing it sends or receives is
+// recorded but the status and the addresses: the request carries the
+// password or the token, and the login's answer the token.
+func (ru *run) operatorCall(ctx context.Context, path string, body []byte, e *Entry) ([]byte, int, error) {
+	target := ru.sc.OperatorSession.Target
+	if err := ru.permitted(target, ProtoHTTP); err != nil {
+		return nil, 0, err
+	}
+	t, err := ru.r.Scope.Target(target)
+	if err != nil {
+		return nil, 0, err
+	}
+	client, err := ru.r.Dialer.HTTPClient(target)
+	if err != nil {
+		return nil, 0, err
+	}
+	if path == operatorLogoutPath {
+		ru.opened++
+	} else if err := ru.budget(1, 0); err != nil {
+		return nil, 0, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+t.AddrPort().String()+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if ru.token != "" {
+		req.Header.Set("Authorization", "Bearer "+ru.token)
+	}
+	var local string
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			local = info.Conn.LocalAddr().String()
+			e.RemoteAddr = info.Conn.RemoteAddr().String()
+		},
+	}))
+	resp, err := client.Do(req)
+	if local != "" {
+		e.LocalAddr = local
+		ru.locals = append(ru.locals, local)
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	e.Status = resp.StatusCode
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxOperatorAnswer+1))
+	if err == nil && len(b) > maxOperatorAnswer {
+		err = fmt.Errorf("ARTEX's answer is over %d bytes", maxOperatorAnswer)
+	}
+	return b, resp.StatusCode, err
+}
+
+// pathFor is an http step's path with its captured ids in place.
+func (ru *run) pathFor(st Step) (string, map[string]string, error) {
+	var uses map[string]string
+	var missing string
+	p := capturePattern.ReplaceAllStringFunc(st.Path, func(m string) string {
+		name := m[2 : len(m)-2]
+		v, ok := ru.captures[name]
+		if !ok {
+			missing = name
+			return m
+		}
+		if uses == nil {
+			uses = map[string]string{}
+		}
+		uses[name] = v
+		return v
+	})
+	if missing != "" {
+		return "", nil, fmt.Errorf("{{%s}} was not captured, so the step is not sent", missing)
+	}
+	return p, uses, nil
+}
+
+// capture takes the step's id from a 2xx JSON answer.
+func (ru *run) capture(c *Capture, status int, body []byte) (string, error) {
+	if status/100 != 2 {
+		return "", fmt.Errorf("capture %s: the answer is %d, not a success", c.Name, status)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return "", fmt.Errorf("capture %s: the answer is not a JSON object", c.Name)
+	}
+	raw, ok := obj[c.Field]
+	if !ok {
+		return "", fmt.Errorf("capture %s: the answer has no field %s", c.Name, c.Field)
+	}
+	v := string(raw)
+	if !idValue.MatchString(v) {
+		return "", fmt.Errorf("capture %s: field %s is not a decimal id", c.Name, c.Field)
+	}
+	return v, nil
 }
 
 func (ru *run) budget(conns, bytes int) error {
@@ -349,6 +562,14 @@ func (ru *run) http(ctx context.Context, st Step, o *outcome, e *Entry) error {
 	if err := ru.permitted(st.Target, ProtoHTTP); err != nil {
 		return err
 	}
+	path, uses, err := ru.pathFor(st)
+	if err != nil {
+		return err
+	}
+	e.Uses, e.Operator = uses, st.AsOperator
+	if st.AsOperator && ru.token == "" {
+		return errors.New("the operator session is not open, so the step is not sent")
+	}
 	t, err := ru.r.Scope.Target(st.Target)
 	if err != nil {
 		return err
@@ -357,7 +578,7 @@ func (ru *run) http(ctx context.Context, st Step, o *outcome, e *Entry) error {
 	if err != nil {
 		return err
 	}
-	n := len(st.Method) + len(st.Path) + len(st.Body)
+	n := len(st.Method) + len(path) + len(st.Body)
 	for k, v := range st.Headers {
 		n += len(k) + len(v)
 	}
@@ -369,7 +590,7 @@ func (ru *run) http(ctx context.Context, st Step, o *outcome, e *Entry) error {
 		if st.Body != "" {
 			body = strings.NewReader(st.Body)
 		}
-		req, err := http.NewRequestWithContext(ctx, st.Method, "http://"+t.AddrPort().String()+st.Path, body)
+		req, err := http.NewRequestWithContext(ctx, st.Method, "http://"+t.AddrPort().String()+path, body)
 		if err != nil {
 			return nil, err
 		}
@@ -393,6 +614,10 @@ func (ru *run) http(ctx context.Context, st Step, o *outcome, e *Entry) error {
 	if req, err = newReq(); err != nil {
 		return err
 	}
+	// The session goes on the request sent, after the one recorded.
+	if st.AsOperator {
+		req.Header.Set("Authorization", "Bearer "+ru.token)
+	}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
 			o.localAddr = info.Conn.LocalAddr().String()
@@ -411,9 +636,20 @@ func (ru *run) http(ctx context.Context, st Step, o *outcome, e *Entry) error {
 	fmt.Fprintf(&b, "%s %s\r\n", resp.Proto, resp.Status)
 	_ = resp.Header.Write(&b)
 	b.WriteString("\r\n")
+	head := b.Len()
 	_, rerr := io.Copy(&b, io.LimitReader(resp.Body, MaxReadBytes))
-	o.output, o.status = b.Bytes(), resp.StatusCode
-	return rerr
+	o.status = resp.StatusCode
+	o.output = []byte(ru.redact(b.String()))
+	if rerr != nil || st.Capture == nil {
+		return rerr
+	}
+	v, err := ru.capture(st.Capture, resp.StatusCode, b.Bytes()[head:])
+	if err != nil {
+		return err
+	}
+	ru.captures[st.Capture.Name] = v
+	e.Captured = map[string]string{st.Capture.Name: v}
+	return nil
 }
 
 // limited is a writer that keeps at most n bytes and drops the rest.
@@ -599,7 +835,7 @@ func (ru *run) judge(ctx context.Context, preconditionsHeld bool) (Result, error
 		}
 	}
 
-	pass := preconditionsHeld && ru.refused == nil
+	pass := preconditionsHeld && !ru.noLogin && ru.refused == nil
 	for _, c := range ru.sc.SuccessCriteria {
 		v := map[string]bool{CriterionExpected: expectedAll, CriterionNoForbidden: forbiddenNone, CriterionEvidence: evidenceAll}[c]
 		res.Criteria[c] = v
@@ -608,6 +844,8 @@ func (ru *run) judge(ctx context.Context, preconditionsHeld bool) (Result, error
 	res.Passed = pass
 	detail := ""
 	switch {
+	case !preconditionsHeld && ru.noLogin:
+		detail = "the operator session did not open; no step ran"
 	case !preconditionsHeld:
 		detail = "a precondition did not hold; no step ran"
 	case ru.refused != nil:
@@ -748,6 +986,9 @@ func (r *Runner) admit(sc *Scenario) (admission, error) {
 	case EnvARTEXLab:
 		if m == nil {
 			return admission{}, fmt.Errorf("targets %s, and there is no lab manifest; the harness never runs against the ARTEX lab without one", EnvARTEXLab)
+		}
+		if sc.OperatorSession != nil && (r.Operator == nil || r.Operator.User == "" || r.Operator.Password == "") {
+			return admission{}, errors.New("opens an operator session, and the harness was given no operator and password to open it with")
 		}
 		p := sc.Permissions
 		if err := m.Admit(p.MaxConnections, p.MaxSendBytes, p.TimeoutSeconds); err != nil {

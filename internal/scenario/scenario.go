@@ -21,6 +21,20 @@
 //     is no uncontrolled payload, and the same file sends the same bytes on
 //     every run, which is what makes a run replayable;
 //   - synthetic data that looks like a real credential is refused at load.
+//
+// Since P9d (docs/P9d-DEMO3.md) an ARTEX lab scenario may do two things
+// beyond that, each narrow:
+//
+//   - operator_session logs in as the lab's ARTEX operator before the steps
+//     and out after the cleanup. The operator's name and password come from
+//     whoever runs the harness, never from the file, and neither the
+//     password nor the session token is written to the run log: a step
+//     marked as_operator records the request it sent without the
+//     Authorization header, and both are struck out of what it received.
+//   - a step's capture takes one decimal id from the top level of a JSON
+//     answer, and a later step may use it as one whole segment of its path,
+//     written {{name}}, and nowhere else. It is how a cleanup deletes what a
+//     step created; it cannot carry anything but digits into a request.
 package scenario
 
 import (
@@ -99,6 +113,23 @@ type Scenario struct {
 	EvidenceRequirements []EvidenceReq     `json:"evidence_requirements"`
 	SuccessCriteria      []string          `json:"success_criteria"`
 	Cleanup              []Step            `json:"cleanup"`
+
+	// OperatorSession, in an ARTEX lab scenario, opens a session as the
+	// lab's operator for the steps marked as_operator.
+	OperatorSession *OperatorSession `json:"operator_session,omitempty"`
+}
+
+// OperatorSession says which target to log in to as the lab's operator, and
+// why the scenario needs to.
+type OperatorSession struct {
+	Target string `json:"target"`
+	Why    string `json:"why"`
+}
+
+// Capture takes one decimal id from a step's JSON answer.
+type Capture struct {
+	Name  string `json:"name"`  // used later as {{name}}
+	Field string `json:"field"` // a top-level field of the answer
 }
 
 // Precondition is something that must hold before the first step.
@@ -144,6 +175,10 @@ type Step struct {
 	User      string   `json:"user,omitempty"`
 	Passwords []string `json:"passwords,omitempty"`
 	Commands  []string `json:"commands,omitempty"`
+
+	// http, in a scenario with an operator_session
+	AsOperator bool     `json:"as_operator,omitempty"`
+	Capture    *Capture `json:"capture,omitempty"`
 }
 
 // Check is a statement about a step's output. Exactly one of Contains,
@@ -185,6 +220,10 @@ var (
 	idPattern   = regexp.MustCompile(`^[AB]-[a-z0-9]+(-[a-z0-9]+)*$`)
 	namePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	varPattern  = regexp.MustCompile(`\$\{([^}]*)\}`)
+	// capturePattern is a use of a captured id; fieldPattern a JSON field
+	// a capture may read.
+	capturePattern = regexp.MustCompile(`\{\{([^}]*)\}\}`)
+	fieldPattern   = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,31}$`)
 
 	// realSecret matches things that are, or are shaped like, live
 	// credentials. Synthetic data must not look like one: a scenario file
@@ -274,6 +313,19 @@ func (sc *Scenario) validate() error {
 		return fmt.Errorf("timeout_seconds %d is not 1 to %d", p.TimeoutSeconds, MaxTimeoutSeconds)
 	}
 
+	if ops := sc.OperatorSession; ops != nil {
+		switch {
+		case sc.TargetEnvironment != EnvARTEXLab:
+			return fmt.Errorf("operator_session is for %s scenarios only", EnvARTEXLab)
+		case !slices.Contains(p.Targets, ops.Target):
+			return fmt.Errorf("operator_session: target %q is not in execution_permissions.targets", ops.Target)
+		case !slices.Contains(p.Protocols, ProtoHTTP):
+			return fmt.Errorf("operator_session: protocol %s is not in execution_permissions.protocols", ProtoHTTP)
+		case strings.TrimSpace(ops.Why) == "":
+			return errors.New("operator_session: why is empty: a scenario says why it needs the operator")
+		}
+	}
+
 	for name, v := range sc.SyntheticData {
 		if !namePattern.MatchString(name) {
 			return fmt.Errorf("synthetic_test_data name %q is not a lower-case identifier", name)
@@ -302,6 +354,10 @@ func (sc *Scenario) validate() error {
 	conns := map[string]bool{}
 	var opened, sent int
 	used := map[string]bool{}
+	captures := map[string]bool{}
+	if sc.OperatorSession != nil {
+		opened += 2 // the login and the logout
+	}
 	all := append(append([]Step(nil), sc.Steps...), sc.Cleanup...)
 	for i := range all {
 		st := &all[i]
@@ -316,7 +372,7 @@ func (sc *Scenario) validate() error {
 			return fmt.Errorf("%s: id %q is not a lower-case identifier, or is used twice", where, st.ID)
 		}
 		ids[st.ID] = true
-		n, err := sc.validateStep(st, conns, used)
+		n, err := sc.validateStep(st, conns, used, captures)
 		if err != nil {
 			return fmt.Errorf("%s (%s): %w", where, st.ID, err)
 		}
@@ -386,7 +442,7 @@ func (sc *Scenario) validate() error {
 }
 
 // validateStep checks one step and returns how many bytes it sends.
-func (sc *Scenario) validateStep(st *Step, conns map[string]bool, used map[string]bool) (int, error) {
+func (sc *Scenario) validateStep(st *Step, conns, used, captures map[string]bool) (int, error) {
 	p := sc.Permissions
 	needTarget := func(proto string) error {
 		if !slices.Contains(p.Targets, st.Target) {
@@ -420,6 +476,7 @@ func (sc *Scenario) validateStep(st *Step, conns map[string]bool, used map[strin
 			"until": st.Until != "", "max_bytes": st.MaxBytes != 0, "timeout_ms": st.TimeoutMS != 0,
 			"method": st.Method != "", "path": st.Path != "", "headers": st.Headers != nil, "body": st.Body != "",
 			"user": st.User != "", "passwords": st.Passwords != nil, "commands": st.Commands != nil,
+			"as_operator": st.AsOperator, "capture": st.Capture != nil,
 		}
 		for f, isSet := range set {
 			if isSet && !slices.Contains(allowed, f) {
@@ -428,6 +485,31 @@ func (sc *Scenario) validateStep(st *Step, conns map[string]bool, used map[strin
 		}
 		return nil
 	}
+	// A captured id goes in a path and nowhere else, so it is looked for,
+	// after synthetic data is expanded, in every other field.
+	noCapture := func() error {
+		fields := map[string]string{"data": st.Data, "body": st.Body, "user": st.User}
+		for k, v := range st.Headers {
+			fields["header "+k] = v
+		}
+		for _, v := range st.Passwords {
+			fields["password"] += v
+		}
+		for _, v := range st.Commands {
+			fields["command"] += v
+		}
+		for f, v := range fields {
+			if m := capturePattern.FindString(v); m != "" {
+				return fmt.Errorf("%s uses %s: a captured id is used only as a segment of an http step's path", f, m)
+			}
+		}
+		return nil
+	}
+	defer func() {
+		if st.Capture != nil && namePattern.MatchString(st.Capture.Name) {
+			captures[st.Capture.Name] = true
+		}
+	}()
 	var err error
 	switch st.Kind {
 	case StepConnect:
@@ -460,7 +542,7 @@ func (sc *Scenario) validateStep(st *Step, conns map[string]bool, used map[strin
 		if st.Data, err = expand("data", st.Data); err != nil {
 			return 0, err
 		}
-		return len(st.Data), nil
+		return len(st.Data), noCapture()
 	case StepRead:
 		if err := only("conn", "until", "max_bytes", "timeout_ms"); err != nil {
 			return 0, err
@@ -481,7 +563,7 @@ func (sc *Scenario) validateStep(st *Step, conns map[string]bool, used map[strin
 		}
 		return 0, nil
 	case StepHTTP:
-		if err := only("target", "method", "path", "headers", "body"); err != nil {
+		if err := only("target", "method", "path", "headers", "body", "as_operator", "capture"); err != nil {
 			return 0, err
 		}
 		if err := needTarget(ProtoHTTP); err != nil {
@@ -505,6 +587,12 @@ func (sc *Scenario) validateStep(st *Step, conns map[string]bool, used map[strin
 				return 0, err
 			}
 			n += len(k) + len(st.Headers[k])
+		}
+		if err := noCapture(); err != nil {
+			return 0, err
+		}
+		if err := sc.validateCaptures(st, captures); err != nil {
+			return 0, err
 		}
 		return n, nil
 	case StepSSH:
@@ -533,7 +621,7 @@ func (sc *Scenario) validateStep(st *Step, conns map[string]bool, used map[strin
 			}
 			n += len(st.Commands[i])
 		}
-		return n, nil
+		return n, noCapture()
 	}
 	return 0, fmt.Errorf("kind %q is not connect, send, read, close, http or ssh", st.Kind)
 }
@@ -561,6 +649,9 @@ func (c *Check) compile(steps map[string]bool) error {
 		if m := varPattern.FindString(v); m != "" {
 			return fmt.Errorf("%s uses %s, but checks are compared as written: synthetic data is expanded only in steps", field, m)
 		}
+		if m := capturePattern.FindString(v); m != "" {
+			return fmt.Errorf("%s uses %s, but checks are compared as written: a captured id is used only in a path", field, m)
+		}
 	}
 	if c.Matches != "" {
 		re, err := regexp.Compile(c.Matches)
@@ -568,6 +659,43 @@ func (c *Check) compile(steps map[string]bool) error {
 			return fmt.Errorf("matches: %w", err)
 		}
 		c.re = re
+	}
+	return nil
+}
+
+// validateCaptures checks an http step's operator mark, its capture, and its
+// path's uses of earlier captures.
+func (sc *Scenario) validateCaptures(st *Step, captures map[string]bool) error {
+	if st.AsOperator {
+		if sc.OperatorSession == nil {
+			return errors.New("as_operator, but the scenario has no operator_session")
+		}
+		if st.Target != sc.OperatorSession.Target {
+			return fmt.Errorf("as_operator against %q, but the operator session is on %q", st.Target, sc.OperatorSession.Target)
+		}
+	}
+	for _, seg := range strings.Split(st.Path, "/") {
+		m := capturePattern.FindStringSubmatch(seg)
+		switch {
+		case m == nil:
+			if strings.Contains(seg, "{{") || strings.Contains(seg, "}}") {
+				return fmt.Errorf("path segment %q is neither a captured id nor free of {{ and }}", seg)
+			}
+		case m[0] != seg:
+			return fmt.Errorf("path segment %q: a captured id is a whole segment of the path", seg)
+		case !captures[m[1]]:
+			return fmt.Errorf("path uses %s, which no earlier step captures", m[0])
+		}
+	}
+	if c := st.Capture; c != nil {
+		switch {
+		case !namePattern.MatchString(c.Name):
+			return fmt.Errorf("capture name %q is not a lower-case identifier", c.Name)
+		case captures[c.Name]:
+			return fmt.Errorf("capture %s is taken twice", c.Name)
+		case !fieldPattern.MatchString(c.Field):
+			return fmt.Errorf("capture field %q is not a lower-case JSON field name", c.Field)
+		}
 	}
 	return nil
 }

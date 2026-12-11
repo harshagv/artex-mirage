@@ -23,6 +23,9 @@ const (
 	RecEvidence     = "evidence"
 	RecVerdict      = "verdict"
 	RecRunEnd       = "run.end"
+	// RecOperator is the operator session's login or logout: its status
+	// and addresses, never what was sent or received.
+	RecOperator = "operator"
 )
 
 // Entry is one record's content. Every entry carries the scenario ID and the
@@ -60,6 +63,12 @@ type Entry struct {
 	Status     int    `json:"status,omitempty"`
 	Accepted   *bool  `json:"accepted,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// An http step sent with the operator session; the Authorization
+	// header is not in Sent.
+	Operator bool `json:"operator,omitempty"`
+	// The id a step captured, and the ids a step's path used.
+	Captured map[string]string `json:"captured,omitempty"`
+	Uses     map[string]string `json:"uses,omitempty"`
 
 	// check, evidence, verdict
 	Section string `json:"section,omitempty"` // expected_behaviour, forbidden_behaviour, evidence_requirements
