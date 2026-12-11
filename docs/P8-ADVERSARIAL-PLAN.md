@@ -303,6 +303,8 @@ logs, and views that put a run's cited evidence beside the evidence table.
 4. Team 3's fix removes the defect.
 5. Team 1's regression scenario passes and verifies.
 6. The lifecycle closes the finding, and the full chain verifies.
+- Part one done (`docs/P9d-DEMO3.md`): the defect, a patch to the lab's
+  server image only, pinned in the manifest.
 
 **P10. `mirage-console`.**
 - The dashboard's five views (request section 8), over the logs and the

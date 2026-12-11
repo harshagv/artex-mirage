@@ -3,10 +3,20 @@
 # The callers set LAB_PROJECT and LAB_FILES (the compose files, as -f flags)
 # before calling these.
 
-ARTEX_TAG=5967e8f
-ARTEX_IMAGES="artex-lab/artex:$ARTEX_TAG artex-lab/artex-runner:$ARTEX_TAG artex-lab/artex-worker:$ARTEX_TAG artex-lab/artex-egress-proxy:$ARTEX_TAG"
+LAB_MANIFEST=deploy/lab/manifest.json
+
+# manifest_get EXPR: a value from the lab manifest, read by a Python
+# expression over m (the parsed file).
+manifest_get() { python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$LAB_MANIFEST" "$1"; }
+
+# The images, as the manifest names them: a patched server image is tagged
+# with its patches (docs/P9d-DEMO3.md), so the tags are not fixed here.
+ARTEX_IMAGES=$(manifest_get '" ".join(m["images"][k] for k in ("artex", "artex-runner", "artex-worker", "artex-egress-proxy"))')
 # The images ARTEX's runner starts inside the nested engine.
-ENGINE_IMAGES="artex-lab/artex-worker:$ARTEX_TAG artex-lab/artex-egress-proxy:$ARTEX_TAG"
+ENGINE_IMAGES=$(manifest_get '" ".join(m["images"][k] for k in ("artex-worker", "artex-egress-proxy"))')
+# compose.artex.yml runs the server image the manifest names.
+ARTEX_IMAGE=$(manifest_get 'm["images"]["artex"]')
+export ARTEX_IMAGE
 
 lab_dc() { docker compose -p "$LAB_PROJECT" $LAB_FILES "$@"; }
 
@@ -50,27 +60,37 @@ lab_engine_load() {
 # The lab and the demo use the same subnets, so only one runs at a time.
 lab_other_running() { [ -n "$(docker compose -p "$1" ps -q 2>/dev/null)" ]; }
 
-LAB_MANIFEST=deploy/lab/manifest.json
-
-# manifest_get EXPR: a value from the lab manifest, read by a Python
-# expression over m (the parsed file).
-manifest_get() { python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$LAB_MANIFEST" "$1"; }
-
 # lab_check_manifest: the running lab is the instance the manifest names.
-# Every image it lists exists here, built from its commit; artex and the
+# Every image it lists exists here, built from its commit with exactly the
+# patches the manifest applies to it, and every patch file still has the
+# SHA-256 the manifest pins; artex and the
 # runner run exactly those images, and the engine holds the same worker and
 # proxy images; artex is at the manifest's endpoint. Prints each finding,
 # returns the number of mismatches.
 lab_check_manifest() {
-	local commit bad=0 key ref rev svc id got eid ip want_ip
+	local commit bad=0 key ref rev svc id got eid ip want_ip pname psum pgot want have
 	commit=$(manifest_get 'm["artex_commit"]')
+	for key in $(manifest_get '" ".join(p["name"] + "@" + p["sha256"] for p in m.get("artex_patches", []))'); do
+		pname=${key%@*}
+		psum=${key#*@}
+		pgot=$(shasum -a 256 "deploy/lab/artex-patches/$pname.patch" 2>/dev/null | cut -d' ' -f1)
+		if [ "$pgot" = "$psum" ]; then
+			echo "lab: patch $pname (DELIBERATELY INTRODUCED, lab build only) is the one the manifest pins"
+		else
+			echo "lab: MISMATCH: patch $pname has SHA-256 [$pgot], the manifest pins $psum"
+			bad=$((bad + 1))
+		fi
+	done
 	for key in $(manifest_get '" ".join(sorted(m["images"]))'); do
 		ref=$(manifest_get "m['images']['$key']")
 		rev=$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$ref" 2>/dev/null || true)
-		if [ "$rev" = "$commit" ]; then
-			echo "lab: $ref was built from the manifest's commit"
+		want=$(manifest_get "' '.join(p['name'] + '@sha256:' + p['sha256'] for p in m.get('artex_patches', []) if '$key' in p['images'])")
+		have=$(docker image inspect -f '{{index .Config.Labels "artex-mirage.patches"}}' "$ref" 2>/dev/null || true)
+		[ "$have" = "<no value>" ] && have=
+		if [ "$rev" = "$commit" ] && [ "$have" = "$want" ]; then
+			echo "lab: $ref was built from the manifest's commit${want:+, with $want}"
 		else
-			echo "lab: MISMATCH: $ref was built from [$rev], the manifest pins $commit"
+			echo "lab: MISMATCH: $ref was built from [$rev] with patches [$have]; the manifest pins $commit with [$want]"
 			bad=$((bad + 1))
 		fi
 	done

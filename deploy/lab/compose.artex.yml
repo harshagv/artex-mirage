@@ -135,7 +135,9 @@ services:
     cpus: 1.0
 
   artex:
-    image: artex-lab/artex:5967e8f
+    # The manifest's server image (scripts/lab-common.sh sets ARTEX_IMAGE):
+    # Demo 3 runs a patched build, tagged with its patch.
+    image: ${ARTEX_IMAGE:-artex-lab/artex:5967e8f}
     # ARTEX's own setting, kept: its agent processes run as an unprivileged
     # executor and no setuid program may raise them back.
     security_opt: ["no-new-privileges:true"]

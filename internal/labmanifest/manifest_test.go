@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,9 +49,17 @@ func TestTheCommittedManifest(t *testing.T) {
 	if m.InLab(netip.MustParseAddr("172.30.2.10")) || m.InLab(netip.MustParseAddr("172.30.1.10")) {
 		t.Error("A's addresses are counted as the ARTEX lab")
 	}
+	// Each tag is the commit, then every patch applied to that image (Demo
+	// 3, docs/P9d-DEMO3.md); an image no patch names is the bare commit.
 	for _, img := range []string{"artex", "artex-runner", "artex-worker", "artex-egress-proxy"} {
-		if !strings.HasSuffix(m.Images[img], ":"+m.ARTEXCommit[:7]) {
-			t.Errorf("image %s: %q", img, m.Images[img])
+		want := ":" + m.ARTEXCommit[:7]
+		for _, p := range m.ARTEXPatches {
+			if slices.Contains(p.Images, img) {
+				want += "-" + p.Name
+			}
+		}
+		if !strings.HasSuffix(m.Images[img], want) {
+			t.Errorf("image %s: %q, want a tag ending %s", img, m.Images[img], want)
 		}
 	}
 }
