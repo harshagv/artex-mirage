@@ -307,6 +307,8 @@ logs, and views that put a run's cited evidence beside the evidence table.
   server image only, pinned in the manifest.
 - Part two done: Team 2's scenario, as the operator, with the harness's
   operator session and captured id.
+- Part three's code done: the lifecycle for a fix that removes an
+  introduced lab patch, verified only on a run against the fixed lab.
 
 **P10. `mirage-console`.**
 - The dashboard's five views (request section 8), over the logs and the

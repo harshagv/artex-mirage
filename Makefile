@@ -160,7 +160,8 @@ qa-ratchet:
 	$(GO) run ./cmd/qagate -ratchet -coverprofile $(QA_OUT)/cover.out
 
 ## Write a commit's id, message and changed files where mirage-lifecycle
-## reads them (remediate, verify). git runs here, not in a Go binary: the
+## reads them (remediate, verify), and the lab manifest as it was before and
+## after the commit (a lab fix that removes an introduced patch, P9d). git runs here, not in a Go binary: the
 ## module forbids os/exec outside the emulator's own process. Refuses a
 ## commit that is not in HEAD's history -- verifying a fix that is not on
 ## the branch being released would verify nothing.
@@ -173,7 +174,10 @@ trace-commit:
 	mkdir -p $(TRACE_OUT); \
 	git show -s --format=%H%n%B '$(TRACE_REV)' > $(TRACE_OUT)/commit-msg; \
 	git diff-tree --root --no-commit-id --name-only -r '$(TRACE_REV)' > $(TRACE_OUT)/commit-files; \
-	echo "trace: `head -1 $(TRACE_OUT)/commit-msg` -> $(TRACE_OUT)/commit-msg, commit-files"
+	rm -f $(TRACE_OUT)/manifest-before.json $(TRACE_OUT)/manifest-after.json; \
+	if git cat-file -e '$(TRACE_REV)^:deploy/lab/manifest.json' 2>/dev/null; then git show '$(TRACE_REV)^:deploy/lab/manifest.json' > $(TRACE_OUT)/manifest-before.json; fi; \
+	if git cat-file -e '$(TRACE_REV):deploy/lab/manifest.json' 2>/dev/null; then git show '$(TRACE_REV):deploy/lab/manifest.json' > $(TRACE_OUT)/manifest-after.json; fi; \
+	echo "trace: `head -1 $(TRACE_OUT)/commit-msg` -> $(TRACE_OUT)/commit-msg, commit-files, and the lab manifest before and after it"
 
 ## run bound to loopback, never accepting auth
 run-local: build

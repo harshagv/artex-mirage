@@ -142,7 +142,11 @@ func (s *Server) findingDescriptors() []toolDescriptor {
 							"the full commit id, the files it changed (no tests, fixtures or qa/ files, " +
 							"all inside the finding's component), and the root cause. For an artex-lab " +
 							"finding the commit adds a patch under lab/patches/ and changes nothing else, " +
-							"and artex_commit, patch and patch_sha256 are required.",
+							"and artex_commit, patch and patch_sha256 are required. Or, when the lab's " +
+							"defect was deliberately introduced by one of the lab manifest's patches, the " +
+							"commit removes that patch: it changes exactly deploy/lab/artex-patches/<name>.patch " +
+							"and deploy/lab/manifest.json, and artex_commit, removes_patch and patch_sha256 " +
+							"(the removed file's) are required.",
 						"properties": map[string]any{
 							"commit":        map[string]any{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"},
 							"files_changed": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
@@ -151,6 +155,7 @@ func (s *Server) findingDescriptors() []toolDescriptor {
 							"artex_commit":  map[string]any{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$", "description": "artex-lab only: the pinned ARTEX commit the patch applies to."},
 							"patch":         map[string]any{"type": "string", "description": "artex-lab only: the patch file, under lab/patches/."},
 							"patch_sha256":  map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "artex-lab only: the patch file's SHA-256."},
+							"removes_patch": map[string]any{"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "artex-lab only: the name of the lab manifest patch this commit removes."},
 						},
 						"required":             []any{"commit", "files_changed", "root_cause"},
 						"additionalProperties": false,

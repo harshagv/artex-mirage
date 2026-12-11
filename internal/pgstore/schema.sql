@@ -1,4 +1,9 @@
--- artex-mirage PostgreSQL replica, schema version 3.
+-- artex-mirage PostgreSQL replica, schema version 4.
+--
+-- Version 4 (P9d): a lab finding may also be fixed by removing a patch the
+-- lab manifest introduced (Demo 3). The record says which, in
+-- removes_patch; finding_remediations gains it as its last column. A
+-- version-3 database is upgraded by running this file again.
 --
 -- Version 3 (P8d): scenario run logs. Each run log is its own chain, so the
 -- table holds many chains, keyed by run: (run_id, seq). The same defences
@@ -198,7 +203,8 @@ SELECT finding_id,
        record -> 'entry' -> 'remediation' ->> 'approach'   AS approach,
        record -> 'entry' -> 'remediation' ->> 'artex_commit' AS artex_commit,
        record -> 'entry' -> 'remediation' ->> 'patch'        AS patch,
-       record -> 'entry' -> 'remediation' ->> 'patch_sha256' AS patch_sha256
+       record -> 'entry' -> 'remediation' ->> 'patch_sha256' AS patch_sha256,
+       record -> 'entry' -> 'remediation' ->> 'removes_patch' AS removes_patch
 FROM finding_records
 WHERE driver = 'REMEDIATION_SUBMITTED' AND kind = 'finding.transition';
 
@@ -255,4 +261,4 @@ LEFT JOIN evidence_records ev ON ev.seq = c.value::bigint
 LEFT JOIN evidence_records h ON h.seq = (r.record -> 'entry' ->> 'evidence_head_seq')::bigint
 WHERE r.kind = 'evidence';
 
-INSERT INTO mirage_schema (version) VALUES (1), (2), (3) ON CONFLICT DO NOTHING;
+INSERT INTO mirage_schema (version) VALUES (1), (2), (3), (4) ON CONFLICT DO NOTHING;

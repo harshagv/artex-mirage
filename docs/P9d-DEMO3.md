@@ -148,3 +148,70 @@ demo allows. `docs/P8-SCENARIOS.md` has the details.
 If a run stops after the create and before the cleanup, the probe company
 stays in ARTEX. A second run is then refused by name (409), and the company
 is deleted by hand in ARTEX's UI. The script says so.
+
+## Part three: the lifecycle for a fix that removes an introduced patch
+
+Until now, an ARTEX lab finding could be fixed in only one way: a new patch
+under `lab/patches/`, against the pinned ARTEX commit. `verify` never passed
+one, because there was no lab to run against. Demo 3's defect was introduced
+by this project, and the owner decided that the fix removes it. That
+needed:
+
+- **A second kind of lab remediation record.** `removes_patch` names the
+  lab manifest patch the commit removes, and `patch_sha256` is that file's
+  hash. The commit must change exactly two files:
+  `deploy/lab/artex-patches/<name>.patch` and `deploy/lab/manifest.json`.
+  Code, tests and scripts are all refused. The MCP tool's schema describes
+  the record, and the Postgres replica's `finding_remediations` view gains
+  it as its last column (schema version 4; a version-3 database is upgraded
+  by migrating again, which a test does).
+- **The record built from the repository.** `mirage-lifecycle remediate
+  -removes-patch NAME -lab-manifest-before B` takes the ARTEX commit and the
+  patch's hash from the manifest as it was before the commit. `make
+  trace-commit` writes that manifest, and the one after the commit, beside
+  the commit's message and files.
+- **QA's check** (`trace.CheckLabRemoval`):
+  - the commit checks every fix gets: the record true to the commit, both
+    ways, and the `Finding:` trailer;
+  - the patch and its hash, as the manifest before pinned them;
+  - the manifest after equal to the one before with that patch taken out,
+    and nothing else changed. A fix may not quietly change the lab's
+    endpoints, limits, networks, images or authority on the way.
+- **Verification on the fixed lab.** `verify -scenario-run S
+  -lab-manifest-before B -lab-manifest A` passes a removal only on a run of
+  the finding's scenario that:
+  - started after the fix was submitted;
+  - was admitted by the manifest after the fix, so it ran without the
+    patch;
+  - passed.
+
+  A run admitted by the old manifest fails verification, and the reason
+  says so. A lab fix that adds a patch still never passes on its trace
+  alone.
+- **`mirage-lifecycle submit`**, so Team 2 files a lab finding from the run
+  that found it. Everything in it comes from the verified run log:
+  - the title, which names the scenario, so QA's runs of it count as
+    evidence about the finding;
+  - the run and its log's head;
+  - the lab manifest that admitted the run, and its ARTEX commit;
+  - the checks that did not hold.
+
+  It refuses a run that passed, and one that was not admitted by a lab
+  manifest.
+
+Team 1's `TestTheCommittedPatch` pins the defect: it requires exactly one
+patch, Demo 3's. Team 3's removal will fail it, and only it, as the P5 and
+P8 fixes failed the tests that pinned their defects. Team 3 may not change
+tests. As before, QA's commit then rules on the fix: it replaces that test,
+with a waiver tied to the finding, which the owner approves.
+
+What replaces it is already in place, beside it, and stricter about what a
+lab patch must be:
+- `TestEveryCommittedPatch` checks every patch the manifest lists: its file,
+  its hash, its labels and its image tags. It also requires that no file
+  lies in `deploy/lab/artex-patches/` that the manifest does not list, so
+  removing a patch from the manifest must remove its file too.
+- `TestTheDemo3Patch` checks Demo 3's patch while the manifest lists it.
+
+The removal tests use a copy of today's manifest as a fixture, so they keep
+running after the fix.

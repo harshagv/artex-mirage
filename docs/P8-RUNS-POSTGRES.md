@@ -3,7 +3,8 @@
 Design decision 2 in `docs/P8-ADVERSARIAL-PLAN.md` gives run logs the same
 treatment as the evidence and finding logs: additive tables, replicated and
 re-verified. No earlier phase had claimed that work, and P8c's report named
-the gap. P8d closes it, as schema version 3.
+the gap. P8d closes it, as schema version 3. (P9d's schema version 4 adds
+`removes_patch` to `finding_remediations`; see `docs/P9d-DEMO3.md`.)
 
 ```bash
 mirage-pg migrate

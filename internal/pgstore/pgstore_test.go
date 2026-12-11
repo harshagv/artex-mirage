@@ -433,7 +433,7 @@ func TestMigrateUpgradesAVersion1Database(t *testing.T) {
 		_ = rows.Scan(&v)
 		versions = append(versions, v)
 	}
-	if fmt.Sprint(versions) != "[1 2 3]" {
+	if fmt.Sprint(versions) != "[1 2 3 4]" {
 		t.Errorf("mirage_schema = %v", versions)
 	}
 	var target string
@@ -503,5 +503,66 @@ func TestViewsShowTargetsAndLabPatches(t *testing.T) {
 	var emuPatch *string
 	if err := db.QueryRow(ctx, `SELECT patch FROM finding_remediations WHERE finding_id <> $1`, id).Scan(&emuPatch); err != nil || emuPatch != nil {
 		t.Errorf("an emulator remediation has patch %v (%v)", emuPatch, err)
+	}
+}
+
+// A version-3 database is brought to version 4 by Migrate, and a removal's
+// record shows in finding_remediations as the patch it removes.
+func TestMigrateUpgradesAVersion3DatabaseAndShowsARemoval(t *testing.T) {
+	db, _ := freshDB(t)
+	v3, err := os.ReadFile("testdata/schema-v3.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(ctx, string(v3)); err != nil {
+		t.Fatalf("schema v3: %v", err)
+	}
+	if _, err := db.Exec(ctx, `SELECT removes_patch FROM finding_remediations`); err == nil {
+		t.Fatal("the version-3 view already has removes_patch; the fixture is not version 3")
+	}
+	dir := t.TempDir()
+	evPath, fPath := logs(t, dir, 0)
+	fs, err := finding.Open(fPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := fs.SubmitBy(finding.Actor{Role: teams.RoleResearch, AgentID: "research-1"}, finding.Opened{
+		Title: "B-scope-guardrail fails", Summary: "s", Severity: finding.SeverityMedium, Target: finding.TargetARTEXLab,
+		Component: "db/company_scope.go", Evidence: finding.EvidencePin{HeadSeq: 1, Head: strings.Repeat("c", 64)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mt := range []teams.MessageType{teams.MsgTestRequest, teams.MsgFindingValidated} {
+		if _, err := fs.AdvanceBy(id, finding.Actor{Role: teams.RoleQA, AgentID: "qa-1"}, mt, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fs.Remediate(id, finding.Actor{Role: teams.RoleRemediation, AgentID: "remediation-1"}, finding.Remediation{
+		Commit: strings.Repeat("e", 40), RootCause: "an introduced patch",
+		FilesChanged: []string{finding.LabManifestPath, finding.ARTEXPatchDir + "demo3-scope-guardrail.patch"},
+		ARTEXCommit:  strings.Repeat("c", 40), PatchSHA256: strings.Repeat("d", 64), RemovesPatch: "demo3-scope-guardrail",
+	}, ""); err != nil {
+		t.Fatal(err)
+	}
+	fs.Close()
+	syncBoth(t, db, evPath, fPath)
+
+	if err := Migrate(ctx, db); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	var v int
+	if err := db.QueryRow(ctx, `SELECT max(version) FROM mirage_schema`).Scan(&v); err != nil || v != 4 {
+		t.Errorf("schema version %d (%v)", v, err)
+	}
+	var removes, patch *string
+	if err := db.QueryRow(ctx, `SELECT removes_patch, patch FROM finding_remediations WHERE finding_id = $1`, id).Scan(&removes, &patch); err != nil {
+		t.Fatal(err)
+	}
+	if removes == nil || *removes != "demo3-scope-guardrail" || patch != nil {
+		t.Errorf("removes_patch %v, patch %v", removes, patch)
+	}
+	if _, err := Verify(ctx, db, Findings, fPath); err != nil {
+		t.Errorf("verify after the upgrade: %v", err)
 	}
 }

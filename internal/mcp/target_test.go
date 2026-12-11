@@ -126,3 +126,44 @@ func TestALabFindingIsFixedByAPatch(t *testing.T) {
 		t.Errorf("a lab patch: %s", text)
 	}
 }
+
+// A lab finding whose defect was an introduced patch is fixed by removing
+// it, over MCP as in the store.
+func TestALabFindingIsFixedByRemovingAPatch(t *testing.T) {
+	ts, _, tokens := newFindingServer(t)
+	research, qa, rem := tokens.of(t, teams.RoleResearch), tokens.of(t, teams.RoleQA), tokens.of(t, teams.RoleRemediation)
+	sid, _ := handshakeAs(t, ts, research)
+	text, isErr := callToolAs(t, ts, research, sid, "submit_finding", map[string]any{
+		"title": "B-scope-guardrail: a /0 company scope is accepted", "severity": "medium", "target": "artex-lab", "component": "db/company_scope.go",
+	})
+	if isErr {
+		t.Fatal(text)
+	}
+	var out struct {
+		FindingID string `json:"finding_id"`
+	}
+	_ = json.Unmarshal([]byte(text), &out)
+	for _, mt := range []string{"TEST_REQUEST", "FINDING_VALIDATED"} {
+		advanceVia(t, ts, sid, qa, out.FindingID, mt)
+	}
+	removal := func(files ...string) map[string]any {
+		return map[string]any{
+			"commit": strings.Repeat("b", 40), "files_changed": files, "root_cause": "an introduced patch",
+			"artex_commit": strings.Repeat("c", 40), "removes_patch": "demo3-scope-guardrail", "patch_sha256": strings.Repeat("d", 64),
+		}
+	}
+	text, isErr = callToolAs(t, ts, rem, sid, "advance_finding", map[string]any{
+		"finding_id": out.FindingID, "message": "REMEDIATION_SUBMITTED",
+		"remediation": removal("deploy/lab/manifest.json", "deploy/lab/artex-patches/demo3-scope-guardrail.patch", "scripts/lab.sh"),
+	})
+	if !isErr || !strings.Contains(text, "changes exactly") {
+		t.Errorf("a removal that changes more: %s", text)
+	}
+	text, isErr = callToolAs(t, ts, rem, sid, "advance_finding", map[string]any{
+		"finding_id": out.FindingID, "message": "REMEDIATION_SUBMITTED",
+		"remediation": removal("deploy/lab/manifest.json", "deploy/lab/artex-patches/demo3-scope-guardrail.patch"),
+	})
+	if isErr || !strings.Contains(text, `"VERIFICATION"`) {
+		t.Errorf("a removal: %s", text)
+	}
+}

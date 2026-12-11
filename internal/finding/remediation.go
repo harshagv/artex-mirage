@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -36,10 +37,29 @@ type Remediation struct {
 	ARTEXCommit string `json:"artex_commit,omitempty"`
 	Patch       string `json:"patch,omitempty"`
 	PatchSHA256 string `json:"patch_sha256,omitempty"`
+
+	// RemovesPatch is the other way a lab finding is fixed (P9d, Demo 3):
+	// its defect was deliberately introduced into the lab build by one of
+	// the lab manifest's artex_patches, and the fix removes that patch. It
+	// names the patch; PatchSHA256 is then the removed file's hash, and
+	// the commit changes exactly that file and the manifest, nothing else.
+	// It is last, and omitted when empty, so older records encode as they
+	// were written.
+	RemovesPatch string `json:"removes_patch,omitempty"`
 }
 
 // LabPatchDir is where lab patches live in this repository.
 const LabPatchDir = "lab/patches/"
+
+// The lab manifest, and the directory of the patches it introduces into the
+// lab build (internal/labmanifest).
+const (
+	LabManifestPath = "deploy/lab/manifest.json"
+	ARTEXPatchDir   = "deploy/lab/artex-patches/"
+)
+
+// patchName is an artex_patches name, as internal/labmanifest takes it.
+var patchName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -76,11 +96,14 @@ func (r Remediation) ValidateFor(target Target, component string) error {
 	}
 	switch target {
 	case TargetEmulator:
-		if r.ARTEXCommit != "" || r.Patch != "" || r.PatchSHA256 != "" {
-			return bad("artex_commit, patch and patch_sha256 are for ARTEX lab findings; an emulator finding is fixed in this repository's code")
+		if r.ARTEXCommit != "" || r.Patch != "" || r.PatchSHA256 != "" || r.RemovesPatch != "" {
+			return bad("artex_commit, patch, patch_sha256 and removes_patch are for ARTEX lab findings; an emulator finding is fixed in this repository's code")
 		}
 		return r.Validate(component)
 	case TargetARTEXLab:
+		if r.RemovesPatch != "" {
+			return r.validateRemoval()
+		}
 		if !commitPattern.MatchString(r.ARTEXCommit) {
 			return bad("artex_commit %q is not a full lowercase object name: a lab patch applies to one pinned ARTEX commit", r.ARTEXCommit)
 		}
@@ -104,6 +127,36 @@ func (r Remediation) ValidateFor(target Target, component string) error {
 		return r.validateText()
 	}
 	return bad("unknown target %q", target)
+}
+
+// validateRemoval checks a lab remediation that removes an introduced patch.
+// The commit is held to exactly two files: the patch, deleted, and the
+// manifest that listed it. The files are not checked for test paths: these
+// two are neither, and nothing else is allowed.
+func (r Remediation) validateRemoval() error {
+	bad := func(format string, a ...any) error {
+		return fmt.Errorf("%w: %s", ErrInvalidRemediation, fmt.Sprintf(format, a...))
+	}
+	switch {
+	case r.Patch != "":
+		return bad("patch and removes_patch are two kinds of lab fix: adding a patch under %s, or removing an introduced one", LabPatchDir)
+	case !patchName.MatchString(r.RemovesPatch) || len(r.RemovesPatch) > 64:
+		return bad("removes_patch %q is not a lab manifest patch name", r.RemovesPatch)
+	case !commitPattern.MatchString(r.ARTEXCommit):
+		return bad("artex_commit %q is not a full lowercase object name: the lab is pinned to one ARTEX commit", r.ARTEXCommit)
+	case !sha256Hex.MatchString(r.PatchSHA256):
+		return bad("patch_sha256 %q is not a lowercase SHA-256 hex digest", r.PatchSHA256)
+	case !commitPattern.MatchString(r.Commit):
+		return bad("commit %q is not a full lowercase object name (40 or 64 hex characters)", r.Commit)
+	}
+	want := []string{ARTEXPatchDir + r.RemovesPatch + ".patch", LabManifestPath}
+	got := append([]string(nil), r.FilesChanged...)
+	sort.Strings(want)
+	sort.Strings(got)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		return bad("files_changed is %v: removing patch %s changes exactly %s and %s", r.FilesChanged, r.RemovesPatch, want[0], want[1])
+	}
+	return r.validateText()
 }
 
 // Validate checks a remediation for an emulator finding against component.
