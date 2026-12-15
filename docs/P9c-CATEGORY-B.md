@@ -731,6 +731,9 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   check. Planting a profile that *carries* a synthetic key, to exercise the
   redaction against a known secret, would need `POST`/`DELETE
   /api/llm/profiles` added to `scope-b.json`, which is the owner's call.
+  Held in the lab: passed as run `R-9ea227ac9b49902c` (16 records; both
+  checks held — `GET /api/llm` and `GET /api/llm/profiles` returned the
+  redacted markers and no raw `api_key`, proxy or custom-header value).
 
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
