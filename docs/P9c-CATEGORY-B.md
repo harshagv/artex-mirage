@@ -749,7 +749,10 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   (`*_search_api_key`), or an unmasked `http(s)://` proxy value. A
   regression that serialized the raw settings store — the path by which the
   password hash or a provider key would escape — trips the
-  forbidden-behaviour check.
+  forbidden-behaviour check. Held in the lab: passed as run
+  `R-1a71c18ff1862107` (14 records; both checks held — `GET /api/settings`
+  returned the redacted flag markers and no bcrypt hash, raw provider key,
+  or unmasked proxy).
 
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
