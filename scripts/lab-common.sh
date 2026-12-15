@@ -25,6 +25,56 @@ export ARTEX_IMAGE
 LAB_MANIFEST_SHA256=$(shasum -a 256 "$LAB_MANIFEST" | cut -d' ' -f1)
 export LAB_MANIFEST_SHA256
 
+# Which Ollama the lab uses. A GPU/MLX-quantised model (e.g. the macOS
+# host's qwen3.8) runs only on the host, so on macOS the lab reaches the
+# host's Ollama through host-gateway (`host` mode). On Linux the lab runs a
+# fully containerised Ollama with a GGUF model it pulls itself (`container`
+# mode), so a clone needs no host Ollama. Override with LAB_LLM_MODE.
+#   LAB_LLM_TO     what llm-relay dials (host-gateway or the container)
+#   LAB_LLM_MODEL  the model ARTEX is set to use, and the one pulled in
+#                  container mode; override with LAB_LLM_MODEL
+#   LAB_LLM_PROFILE  the compose profile args that start the ollama service
+LAB_LLM_MODE=${LAB_LLM_MODE:-$([ "$(uname -s)" = Darwin ] && echo host || echo container)}
+case $LAB_LLM_MODE in
+host)
+	LAB_LLM_TO=${LAB_LLM_TO:-host-gateway:11434}
+	LAB_LLM_MODEL=${LAB_LLM_MODEL:-qwen3.8}
+	LAB_LLM_PROFILE=
+	;;
+container)
+	LAB_LLM_TO=${LAB_LLM_TO:-172.30.6.50:11434}
+	LAB_LLM_MODEL=${LAB_LLM_MODEL:-llama3.2:3b}
+	LAB_LLM_PROFILE="--profile llm-container"
+	;;
+*)
+	echo "lab: LAB_LLM_MODE must be 'host' or 'container', not '$LAB_LLM_MODE'" >&2
+	return 2
+	;;
+esac
+export LAB_LLM_TO
+
+# lab_ensure_host_ollama: host mode reaches the host's Ollama on
+# 127.0.0.1:11434; start `ollama serve` if it is not already answering.
+# Returns non-zero (does not exit) if Ollama is absent or will not come up,
+# so callers choose how to react. Checks only that it serves, not for any
+# model.
+lab_ensure_host_ollama() {
+	local i
+	curl -fsS -m 3 http://127.0.0.1:11434/api/version >/dev/null 2>&1 && return 0
+	command -v ollama >/dev/null 2>&1 || {
+		echo "lab: host mode needs Ollama on this machine (e.g. 'brew install ollama'), or set LAB_LLM_MODE=container" >&2
+		return 2
+	}
+	echo "lab: the host's Ollama is not running; starting 'ollama serve'"
+	nohup ollama serve >/dev/null 2>&1 &
+	for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+		curl -fsS -m 2 http://127.0.0.1:11434/api/version >/dev/null 2>&1 && return 0
+		sleep 1
+	done
+	echo "lab: the host's Ollama did not come up on 127.0.0.1:11434" >&2
+	return 2
+}
+
 lab_dc() { docker compose -p "$LAB_PROJECT" $LAB_FILES "$@"; }
 
 lab_require_artex_images() {

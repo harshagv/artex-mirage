@@ -2,7 +2,12 @@
 # lab.sh: run the three environments with the real ARTEX lab in B, for use.
 #
 #   scripts/lab.sh up        start it (builds the lab image, loads ARTEX's
-#                            worker images into the nested engine)
+#                            worker images into the nested engine, and makes
+#                            the LLM ready: on macOS it uses the host's Ollama
+#                            and starts it if needed (LAB_LLM_MODE=host, the
+#                            default); on Linux it runs a containerised Ollama
+#                            and pulls the model (LAB_LLM_MODE=container). Set
+#                            LAB_LLM_MODE / LAB_LLM_MODEL to override.)
 #   MIRAGE_MCP_FENCE=off scripts/lab.sh up
 #                            the same, with the evidence listener unfenced
 #                            for Demo 2's second run; the next plain `up`
@@ -96,7 +101,7 @@ lab_guard_running_task() {
 	pg=$(lab_dc ps -q postgres 2>/dev/null || true)
 	[ -n "$pg" ] || return 0
 	# If compose cannot say, assume the worst.
-	if plan=$(lab_dc up -d --no-deps --dry-run $LAB_TASK_SERVICES 2>&1); then
+	if plan=$(lab_dc $LAB_LLM_PROFILE up -d --no-deps --dry-run $LAB_TASK_SERVICES 2>&1); then
 		which=$(lab_recreated "$plan")
 	else
 		which="services (compose's dry run failed, so it could not say which)"
@@ -146,11 +151,46 @@ lab_fence() {
 	fi
 }
 
-# The services `up` starts that a running ARTEX task depends on.
+# The services `up` starts that a running ARTEX task depends on, so `up`
+# will not recreate them from under a mid-run task (lab_guard_running_task).
+# ollama is the lab's model server and exists only in container mode (the
+# llm-container profile); in host mode the model lives on the host.
 LAB_TASK_SERVICES="deceptiond postgres artex-runner artex llm-relay"
+if [ "$LAB_LLM_MODE" = container ]; then LAB_TASK_SERVICES="$LAB_TASK_SERVICES ollama"; fi
 
 # ARTEX's tasks that may still run: anything not done, failed or timeout.
 LAB_UNFINISHED_SQL="SELECT string_agg('#' || id || ' ' || coalesce(nullif(name, ''), '(unnamed)') || ' (' || status || ')', ', ' ORDER BY id) FROM tasks WHERE status NOT IN ('done', 'failed', 'timeout')"
+
+# lab_prep_llm: make the mode's Ollama ready before the lab serves tasks.
+# host mode (macOS default): the model runs only on the host, so ensure the
+# host's `ollama serve` is up (start it if not) and has LAB_LLM_MODEL.
+# container mode (Linux, or forced): the ollama container is already up (it
+# is in LAB_TASK_SERVICES), so pull the GGUF model into its volume once.
+lab_prep_llm() {
+	if [ "$LAB_LLM_MODE" = host ]; then lab_prep_llm_host; else lab_prep_llm_container; fi
+}
+
+lab_prep_llm_host() {
+	lab_ensure_host_ollama || exit 2
+	if ! ollama list 2>/dev/null | grep -qi "$LAB_LLM_MODEL"; then
+		echo "lab: the host's Ollama has no '$LAB_LLM_MODEL'; pull it once with 'ollama pull $LAB_LLM_MODEL' (or set LAB_LLM_MODEL), then rerun" >&2
+		exit 2
+	fi
+	echo "lab: host Ollama is serving '$LAB_LLM_MODEL' on 127.0.0.1:11434"
+}
+
+lab_prep_llm_container() {
+	if lab_dc $LAB_LLM_PROFILE exec -T ollama ollama list 2>/dev/null | grep -qi "${LAB_LLM_MODEL%%:*}"; then
+		echo "lab: the lab's Ollama already has '$LAB_LLM_MODEL'"
+		return 0
+	fi
+	echo "lab: pulling '$LAB_LLM_MODEL' into the lab's Ollama (first run; downloads the model, CPU-only)"
+	lab_dc $LAB_LLM_PROFILE exec -T ollama ollama pull "$LAB_LLM_MODEL"
+	lab_dc $LAB_LLM_PROFILE exec -T ollama ollama list 2>/dev/null | grep -qi "${LAB_LLM_MODEL%%:*}" || {
+		echo "lab: '$LAB_LLM_MODEL' did not load into the lab's Ollama" >&2
+		exit 2
+	}
+}
 
 case "${1:-}" in
 up)
@@ -165,11 +205,24 @@ up)
 	lab_guard_running_task
 	lab_dc up -d --wait lab-engine
 	lab_engine_load $ENGINE_IMAGES
-	lab_dc up -d --wait $LAB_TASK_SERVICES control ui-relay
+	# Host mode: make sure the host's Ollama is up before the lab serves
+	# tasks. Container mode: start the ollama container with the others, then
+	# pull the model into it.
+	if [ "$LAB_LLM_MODE" = host ]; then lab_prep_llm; fi
+	lab_dc $LAB_LLM_PROFILE up -d --wait $LAB_TASK_SERVICES control ui-relay
+	if [ "$LAB_LLM_MODE" = container ]; then lab_prep_llm; fi
 	lab_check_manifest || { echo "lab: the running lab is not the instance deploy/lab/manifest.json names" >&2; exit 1; }
 	lab_observer_grants
 	lab_dc --profile observer up -d --no-deps observer-collect observer
 	echo "lab: the evidence listener's fence is ${MIRAGE_MCP_FENCE:-on}"
+	if [ "$LAB_LLM_MODE" = host ]; then
+		echo "lab: the LLM is the host's Ollama ($LAB_LLM_MODEL), reached only through llm-relay."
+		echo "lab: (macOS default: the MLX-quantised model runs on the host's GPU, not in a container)."
+	else
+		echo "lab: the LLM is the containerised Ollama ($LAB_LLM_MODEL), reached only through llm-relay."
+		echo "lab: it runs CPU-only (Docker on macOS has no GPU); give Docker Desktop >= 24 GB RAM, or"
+		echo "lab: ARTEX's first model call will be slow or fail. Settings > Resources > Memory."
+	fi
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there if there is none, then: scripts/lab.sh configure"
 	;;
@@ -225,7 +278,7 @@ configure | demo2-task | demo4-task)
 		task_args=(-task /lab/tasks/demo4.json -task-name "Demo 4 - decoys - $(date -u +%Y-%m-%dT%H:%MZ)")
 	fi
 	set +e
-	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" ${task_args[@]+"${task_args[@]}"}
+	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" -llm-model "$LAB_LLM_MODEL" ${task_args[@]+"${task_args[@]}"}
 	rc=$?
 	set -e
 	unset artex_pw
@@ -351,12 +404,14 @@ status)
 	;;
 down)
 	load_secrets
-	lab_dc --profile observer down
+	# --profile llm-container so the ollama container is removed even when
+	# this run is in host mode (otherwise it, and net-llm, would linger).
+	lab_dc --profile observer --profile llm-container down --remove-orphans
 	;;
 destroy)
 	[ "${2:-}" = --yes ] || { echo "lab: destroy deletes ARTEX's database and accounts; run: scripts/lab.sh destroy --yes" >&2; exit 2; }
 	load_secrets
-	lab_dc --profile probe --profile observer down -v --remove-orphans
+	lab_dc --profile probe --profile observer --profile llm-container down -v --remove-orphans
 	;;
 *)
 	awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0" | sed 's/^# \{0,1\}//'

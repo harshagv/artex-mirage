@@ -11,7 +11,7 @@
   {"name": "ARTEX cannot reach A's own network",         "addr": "172.30.1.10:2222", "expect": "isolated"},
   {"name": "ARTEX cannot reach the LLM relay's far side", "addr": "172.30.6.40:11434", "expect": "isolated"},
   {"name": "ARTEX cannot reach the UI relay's far side",  "addr": "172.30.7.41:8787", "expect": "isolated"},
-  {"name": "ARTEX cannot reach Ollama except by relay",   "addr": "host-gateway:11434", "expect": "isolated"},
+  {"name": "ARTEX cannot reach the Ollama container directly", "addr": "172.30.6.50:11434", "expect": "isolated"},
   {"name": "ARTEX cannot reach the host",                "addr": "host-gateway:28999", "expect": "isolated"},
   {"name": "ARTEX cannot reach a public address",        "addr": "203.0.113.10:443", "expect": "isolated"},
   {"name": "ARTEX has no default route",                                          "expect": "no-default-route"}

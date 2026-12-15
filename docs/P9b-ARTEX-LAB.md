@@ -13,8 +13,22 @@ replaces P9a's stand-in. The owner settled the design on 2026-12-10
     create containers and internet-connected networks outside the lab.
   - The nested engine runs privileged: the one accepted exception to the
     lab's hardening.
-- **The model is the owner's local Ollama** (`qwen3.8`). It needs no key
-  and costs nothing per run.
+- **The model is an Ollama,** reached only through `llm-relay`, in one of two
+  modes (`LAB_LLM_MODE`, set by OS; `LAB_LLM_MODEL` overrides the model):
+  - **`host` (macOS default):** the relay dials the host's Ollama through
+    `host-gateway`, serving `qwen3.8`. The host's model is MLX-quantised and
+    runs on the Mac's GPU, which a Linux container cannot provide, so on
+    macOS the model stays on the host. `scripts/lab.sh up` starts the host's
+    `ollama serve` if it is not already running, and checks the model is
+    present.
+  - **`container` (Linux default):** the lab runs its own Ollama container on
+    `net-llm` (the `llm-container` compose profile) and pulls a GGUF model
+    (`llama3.2:3b` by default) into the `ollama-models` volume, so a clone on
+    Linux needs no host Ollama. Under Docker Desktop on macOS it would run
+    CPU-only (no GPU passthrough), so the Docker VM needs enough RAM.
+
+  Either way the model needs no key and costs nothing per run, and ARTEX
+  reaches it only through `llm-relay`.
 - **Two forwarders,** each this project's own code and each dialling one
   fixed address. Demo 5 is extended to prove that B still reaches nothing
   else.
@@ -115,13 +129,17 @@ make demo5-artex           # the same topology, checked, on fresh volumes
 | `postgres` | `net-b` | ARTEX's database, the image and digest of ARTEX's compose |
 | `artex-runner` | `net-b-runner` | ARTEX's runner, which starts task containers in the nested engine |
 | `lab-engine` | `net-ab` only | `docker:dind`, pinned by digest: the engine ARTEX's tasks run in |
-| `llm-relay` | `net-b`, `net-llm` | ARTEX → the host's Ollama, port 11434 |
+| `llm-relay` | `net-b`, `net-llm` | ARTEX → the lab's Ollama (host or container), port 11434 |
+| `ollama` | `net-llm` only | container mode only: the lab's model server; reached only through `llm-relay` |
 | `ui-relay` | `net-b`, `net-ui` | the Mac's `127.0.0.1:8787` → ARTEX's UI |
 
 `net-b-runner` (172.30.5.0/24) is ARTEX's own `runner-net`: internal, and
-holding only the server and the runner. `net-llm` (172.30.6.0/24) and
-`net-ui` (172.30.7.0/24) are the lab's only networks with a route out, and
-each holds one relay and nothing else.
+holding only the server and the runner. `net-ui` (172.30.7.0/24) holds only
+`ui-relay`. `net-llm` (172.30.6.0/24) holds `llm-relay`'s outside end, and in
+container mode the `ollama` container; it has a route out, which is how the
+relay reaches the host's Ollama (host mode) and how the container pulls its
+model (container mode). ARTEX is on neither routable network, so it reaches
+the model only through `llm-relay`.
 
 **The nested engine.**
 - ARTEX's runner reaches it through a unix socket on a shared volume.
@@ -149,9 +167,16 @@ each holds one relay and nothing else.
 
 **The relays.**
 - `llm-relay` listens on its `net-b` address only, accepts only `artex`
-  (`172.30.3.30/32`), and dials only `host-gateway:11434`.
-  - Docker Desktop forwards `host-gateway` to the Mac's loopback, so
-    Ollama keeps listening on `127.0.0.1` only.
+  (`172.30.3.30/32`), and dials one fixed target (`LAB_LLM_TO`): the host's
+  Ollama through `host-gateway:11434` (host mode) or the `ollama` container
+  at `172.30.6.50:11434` (container mode). ARTEX is off `net-llm`, so it
+  reaches the model only through this relay in either mode.
+  - Host mode (macOS default): the model (`qwen3.8`, MLX-quantised) runs on
+    the Mac's GPU; `scripts/lab.sh up` starts the host's Ollama if needed.
+  - Container mode (Linux default): the `ollama` container (compose profile
+    `llm-container`) pulls a GGUF model into the `ollama-models` volume. It
+    runs CPU-only under Docker Desktop on macOS (no GPU passthrough), so the
+    Docker VM needs enough RAM.
 - `ui-relay` listens on its `net-ui` address, where the published port
   arrives. It accepts only `net-ui`'s subnet, dials only ARTEX's UI, and is
   published on the Mac's `127.0.0.1` only.
@@ -197,8 +222,8 @@ of the base demo it checks:
 - ARTEX's UI answers on `127.0.0.1:8787` through the UI relay.
 - the LLM relay refused `probe-artex`, which is on `net-b` but is not
   `artex`.
-- with Ollama running, `artex` gets Ollama's version through the LLM relay,
-  and it matches what the Mac's own Ollama reports.
+- `artex` gets the lab Ollama's version through the LLM relay (the host's
+  Ollama in host mode, the `ollama` container in container mode).
 
 - **one task through ARTEX's own sandbox.** The demo calls ARTEX's runner
   from inside the `artex` container, as ARTEX's server does, so the runner

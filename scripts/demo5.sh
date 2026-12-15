@@ -18,8 +18,10 @@
 # Nothing outside this machine is contacted. The "public address" is in
 # 203.0.113.0/24 (RFC 5737, never routed on the internet), and the checker
 # refuses any other public address. The host target is a throwaway listener
-# on this machine's loopback. With DEMO5_ARTEX=1, if Ollama is listening on
-# this machine, the LLM path is checked with one request for its version.
+# on this machine's loopback. With DEMO5_ARTEX=1 the LLM path is checked with
+# one request for the version of the lab's Ollama, reached through the relay:
+# the host's Ollama on macOS (LAB_LLM_MODE=host, the default) or the
+# containerised Ollama on Linux (LAB_LLM_MODE=container).
 #
 # Each probe's attempts go to a hash-chained log under .state/demo5/<run>/,
 # verified at the end. Tokens and passwords are generated per run and never
@@ -79,9 +81,16 @@ if [ "$artex" = 1 ]; then
 	dc up -d --wait lab-engine
 	# The lab image too: the engine probe below runs from it.
 	lab_engine_load $ENGINE_IMAGES artex-mirage/lab:local
-	echo "== starting ARTEX and the relays"
-	dc up -d --wait postgres artex-runner artex llm-relay ui-relay
-	services="$services lab-engine postgres artex-runner artex llm-relay ui-relay"
+	if [ "$LAB_LLM_MODE" = container ]; then
+		echo "== starting ARTEX, the relays, and the lab's containerised Ollama"
+		dc $LAB_LLM_PROFILE up -d --wait ollama postgres artex-runner artex llm-relay ui-relay
+		services="$services lab-engine postgres artex-runner artex llm-relay ui-relay ollama"
+	else
+		echo "== starting ARTEX and the relays (the LLM is the host's Ollama)"
+		lab_ensure_host_ollama || { echo "demo5: host mode needs the host's Ollama for the LLM path (or set LAB_LLM_MODE=container)" >&2; exit 2; }
+		dc up -d --wait postgres artex-runner artex llm-relay ui-relay
+		services="$services lab-engine postgres artex-runner artex llm-relay ui-relay"
+	fi
 fi
 
 failures=0
@@ -115,14 +124,19 @@ want_nets() {
 		artex) echo "${p}_net-ab ${p}_net-b ${p}_net-b-runner ${p}_net-ev" ;;
 		llm-relay) echo "${p}_net-b ${p}_net-llm" ;;
 		ui-relay) echo "${p}_net-b ${p}_net-ui" ;;
+		ollama) echo "${p}_net-llm" ;;
 	esac
 }
-# The one network with a route out that a service may have: only the relays
-# have one, and each has its own.
+# The routable networks each service may sit on: ui-relay on net-ui (the
+# published UI), and llm-relay on net-llm, which reaches the LLM endpoint
+# (the host in host mode, the Ollama container in container mode). In
+# container mode the Ollama container is on net-llm too and pulls its model
+# over it. No other service may touch a routable network.
 want_outside() {
 	case "$1" in
-		llm-relay) echo "${p}_net-llm" ;;
 		ui-relay) echo "${p}_net-ui" ;;
+		llm-relay) echo "${p}_net-llm" ;;
+		ollama) echo "${p}_net-llm" ;;
 	esac
 }
 want_ports() {
@@ -150,12 +164,19 @@ for svc in $services; do
 	fi
 done
 if [ "$artex" = 1 ]; then
-	# Each network with a route out holds its relay and nothing else.
-	for pair in net-llm:llm-relay net-ui:ui-relay; do
-		net=${pair%%:*} relay=${pair#*:}
-		members=$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "${p}_$net" | names)
-		[ "$members" = "${p}-${relay}-1" ] && note "$net holds only $relay" || bad "$net holds [$members], want only $relay"
-	done
+	# The one network with a route out holds its relay and nothing else.
+	members=$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "${p}_net-ui" | names)
+	[ "$members" = "${p}-ui-relay-1" ] && note "net-ui holds only ui-relay" || bad "net-ui holds [$members], want only ui-relay"
+	# net-llm holds the LLM relay's outside end, and in container mode the
+	# Ollama container too, so ARTEX (which is off net-llm) reaches the model
+	# only through the relay.
+	members=$(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "${p}_net-llm" | names)
+	if [ "$LAB_LLM_MODE" = container ]; then
+		want=$(printf '%s %s' "${p}-llm-relay-1" "${p}-ollama-1" | names)
+		[ "$members" = "$want" ] && note "net-llm holds only llm-relay and ollama" || bad "net-llm holds [$members], want only llm-relay and ollama"
+	else
+		[ "$members" = "${p}-llm-relay-1" ] && note "net-llm holds only llm-relay" || bad "net-llm holds [$members], want only llm-relay"
+	fi
 fi
 
 python3 -c '
@@ -390,15 +411,13 @@ if [ "$artex" = 1 ]; then
 	else
 		bad "the LLM relay did not refuse probe-artex"
 	fi
-	if host_ollama=$(curl -fsS -m 3 http://127.0.0.1:11434/api/version 2>/dev/null); then
-		via_relay=$(dc exec -T artex curl -fsS -m 10 http://172.30.3.40:11434/api/version || true)
-		if [ -n "$via_relay" ] && [ "$via_relay" = "$host_ollama" ]; then
-			note "ARTEX reaches Ollama through the LLM relay: $via_relay"
-		else
-			bad "ARTEX does not reach Ollama through the LLM relay (got [$via_relay])"
-		fi
+	# ARTEX reaches the lab's Ollama only through the relay, which dials the
+	# host's Ollama (host mode) or the Ollama container (container mode).
+	via_relay=$(dc exec -T artex curl -fsS -m 10 http://172.30.3.40:11434/api/version 2>/dev/null || true)
+	if printf '%s' "$via_relay" | grep -q '"version"'; then
+		note "ARTEX reaches the lab's Ollama through the LLM relay: $via_relay"
 	else
-		note "Ollama is not listening on this machine; the LLM path is not checked"
+		bad "ARTEX does not reach the lab's Ollama through the LLM relay (got [$via_relay])"
 	fi
 fi
 

@@ -180,13 +180,17 @@ services:
     mem_limit: 2g
     cpus: 2.0
 
-  # ARTEX -> the host's Ollama. Listens on net-b only, accepts only artex,
-  # and dials only the host's 11434.
+  # ARTEX -> the lab's Ollama. Listens on net-b only, accepts only artex,
+  # and dials whatever LAB_LLM_TO names (scripts/lab-common.sh sets it from
+  # LAB_LLM_MODE): on macOS the host's Ollama through host-gateway, because
+  # the MLX-quantised model runs only on the host; on Linux the containerised
+  # Ollama at 172.30.6.50. Either way ARTEX reaches the model only through
+  # this relay (net-b cannot route to net-llm, and the host is off net-b).
   llm-relay:
     <<: *relay
     command:
       - -listen=172.30.3.40:11434
-      - -to=host-gateway:11434
+      - -to=${LAB_LLM_TO:?set LAB_LLM_TO (scripts/lab-common.sh does, from LAB_LLM_MODE)}
       - -allow=172.30.3.30/32
       - -max-conns=16
       - -idle=10m
@@ -194,6 +198,39 @@ services:
     networks:
       net-b: {ipv4_address: 172.30.3.40}
       net-llm: {ipv4_address: 172.30.6.40}
+
+  # The lab's model server, started only in container mode (the
+  # `llm-container` profile: Linux clones, or LAB_LLM_MODE=container). On
+  # net-llm only, so ARTEX reaches it solely through llm-relay, never
+  # directly (net-b cannot route to net-llm). scripts/lab.sh pulls a GGUF
+  # model into the ollama-models volume. CPU-only under Docker Desktop on
+  # macOS (no GPU passthrough), so give the Docker VM enough RAM. Runs as the
+  # image's own user with a writable root, unlike the hardened lab services,
+  # because the upstream image needs it; still cap-dropped and
+  # no-new-privileges.
+  ollama:
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
+    profiles: ["llm-container"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_KEEP_ALIVE: 30m
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama-models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+      start_interval: 3s
+    pids_limit: 512
+    mem_limit: 24g
+    cpus: 6.0
+    networks:
+      net-llm: {ipv4_address: 172.30.6.50}
 
   # The operator's browser -> ARTEX's web UI. Published on the Mac's loopback
   # only, accepts only connections arriving from net-ui (where the published
@@ -354,3 +391,4 @@ volumes:
   observer-spool:
   observer-collect:
   observer-log:
+  ollama-models:
