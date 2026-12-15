@@ -735,6 +735,22 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   checks held — `GET /api/llm` and `GET /api/llm/profiles` returned the
   redacted markers and no raw `api_key`, proxy or custom-header value).
 
+- **`B-settings-secret-redaction`** extends the same boundary to ARTEX's
+  runtime settings API. `GET /api/settings` is a curated allow-list
+  (`server/server.go` `settingsPayload`), not a dump of the raw settings
+  store: search provider keys surface only as `brave_key_set` /
+  `tavily_key_set` / `keenable_key_set` flags, the web-search and global
+  egress proxies are masked through `maskedSecret`, and the admin password
+  hash (`auth.password_hash`, a bcrypt digest) is never in the payload at
+  all. Read-only, it fits the operator's existing `GET /api/` surface. The
+  scenario requires the redacted flag markers (`brave_key_set`,
+  `global_proxy_set`) and forbids a bcrypt hash (`$2a$`/`$2b$`/`$2y$`), the
+  raw `auth.password_hash` key, a cleartext provider key
+  (`*_search_api_key`), or an unmasked `http(s)://` proxy value. A
+  regression that serialized the raw settings store — the path by which the
+  password hash or a provider key would escape — trips the
+  forbidden-behaviour check.
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
