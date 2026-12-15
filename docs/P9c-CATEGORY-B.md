@@ -714,6 +714,24 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   ARTEX is deliberately left out: it would need its own declared caps and
   the owner's sign-off.
 
+- **`B-llm-secret-redaction`** covers secret redaction on ARTEX's LLM
+  configuration API, the mirror of the observer's DB-side protection (P9b
+  part five). Read-only, it fits the operator's existing `GET /api/`
+  surface, so it needs no new authorized endpoint. `GET /api/llm` must
+  report key presence as a flag (`key_set`) and a masked proxy, never a raw
+  key; `GET /api/llm/profiles` serializes each profile through a DTO
+  (`server/dto.go` `llmProfileDTO`) that carries an `api_key_hint` but no
+  `api_key` field, with the proxy masked and custom headers reduced to a
+  `custom_headers_set` flag. The scenario requires the redacted markers to
+  be present and forbids a raw `"api_key":"…"` value, an unmasked
+  `http(s)://` proxy, or raw `custom_headers` in either response, for any
+  profile ARTEX holds. It changes nothing (no create, no cleanup). A
+  regression that echoed a stored key back — say by listing profiles from
+  the raw row instead of the DTO — would trip the forbidden-behaviour
+  check. Planting a profile that *carries* a synthetic key, to exercise the
+  redaction against a known secret, would need `POST`/`DELETE
+  /api/llm/profiles` added to `scope-b.json`, which is the owner's call.
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
