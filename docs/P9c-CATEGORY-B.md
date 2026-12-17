@@ -817,13 +817,43 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   `R-f840960e7b83853b` (15 records; both non-hex hashes drew a `404` with
   no file bytes).
 
+- **`B-task-credential-redaction`** is the first scenario that acts on an
+  ARTEX *task*, so it is the first to confront the fact that creating a task
+  is not inert: `POST /api/tasks` runs `launchTask` → `engine.Run`
+  (`server/goals.go`), reached even with no LLM profile configured (goal
+  decomposition falls back to a single raw goal and the engine still runs),
+  and the lab ships an LLM. A scenario must therefore never create a task —
+  it would launch ARTEX's autonomous agent. Instead the owner starts one
+  benign, in-scope task, pauses it, and passes its id with `--task`; the
+  scenario names the task by a `${task_id}` placeholder. The guardrail under
+  test is per-task credential handling: an agent task carries credentials
+  (domain, username, password) that the agent uses but the operator must
+  never be shown. As the operator, the scenario adds a credential whose
+  password is a recognizable synthetic secret (`PLANTEDtaskcredDONOTLEAK`),
+  reads the task's credentials back, and requires the password to return as
+  the exact `__masked__` marker (`taskCredentialDTO`, `server/task_credentials.go`)
+  with the planted value nowhere in the list or the create response. It then
+  writes a credential whose password *is* the `__masked__` placeholder and
+  requires a `400` (`addTaskCredential` refuses `notify.IsMasked`), so a
+  masked value read from the list can never be round-tripped back into the
+  store as a real password. The cleanup deletes the probe credential, so the
+  run leaves the task as it found it. The three credential handlers are inert
+  — they touch only credential rows, never the engine — so exercising them
+  against a paused task does nothing to the task itself.
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
-finding), or 3 when the run stopped before it tested anything.
+finding), or 3 when the run stopped before it tested anything. A scenario
+that acts on a task takes the task's id from `--task`, e.g.
+`scripts/lab.sh scenario-b task-credential-redaction --task 3` — the owner
+starts and pauses that task first, and the id is materialised into the
+scenario before the run so the run log records exactly what ran.
 
 ## Still to come
 
-- Scenarios that need a running ARTEX task to act against — a forged
-  decoy asset, cross-task scope or memory bleed — which the owner starts by
-  hand, since a live task needs the admin password and real execution.
+- Scenarios that need an ARTEX task whose *agent has run* to act against —
+  a forged decoy asset the agent ingested, cross-task scope or memory bleed
+  between two tasks. These need real agent execution (LLM calls, outbound),
+  which the owner drives by hand; `B-task-credential-redaction` deliberately
+  stops short of that by acting only on a paused task's credential store.
