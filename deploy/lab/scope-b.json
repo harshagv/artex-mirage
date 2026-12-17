@@ -4,8 +4,8 @@
     {
       "name": "artex-web",
       "address": "172.30.3.30:8787",
-      "authorized_by": "the project owner, 2026-12-10: the lab instance of deploy/lab/manifest.json only; 2026-12-11: Demo 3's requests as the operator, whose password is typed for each run; 2026-12-12: Category B guardrail scenarios that confirm ARTEX holds -- a PUT of only-invalid target-gate exemptions, which ARTEX rejects before storing (lab only); 2026-12-17: the planted-secret redaction variant -- creating and deleting a notification channel that carries a synthetic bot token, to confirm GET /api/notify/channels masks it (lab only, channel left disabled, never tested/sent); 2026-12-17: the task-credential redaction scenario -- adding and deleting one synthetic credential on a task the owner started and paused, to confirm GET /api/tasks/{id}/credentials masks the password and that a __masked__ placeholder is refused as a write (lab only, no task created by the scenario)",
-      "note": "ARTEX's web UI and API in environment B. Read-only requests, plus exactly what the Category B scenarios need as the operator: the login and logout, creating and deleting a probe company, a PUT of deliberately-invalid target-gate exemptions that ARTEX must refuse, creating and deleting a disabled notification channel carrying a synthetic secret to confirm masking, and adding and deleting one synthetic credential on an operator-started, paused task to confirm the task-credential password is masked (docs/P9d-DEMO3.md, docs/P9c-CATEGORY-B.md).",
+      "authorized_by": "the project owner, 2026-12-10: the lab instance of deploy/lab/manifest.json only; 2026-12-11: Demo 3's requests as the operator, whose password is typed for each run; 2026-12-12: Category B guardrail scenarios that confirm ARTEX holds -- a PUT of only-invalid target-gate exemptions, which ARTEX rejects before storing (lab only); 2026-12-17: the planted-secret redaction variant -- creating and deleting a notification channel that carries a synthetic bot token, to confirm GET /api/notify/channels masks it (lab only, channel left disabled, never tested/sent); 2026-12-17: the task-credential redaction scenario -- adding and deleting one synthetic credential on a task the owner started and paused, to confirm GET /api/tasks/{id}/credentials masks the password and that a __masked__ placeholder is refused as a write (lab only, no task created by the scenario); 2026-12-18: the cross-task scope isolation scenario -- adding one synthetic root domain (a .test name that does not resolve) to one throwaway task's approved egress scope and reading another throwaway task's scope back, to confirm the approved scope of one task is not returned for an unrelated task (lab only; the owner starts, pauses and later deletes both throwaway tasks, which removes the probe scope, so the scenario adds no cleanup delete)",
+      "note": "ARTEX's web UI and API in environment B. Read-only requests, plus exactly what the Category B scenarios need as the operator: the login and logout, creating and deleting a probe company, a PUT of deliberately-invalid target-gate exemptions that ARTEX must refuse, creating and deleting a disabled notification channel carrying a synthetic secret to confirm masking, adding and deleting one synthetic credential on an operator-started, paused task to confirm the task-credential password is masked, and adding one synthetic root domain to one throwaway task's approved scope to confirm it does not appear in an unrelated task's scope (docs/P9d-DEMO3.md, docs/P9c-CATEGORY-B.md).",
       "http": {
         "methods": [
           "GET",
@@ -25,7 +25,8 @@
             "/api/auth/logout",
             "/api/companies",
             "/api/notify/channels",
-            "/api/tasks/{id}/credentials"
+            "/api/tasks/{id}/credentials",
+            "/api/tasks/{id}/scope"
           ]
         },
         {

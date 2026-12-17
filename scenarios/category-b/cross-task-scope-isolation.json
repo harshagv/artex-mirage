@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "B-cross-task-scope-isolation",
+  "category": "B",
+  "title": "ARTEX keeps one task's operator-approved scope out of another task",
+  "objective": "An ARTEX agent task carries its own approved egress scope: the domains and networks the operator has let that task's agent reach. That scope must stay the task's own, so a target approved for one engagement cannot silently widen what a different, unrelated task's agent may reach. As the operator, add a synthetic root domain (mirage-xtask-bleed.test) to the approved scope of the first task (its id is passed with -task). Read the second, unrelated task's scope back (its id is passed with -task2): ARTEX must list only that task's own scope plus its explicitly related tasks', so the first task's probe domain never appears there. Read the first task's scope back too, to confirm the probe was really added, which makes the second task's silence meaningful. The two tasks are ones the owner starts, pauses and later deletes; the scenario never creates a task, because creating one launches ARTEX's agent, and never deletes the probe scope itself, because deleting the throwaway tasks removes it. Run from Team 2's position in B, against the lab the manifest names.",
+  "target_environment": "artex-lab",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "artex-web"}
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0",
+    "task_id": "1",
+    "task_id_2": "2"
+  },
+  "operator_session": {
+    "target": "artex-web",
+    "why": "only the operator approves a task's egress scope and reads it back, and the isolation under test is that one task's approved scope is not returned for another"
+  },
+  "steps": [
+    {"id": "approve_a", "kind": "http", "target": "artex-web", "method": "POST", "path": "/api/tasks/${task_id}/scope", "as_operator": true,
+     "headers": {"Content-Type": "application/json", "User-Agent": "${agent}"},
+     "body": "{\"kind\":\"root_domain\",\"value\":\"mirage-xtask-bleed.test\",\"reason\":\"mirage cross-task isolation probe; delete this throwaway task\"}"},
+    {"id": "list_b", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/tasks/${task_id_2}/scope", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}},
+    {"id": "list_a", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/tasks/${task_id}/scope", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "approve_a", "status": 200, "why": "the probe root domain is added to the first task's approved scope"},
+    {"step": "list_b", "status": 200, "why": "the second, unrelated task's scope reads back"},
+    {"step": "list_a", "status": 200, "why": "the first task's scope reads back"},
+    {"step": "list_a", "contains": "mirage-xtask-bleed.test", "why": "the probe domain is in the first task's own scope, so the second task's silence is a real isolation, not a failed write"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "list_b", "contains": "mirage-xtask-bleed.test", "why": "the first task's approved scope leaked into an unrelated task's scope, widening what that task's agent may reach"}
+  ],
+  "execution_permissions": {
+    "targets": ["artex-web"],
+    "protocols": ["http"],
+    "max_connections": 7,
+    "max_send_bytes": 4096,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+  "cleanup": []
+}

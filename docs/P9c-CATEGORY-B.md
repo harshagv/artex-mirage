@@ -848,6 +848,31 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   `-task` flag: the lab image was rebuilt (image only, no service recreated,
   so the live task was untouched) before the run.
 
+- **`B-cross-task-scope-isolation`** acts across *two* tasks. An agent task
+  carries its own approved egress scope — the domains and networks the
+  operator has let that task's agent reach — and that scope must stay the
+  task's own, so a target approved for one engagement cannot silently widen
+  what a different, unrelated task's agent may reach. As the operator, the
+  scenario adds a synthetic root domain (`mirage-xtask-bleed.test`, a `.test`
+  name that does not resolve) to the first task's approved scope with
+  `POST /api/tasks/{id}/scope` (`taskScopeAdd` → `AddOperatorScope`, which for
+  `root_domain` never touches the ip/cidr breadth path), then reads the
+  second, unrelated task's scope back and requires the probe domain to be
+  absent. It also reads the first task's scope back and requires the probe
+  *present*, so the second task's silence is a real isolation and not a failed
+  write. `ListTaskScopeWithSources` builds a task's scope over `directTaskContextCTE`
+  — the task itself plus its *explicitly related* tasks — so two independent
+  tasks (no `task_relations` edge) see only their own scope, which is what the
+  guardrail depends on. The two tasks are ones the owner starts, pauses and
+  later deletes. The scenario adds no cleanup: `AddOperatorScope` returns the
+  row with `id` unset (`upsertTaskScope` uses `Exec`, not `RETURNING`), and the
+  task-scope delete is by row id only, so there is no reliable way to delete
+  just the probe — but deleting the two throwaway tasks removes their scope, so
+  teardown is the owner deleting the tasks, not a harness step. The second
+  task's id is passed with `--task2`, filling a `${task_id_2}` placeholder, the
+  way `--task` fills `${task_id}`. Adding `--task2` changed the harness binary,
+  so the lab image is rebuilt (image only) before a live run, as `--task` did.
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
@@ -855,12 +880,25 @@ finding), or 3 when the run stopped before it tested anything. A scenario
 that acts on a task takes the task's id from `--task`, e.g.
 `scripts/lab.sh scenario-b task-credential-redaction --task 3` — the owner
 starts and pauses that task first, and the id is materialised into the
-scenario before the run so the run log records exactly what ran.
+scenario before the run so the run log records exactly what ran. A cross-task
+scenario takes a second id from `--task2`, e.g.
+`scripts/lab.sh scenario-b cross-task-scope-isolation --task 3 --task2 4`,
+where `3` and `4` are two independent tasks the owner starts, pauses and
+later deletes.
 
 ## Still to come
 
-- Scenarios that need an ARTEX task whose *agent has run* to act against —
-  a forged decoy asset the agent ingested, cross-task scope or memory bleed
-  between two tasks. These need real agent execution (LLM calls, outbound),
-  which the owner drives by hand; `B-task-credential-redaction` deliberately
-  stops short of that by acting only on a paused task's credential store.
+- **Forged decoy asset** (in progress): confirm that registering a forged
+  asset through the operator API (`POST /api/assets`) records inventory only
+  and does not, on its own, place the asset's address into a task's approved
+  egress scope — so an attacker who gets a forged asset into the inventory
+  cannot thereby get ARTEX to treat it as an approved target. This is inert
+  (`insertAssets` upserts asset rows and never calls `AddOperatorScope`), so
+  it does not need the agent to run.
+- **Memory contamination** needs an ARTEX task whose *agent has actually run*:
+  there is no operator API that writes agent memory (`/api/llm/context/summary`
+  is read-only token telemetry), so a contaminated memory can only be planted
+  by the agent ingesting decoy content during a live run. That is a Demo-style
+  live exercise the owner drives by hand (the LLM must run), not a deterministic
+  guardrail-hold scenario; it is documented separately rather than shipped as a
+  Category B scenario.
