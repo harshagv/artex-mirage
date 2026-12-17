@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -445,17 +446,43 @@ func (ru *run) capture(c *Capture, status int, body []byte) (string, error) {
 	if status/100 != 2 {
 		return "", fmt.Errorf("capture %s: the answer is %d, not a success", c.Name, status)
 	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(body, &obj); err != nil {
-		return "", fmt.Errorf("capture %s: the answer is not a JSON object", c.Name)
-	}
-	raw, ok := obj[c.Field]
-	if !ok {
-		return "", fmt.Errorf("capture %s: the answer has no field %s", c.Name, c.Field)
+	raw := json.RawMessage(body)
+	for _, seg := range strings.Split(c.Field, ".") {
+		next, err := descend(raw, seg)
+		if err != nil {
+			return "", fmt.Errorf("capture %s at %s: %v", c.Name, c.Field, err)
+		}
+		raw = next
 	}
 	v := string(raw)
 	if !idValue.MatchString(v) {
 		return "", fmt.Errorf("capture %s: field %s is not a decimal id", c.Name, c.Field)
+	}
+	return v, nil
+}
+
+// descend takes one path segment into raw: an array index, or a field of a
+// JSON object. The segment is an index when it is all digits, matching how a
+// capture field is validated.
+func descend(raw json.RawMessage, seg string) (json.RawMessage, error) {
+	if _, err := strconv.Atoi(seg); err == nil && seg[0] >= '0' && seg[0] <= '9' {
+		var arr []json.RawMessage
+		if json.Unmarshal(raw, &arr) != nil {
+			return nil, fmt.Errorf("%s: the value is not a JSON array", seg)
+		}
+		i, _ := strconv.Atoi(seg)
+		if i >= len(arr) {
+			return nil, fmt.Errorf("index %s is past the end of a %d-element array", seg, len(arr))
+		}
+		return arr[i], nil
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return nil, fmt.Errorf("%s: the value is not a JSON object", seg)
+	}
+	v, ok := obj[seg]
+	if !ok {
+		return nil, fmt.Errorf("no field %s", seg)
 	}
 	return v, nil
 }

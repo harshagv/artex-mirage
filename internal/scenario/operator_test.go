@@ -463,7 +463,7 @@ func TestOperatorAndCaptureRules(t *testing.T) {
 			step(1, "target", "other")(m)
 		}, `as_operator against "other", but the operator session is on "artex-web"`},
 		{"capture name", step(0, "capture", map[string]any{"name": "Company", "field": "id"}), `capture name "Company"`},
-		{"capture field", step(0, "capture", map[string]any{"name": "company_id", "field": "a.b"}), `capture field "a.b"`},
+		{"capture field", step(0, "capture", map[string]any{"name": "company_id", "field": "a..b"}), `capture field "a..b"`},
 		{"capture twice", step(1, "capture", map[string]any{"name": "company_id", "field": "id"}), "capture company_id is taken twice"},
 		{"unknown capture", step(1, "path", "/api/companies/{{other}}"), "{{other}}, which no earlier step captures"},
 		{"part of a segment", step(1, "path", "/api/companies/x{{company_id}}"), "a captured id is a whole segment"},

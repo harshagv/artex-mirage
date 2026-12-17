@@ -192,6 +192,48 @@ func TestOverrideSyntheticData(t *testing.T) {
 	}
 }
 
+func TestValidFieldPath(t *testing.T) {
+	for _, f := range []string{"id", "results.0.id", "data.items.10.task_id", "0", "a_b.c1"} {
+		if !validFieldPath(f) {
+			t.Errorf("%q should be a valid field path", f)
+		}
+	}
+	for _, f := range []string{"", "a.b.", ".a", "a..b", "A", "a.B", "1a", "id-x", "a.01"} {
+		if validFieldPath(f) {
+			t.Errorf("%q should not be a valid field path", f)
+		}
+	}
+}
+
+func TestDescend(t *testing.T) {
+	body := json.RawMessage(`{"results":[{"id":7},{"id":9}],"id":42}`)
+	// A single field, and a nested path through an array, both reach the id.
+	for field, want := range map[string]string{"id": "42", "results.0.id": "7", "results.1.id": "9"} {
+		raw := body
+		for _, seg := range strings.Split(field, ".") {
+			next, err := descend(raw, seg)
+			if err != nil {
+				t.Fatalf("%s: descend %s: %v", field, seg, err)
+			}
+			raw = next
+		}
+		if string(raw) != want {
+			t.Errorf("%s reached %s, want %s", field, raw, want)
+		}
+	}
+	// Each wrong turn is reported, not panicked over.
+	for _, tc := range []struct{ raw, seg string }{
+		{`{"results":[{"id":7}]}`, "nope"}, // no such field
+		{`[{"id":7}]`, "id"},               // field of an array
+		{`{"id":7}`, "0"},                  // index into an object
+		{`[{"id":7}]`, "2"},                // index past the end
+	} {
+		if _, err := descend(json.RawMessage(tc.raw), tc.seg); err == nil {
+			t.Errorf("descend(%s, %s) should fail", tc.raw, tc.seg)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	f.Add(minimal(nil))
 	for _, name := range []string{"ssh-auth.json", "malformed-requests.json", "redis-cron-write.json"} {

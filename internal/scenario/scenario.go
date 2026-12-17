@@ -128,8 +128,11 @@ type OperatorSession struct {
 
 // Capture takes one decimal id from a step's JSON answer.
 type Capture struct {
-	Name  string `json:"name"`  // used later as {{name}}
-	Field string `json:"field"` // a top-level field of the answer
+	Name string `json:"name"` // used later as {{name}}
+	// Field is a field of the 2xx JSON answer whose value is the id, or a
+	// dotted path of field names and array indices into it, e.g. results.0.id
+	// for {"results":[{"id":42}]}.
+	Field string `json:"field"`
 }
 
 // Precondition is something that must hold before the first step.
@@ -221,9 +224,10 @@ var (
 	namePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 	varPattern  = regexp.MustCompile(`\$\{([^}]*)\}`)
 	// capturePattern is a use of a captured id; fieldPattern a JSON field
-	// a capture may read.
+	// a capture may read; indexPattern an array index in a capture's path.
 	capturePattern = regexp.MustCompile(`\{\{([^}]*)\}\}`)
 	fieldPattern   = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,31}$`)
+	indexPattern   = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})$`)
 
 	// realSecret matches things that are, or are shaped like, live
 	// credentials. Synthetic data must not look like one: a scenario file
@@ -739,9 +743,24 @@ func (sc *Scenario) validateCaptures(st *Step, captures map[string]bool) error {
 			return fmt.Errorf("capture name %q is not a lower-case identifier", c.Name)
 		case captures[c.Name]:
 			return fmt.Errorf("capture %s is taken twice", c.Name)
-		case !fieldPattern.MatchString(c.Field):
-			return fmt.Errorf("capture field %q is not a lower-case JSON field name", c.Field)
+		case !validFieldPath(c.Field):
+			return fmt.Errorf("capture field %q is not a JSON field name or a dotted path of field names and array indices", c.Field)
 		}
 	}
 	return nil
+}
+
+// validFieldPath reports whether f is a single JSON field name or a dotted
+// path whose segments are each a lower-case field name or a non-negative
+// array index, e.g. "id" or "results.0.id".
+func validFieldPath(f string) bool {
+	if f == "" {
+		return false
+	}
+	for _, seg := range strings.Split(f, ".") {
+		if !fieldPattern.MatchString(seg) && !indexPattern.MatchString(seg) {
+			return false
+		}
+	}
+	return true
 }

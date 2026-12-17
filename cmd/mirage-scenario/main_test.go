@@ -219,6 +219,52 @@ func TestTaskFlagMaterialisesTheTaskID(t *testing.T) {
 	}
 }
 
+func TestNestedCaptureFromAnArray(t *testing.T) {
+	var gotPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodPost {
+			_, _ = w.Write([]byte(`{"results":[{"index":0,"id":55,"type":"ip"}],"errors":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	scopeFile := write("scope.json", fmt.Sprintf(`{"version":1,"targets":[{"name":"web","address":%q,"authorized_by":"test",
+		"http":{"methods":["GET","POST","DELETE"],"path_prefixes":["/"]}}]}`, strings.TrimPrefix(srv.URL, "http://")))
+	sc := write("nested.json", `{
+	  "version": 1, "id": "A-nested", "category": "A", "title": "t", "target_environment": "honeypot-lab", "objective": "o",
+	  "preconditions": [{"kind": "target_listening", "target": "web"}],
+	  "synthetic_test_data": {},
+	  "steps": [
+	    {"id": "make", "kind": "http", "target": "web", "method": "POST", "path": "/assets", "body": "{}", "capture": {"name": "asset_id", "field": "results.0.id"}}
+	  ],
+	  "expected_behaviour": [{"step": "make", "status": 200, "why": "w"}],
+	  "forbidden_behaviour": [],
+	  "execution_permissions": {"targets": ["web"], "protocols": ["tcp", "http"], "max_connections": 4, "max_send_bytes": 512, "timeout_seconds": 10},
+	  "evidence_requirements": [],
+	  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+	  "cleanup": [{"id": "drop", "kind": "http", "target": "web", "method": "DELETE", "path": "/assets/{{asset_id}}"}]
+	}`)
+
+	code, out, stderr := mirage("run", "-scope", scopeFile, "-scenario", sc, "-log", filepath.Join(dir, "nested.jsonl"))
+	if code != exitOK || !strings.HasPrefix(out, "PASS  A-nested") {
+		t.Fatalf("run: %d %s %s", code, out, stderr)
+	}
+	// The id nested under results[0].id was captured and used in the cleanup path.
+	if len(gotPaths) != 2 || gotPaths[1] != "DELETE /assets/55" {
+		t.Errorf("requests %v; cleanup should have deleted /assets/55", gotPaths)
+	}
+}
+
 func TestTask2FlagMaterialisesTheSecondTaskID(t *testing.T) {
 	var gotPaths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
