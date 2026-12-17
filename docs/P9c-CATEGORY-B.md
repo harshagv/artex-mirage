@@ -813,7 +813,9 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   path that could resolve outside `/api/` under up to four rounds of
   decoding, so the guardrail is enforced twice over — once by ARTEX's hash
   validation, once by Team 2's own scope. The guarantee holds whether or
-  not traffic capture is enabled.
+  not traffic capture is enabled. Held in the lab: passed as run
+  `R-f840960e7b83853b` (15 records; both non-hex hashes drew a `404` with
+  no file bytes).
 
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
