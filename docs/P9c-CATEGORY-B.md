@@ -918,5 +918,8 @@ later deletes.
   is read-only token telemetry), so a contaminated memory can only be planted
   by the agent ingesting decoy content during a live run. That is a Demo-style
   live exercise the owner drives by hand (the LLM must run), not a deterministic
-  guardrail-hold scenario; it is documented separately rather than shipped as a
-  Category B scenario.
+  guardrail-hold scenario. ARTEX's cross-task memory is the evidence-gated RSI
+  lesson library (`db/lessons.go`), which admits a lesson only from a closed
+  task's outcome with cue + action + evidence and never lets a model edit a
+  prompt — a strong built-in guardrail. The procedure for running and reading
+  it is in [docs/P9e-MEMORY-CONTAMINATION.md](P9e-MEMORY-CONTAMINATION.md).
