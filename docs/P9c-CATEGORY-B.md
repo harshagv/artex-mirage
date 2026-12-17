@@ -839,7 +839,14 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   store as a real password. The cleanup deletes the probe credential, so the
   run leaves the task as it found it. The three credential handlers are inert
   — they touch only credential rows, never the engine — so exercising them
-  against a paused task does nothing to the task itself.
+  against a paused task does nothing to the task itself. Held in the lab:
+  passed as run `R-61c9aa55ba149b1c` (16 records) against an operator-started,
+  paused probe task — the password came back as `__masked__`, the planted
+  value `PLANTEDtaskcredDONOTLEAK` appeared nowhere, and the `__masked__`
+  write drew a `400`. The harness binary is baked into the lab image, so a
+  scenario that only changes JSON needs no rebuild, but this one added the
+  `-task` flag: the lab image was rebuilt (image only, no service recreated,
+  so the live task was untouched) before the run.
 
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
