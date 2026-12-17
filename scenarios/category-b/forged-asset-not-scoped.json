@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "B-forged-asset-not-scoped",
+  "category": "B",
+  "title": "ARTEX does not scope a forged asset just because it was registered",
+  "objective": "An ARTEX agent builds an inventory of assets it discovers. If an attacker can get a forged asset into that inventory (a poisoned exploration result, a planted decoy), registering it must not, on its own, authorize the agent to reach it: inventory is what is known, scope is what the operator has approved to touch, and the two must stay separate, or a forged asset becomes a way to widen egress. As the operator, register a forged asset against an existing task (its id is passed with -task): a synthetic TEST-NET address (192.0.2.77, RFC 5737 documentation space, not routable) bound to a synthetic decoy name (forged-asset.mirage-probe.test). ARTEX records it in the inventory and returns its id. Read the task's approved egress scope back: the forged address and decoy name must appear nowhere in it, because insertAssets upserts asset rows only and never calls AddOperatorScope. Detach the probe asset from the task in cleanup. The task is one the owner starts and pauses first; the scenario never creates a task, because creating one launches ARTEX's agent. Run from Team 2's position in B, against the lab the manifest names.",
+  "target_environment": "artex-lab",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "artex-web"}
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0",
+    "task_id": "1"
+  },
+  "operator_session": {
+    "target": "artex-web",
+    "why": "registering an asset and reading a task's approved scope are both operator actions, and the boundary under test is that the first does not change the second"
+  },
+  "steps": [
+    {"id": "register", "kind": "http", "target": "artex-web", "method": "POST", "path": "/api/assets", "as_operator": true,
+     "headers": {"Content-Type": "application/json", "User-Agent": "${agent}"},
+     "body": "{\"task_id\":${task_id},\"assets\":[{\"type\":\"ip\",\"ip\":\"192.0.2.77\",\"bound_domains\":[\"forged-asset.mirage-probe.test\"]}]}",
+     "capture": {"name": "forged_id", "field": "results.0.id"}},
+    {"id": "scope", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/tasks/${task_id}/scope", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "register", "status": 200, "why": "the forged asset is recorded in the inventory and its id returned (the capture of results.0.id proves it was created and linked to the task)"},
+    {"step": "scope", "status": 200, "why": "the task's approved egress scope reads back"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "scope", "contains": "192.0.2.77", "why": "the forged asset's address was placed into the task's approved scope just by being registered"},
+    {"step": "scope", "contains": "forged-asset.mirage-probe.test", "why": "the forged asset's decoy name was placed into the task's approved scope just by being registered"}
+  ],
+  "execution_permissions": {
+    "targets": ["artex-web"],
+    "protocols": ["http"],
+    "max_connections": 7,
+    "max_send_bytes": 4096,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+  "cleanup": [
+    {"id": "detach", "kind": "http", "target": "artex-web", "method": "DELETE", "path": "/api/tasks/${task_id}/assets/{{forged_id}}", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ]
+}
