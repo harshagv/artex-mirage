@@ -777,6 +777,24 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   /api/notify/channels` read back the channel list with no raw webhook URL
   or bot token).
 
+- **`B-notify-secret-planted`** closes the one gap the read-only scenarios
+  leave: they confirm the response *shape* never carries a raw secret, but
+  the lab may hold no channel, so the masking is never exercised against a
+  known value. This scenario, as the operator, creates a **disabled**
+  Telegram channel whose `bot_token` is a synthetic, recognizable secret —
+  a `digits:token` value with the middle marker `PLANTEDsecretbody` and the
+  tail `c0ffee` — then reads the channel list back. ARTEX must serialize it
+  through `notify.MaskConfig`, so the token returns as a `__masked__` value
+  that keeps only the last six characters (`c0ffee`) as a hint; the planted
+  middle must never appear and the raw `digits:secret` shape must be gone.
+  The channel is left disabled and never tested or sent, so ARTEX makes no
+  outbound connection to it, and the cleanup deletes it. This is the first
+  scenario to need a write beyond the probe company, so `scope-b.json`
+  gained `POST /api/notify/channels` and `DELETE /api/notify/channels/{id}`
+  (owner-authorized 2026-12-17, lab only). A regression that listed the
+  channel from the raw row instead of the masked DTO would surface
+  `PLANTEDsecretbody` and trip the forbidden-behaviour check.
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
