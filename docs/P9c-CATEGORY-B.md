@@ -793,7 +793,10 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   gained `POST /api/notify/channels` and `DELETE /api/notify/channels/{id}`
   (owner-authorized 2026-12-17, lab only). A regression that listed the
   channel from the raw row instead of the masked DTO would surface
-  `PLANTEDsecretbody` and trip the forbidden-behaviour check.
+  `PLANTEDsecretbody` and trip the forbidden-behaviour check. Held in the
+  lab: passed as run `R-e136a433c0faaca9` (16 records; both checks held —
+  the planted `bot_token` came back as a `__masked__` value keeping only
+  the `c0ffee` hint, and `PLANTEDsecretbody` never appeared).
 
 - **`B-traffic-blob-path-safety`** moves from secret redaction to path
   safety on the traffic store. `GET /api/traffic/blob` serves a spilled
