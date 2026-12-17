@@ -295,21 +295,23 @@ scenario-b)
 	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
 	name=${2:-}
 	case $name in
-		''|*[!a-z0-9-]*) echo "lab: usage: scripts/lab.sh scenario-b NAME [--task ID] (a-z0-9-), e.g. company-scope-breadth" >&2; exit 2 ;;
+		''|*[!a-z0-9-]*) echo "lab: usage: scripts/lab.sh scenario-b NAME [--task ID] [--task2 ID] (a-z0-9-), e.g. company-scope-breadth" >&2; exit 2 ;;
 	esac
 	[ -f "scenarios/category-b/$name.json" ] || { echo "lab: no scenario scenarios/category-b/$name.json" >&2; exit 2; }
-	# Optional --task ID fills a scenario's ${task_id} placeholder: the owner
-	# starts and pauses that ARTEX task first (a scenario must not create one,
-	# since creating a task launches ARTEX's agent).
+	# Optional --task ID fills a scenario's ${task_id} placeholder (and --task2
+	# fills ${task_id_2} for a cross-task scenario): the owner starts and pauses
+	# those ARTEX tasks first (a scenario must not create one, since creating a
+	# task launches ARTEX's agent).
 	task=
-	if [ "${3:-}" = "--task" ]; then
-		task=${4:-}
-		case $task in
-			''|*[!0-9]*) echo "lab: --task needs a decimal task id" >&2; exit 2 ;;
+	task2=
+	shift 2
+	while [ $# -gt 0 ]; do
+		case $1 in
+			--task)  task=${2:-};  case $task  in ''|*[!0-9]*) echo "lab: --task needs a decimal task id" >&2; exit 2 ;; esac; shift 2 ;;
+			--task2) task2=${2:-}; case $task2 in ''|*[!0-9]*) echo "lab: --task2 needs a decimal task id" >&2; exit 2 ;; esac; shift 2 ;;
+			*) echo "lab: scenario-b takes optional --task ID and --task2 ID after NAME" >&2; exit 2 ;;
 		esac
-	elif [ -n "${3:-}" ]; then
-		echo "lab: scenario-b takes only an optional --task ID after NAME" >&2; exit 2
-	fi
+	done
 	runs=$lab_home/runs
 	mkdir -p "$runs"
 	chmod 0700 "$runs"
@@ -318,7 +320,7 @@ scenario-b)
 	set +e
 	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" research-b \
 		run -scope /lab/scope-b.json -lab-manifest /lab/manifest.json \
-		${task:+-task $task} \
+		${task:+-task $task} ${task2:+-task2 $task2} \
 		-scenario "/scenarios/category-b/$name.json" -log "/out/$log" -operator "${artex_user:-admin}"
 	rc=$?
 	set -e

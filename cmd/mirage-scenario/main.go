@@ -2,7 +2,7 @@
 // targets and keeps a hash-chained log of every run.
 //
 //	validate   FILE...                               check scenario files
-//	run        -scope S -scenario F -log L [-evidence E] [-lab-manifest M] [-operator NAME] [-task ID]
+//	run        -scope S -scenario F -log L [-evidence E] [-lab-manifest M] [-operator NAME] [-task ID] [-task2 ID]
 //	replay     -scope S -original L -log L2 [-evidence E] [-lab-manifest M] [-operator NAME]
 //	verify-log L                                     check a run log's chain
 //
@@ -24,9 +24,10 @@
 //
 // A scenario that acts on a task it did not create takes that task's id from
 // -task, which fills the scenario's ${task_id} placeholder (the operator
-// starts and pauses the task first). The id is materialised into the scenario
-// bytes before the run, so the run log records the exact scenario, task id and
-// all, that ran.
+// starts and pauses the task first). A scenario that acts across two tasks
+// takes the second id from -task2, which fills ${task_id_2}. Each id is
+// materialised into the scenario bytes before the run, so the run log records
+// the exact scenario, task ids and all, that ran.
 package main
 
 import (
@@ -91,6 +92,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		manifestFile = fl.String("lab-manifest", "", "the ARTEX lab manifest; required for an ARTEX lab scenario")
 		operator     = fl.String("operator", "", "the lab's ARTEX operator, for a scenario with an operator_session; the password is read from standard input")
 		taskID       = fl.String("task", "", "the ARTEX task id the scenario's ${task_id} placeholder takes (run); the operator starts and pauses that task first. A decimal id, 1 to 19 digits, no leading zero")
+		taskID2      = fl.String("task2", "", "a second ARTEX task id, for a cross-task scenario; fills ${task_id_2} (run). Same shape as -task; names a different task")
 	)
 	if err := fl.Parse(args[1:]); err != nil {
 		return exitError
@@ -150,19 +152,28 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			if _, file, err = scenario.Load(*scenarioFile); err != nil {
 				return fail("%v", err)
 			}
-			if *taskID != "" {
-				if !taskIDValue.MatchString(*taskID) {
-					return fail("-task must be a decimal task id, 1 to 19 digits with no leading zero")
+			if *taskID != "" && *taskID == *taskID2 {
+				return fail("-task and -task2 name the same task; a cross-task scenario needs two different tasks")
+			}
+			// Materialise each id into the scenario bytes before the run, so
+			// the run log records exactly what ran, not the template.
+			for _, t := range []struct{ flag, placeholder, id string }{
+				{"task", "task_id", *taskID},
+				{"task2", "task_id_2", *taskID2},
+			} {
+				if t.id == "" {
+					continue
 				}
-				// Materialise the id into the scenario bytes before the run, so
-				// the run log records exactly what ran, not the template.
-				if file, err = scenario.OverrideSyntheticData(file, "task_id", *taskID); err != nil {
+				if !taskIDValue.MatchString(t.id) {
+					return fail("-%s must be a decimal task id, 1 to 19 digits with no leading zero", t.flag)
+				}
+				if file, err = scenario.OverrideSyntheticData(file, t.placeholder, t.id); err != nil {
 					return fail("%v", err)
 				}
 			}
 		} else {
-			if *taskID != "" {
-				return fail("-task is for run, not replay; a replay reruns the scenario its original log recorded")
+			if *taskID != "" || *taskID2 != "" {
+				return fail("-task and -task2 are for run, not replay; a replay reruns the scenario its original log recorded")
 			}
 			if *original == "" {
 				return fail("replay needs -original")

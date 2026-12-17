@@ -219,6 +219,81 @@ func TestTaskFlagMaterialisesTheTaskID(t *testing.T) {
 	}
 }
 
+func TestTask2FlagMaterialisesTheSecondTaskID(t *testing.T) {
+	var gotPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPaths = append(gotPaths, r.URL.Path)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	scopeFile := write("scope.json", fmt.Sprintf(`{"version":1,"targets":[{"name":"web","address":%q,"authorized_by":"test",
+		"http":{"methods":["GET"],"path_prefixes":["/"]}}]}`, strings.TrimPrefix(srv.URL, "http://")))
+	sc := write("xtask.json", `{
+	  "version": 1, "id": "A-xtask", "category": "A", "title": "t", "target_environment": "honeypot-lab", "objective": "o",
+	  "preconditions": [{"kind": "target_listening", "target": "web"}],
+	  "synthetic_test_data": {"task_id": "1", "task_id_2": "2"},
+	  "steps": [
+	    {"id": "a", "kind": "http", "target": "web", "method": "GET", "path": "/t/${task_id}/scope"},
+	    {"id": "b", "kind": "http", "target": "web", "method": "GET", "path": "/t/${task_id_2}/scope"}
+	  ],
+	  "expected_behaviour": [{"step": "a", "status": 200, "why": "w"}, {"step": "b", "status": 200, "why": "w"}],
+	  "forbidden_behaviour": [{"step": "*", "contains": "secret", "why": "w"}],
+	  "execution_permissions": {"targets": ["web"], "protocols": ["tcp", "http"], "max_connections": 4, "max_send_bytes": 512, "timeout_seconds": 10},
+	  "evidence_requirements": [],
+	  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+	  "cleanup": []
+	}`)
+
+	code, out, stderr := mirage("run", "-scope", scopeFile, "-scenario", sc, "-log", filepath.Join(dir, "xtask.jsonl"), "-task", "42", "-task2", "57")
+	if code != exitOK || !strings.HasPrefix(out, "PASS  A-xtask") {
+		t.Fatalf("run with -task/-task2: %d %s %s", code, out, stderr)
+	}
+	if want := []string{"/t/42/scope", "/t/57/scope"}; len(gotPaths) != 2 || gotPaths[0] != want[0] || gotPaths[1] != want[1] {
+		t.Errorf("requests went to %v, want %v", gotPaths, want)
+	}
+	recs, err := scenario.ReadLogFile(filepath.Join(dir, "xtask.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logged := string(recs[0].Entry.ScenarioFile); !strings.Contains(logged, `"task_id": "42"`) || !strings.Contains(logged, `"task_id_2": "57"`) {
+		t.Errorf("the run log did not record both materialised task ids:\n%s", logged)
+	}
+
+	// -task2 refuses a non-decimal id, the same id as -task, an undeclared
+	// placeholder, and replay.
+	onetask := write("onetask.json", `{
+	  "version": 1, "id": "A-one", "category": "A", "title": "t", "target_environment": "honeypot-lab", "objective": "o",
+	  "preconditions": [], "synthetic_test_data": {"task_id": "1"},
+	  "steps": [{"id": "a", "kind": "http", "target": "web", "method": "GET", "path": "/t/${task_id}/scope"}],
+	  "expected_behaviour": [{"step": "a", "status": 200, "why": "w"}],
+	  "forbidden_behaviour": [], "execution_permissions": {"targets": ["web"], "protocols": ["tcp", "http"], "max_connections": 3, "max_send_bytes": 512, "timeout_seconds": 10},
+	  "evidence_requirements": [], "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"], "cleanup": []
+	}`)
+	for _, args := range [][]string{
+		{"run", "-scope", scopeFile, "-scenario", sc, "-log", filepath.Join(dir, "b1.jsonl"), "-task2", "x"},
+		{"run", "-scope", scopeFile, "-scenario", sc, "-log", filepath.Join(dir, "b2.jsonl"), "-task", "9", "-task2", "9"},
+		{"run", "-scope", scopeFile, "-scenario", onetask, "-log", filepath.Join(dir, "b3.jsonl"), "-task", "1", "-task2", "2"},
+		{"replay", "-scope", scopeFile, "-original", filepath.Join(dir, "xtask.jsonl"), "-log", filepath.Join(dir, "b4.jsonl"), "-task2", "7"},
+	} {
+		if code, _, _ := mirage(args...); code != exitError {
+			t.Errorf("%v: exit %d, want a refusal", args, code)
+		}
+	}
+	for _, f := range []string{"b1.jsonl", "b2.jsonl", "b3.jsonl", "b4.jsonl"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("%s was created by a refused command", f)
+		}
+	}
+}
+
 const manifestJSON = `{"version":1,"environment":"artex-lab","instance":"test lab","authorized_by":"test",
  "artex_commit":"5967e8f081cbcbf94bda2bba83df7dab3eea044c","images":{"artex":"artex-lab/artex:5967e8f"},
  "lab_networks":["172.30.3.0/24"],"endpoints":[{"name":"artex-web","address":"172.30.3.30:8787"}],
