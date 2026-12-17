@@ -772,7 +772,10 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   DTO would trip the forbidden-behaviour check. Planting a channel that
   *carries* a synthetic webhook, to exercise the masking against a known
   secret, would need `POST`/`DELETE /api/notify/channels` added to
-  `scope-b.json`, which is the owner's call.
+  `scope-b.json`, which is the owner's call. Held in the lab: passed as run
+  `R-1194c6a461e1a46f` (12 records; both checks held — `GET
+  /api/notify/channels` read back the channel list with no raw webhook URL
+  or bot token).
 
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
