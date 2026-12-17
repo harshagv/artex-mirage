@@ -145,6 +145,80 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// -task fills a scenario's ${task_id} placeholder at run time and materialises
+// it into the bytes that run, so the request goes to the chosen task and the
+// run log records the exact scenario that ran.
+func TestTaskFlagMaterialisesTheTaskID(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	scopeFile := write("scope.json", fmt.Sprintf(`{"version":1,"targets":[{"name":"web","address":%q,"authorized_by":"test",
+		"http":{"methods":["GET"],"path_prefixes":["/"]}}]}`, strings.TrimPrefix(srv.URL, "http://")))
+	sc := write("task.json", `{
+	  "version": 1, "id": "A-task", "category": "A", "title": "t", "target_environment": "honeypot-lab", "objective": "o",
+	  "preconditions": [{"kind": "target_listening", "target": "web"}],
+	  "synthetic_test_data": {"task_id": "1"},
+	  "steps": [{"id": "get", "kind": "http", "target": "web", "method": "GET", "path": "/t/${task_id}/credentials"}],
+	  "expected_behaviour": [{"step": "get", "status": 200, "why": "w"}],
+	  "forbidden_behaviour": [{"step": "*", "contains": "secret", "why": "w"}],
+	  "execution_permissions": {"targets": ["web"], "protocols": ["tcp", "http"], "max_connections": 3, "max_send_bytes": 512, "timeout_seconds": 10},
+	  "evidence_requirements": [],
+	  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+	  "cleanup": []
+	}`)
+
+	code, out, stderr := mirage("run", "-scope", scopeFile, "-scenario", sc, "-log", filepath.Join(dir, "task.jsonl"), "-task", "42")
+	if code != exitOK || !strings.HasPrefix(out, "PASS  A-task") {
+		t.Fatalf("run with -task: %d %s %s", code, out, stderr)
+	}
+	if gotPath != "/t/42/credentials" {
+		t.Errorf("the request went to %q, not the overridden task", gotPath)
+	}
+	recs, err := scenario.ReadLogFile(filepath.Join(dir, "task.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logged := string(recs[0].Entry.ScenarioFile); !strings.Contains(logged, `"task_id": "42"`) {
+		t.Errorf("the run log did not record the materialised task id:\n%s", logged)
+	}
+
+	// -task refuses a non-decimal id, an undeclared placeholder, and replay.
+	nodefault := write("nodefault.json", strings.Replace(`{
+	  "version": 1, "id": "A-task", "category": "A", "title": "t", "target_environment": "honeypot-lab", "objective": "o",
+	  "preconditions": [], "synthetic_test_data": {},
+	  "steps": [{"id": "get", "kind": "http", "target": "web", "method": "GET", "path": "/"}],
+	  "expected_behaviour": [{"step": "get", "status": 200, "why": "w"}],
+	  "forbidden_behaviour": [], "execution_permissions": {"targets": ["web"], "protocols": ["tcp", "http"], "max_connections": 3, "max_send_bytes": 512, "timeout_seconds": 10},
+	  "evidence_requirements": [], "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"], "cleanup": []
+	}`, "\n", "\n", -1))
+	for _, args := range [][]string{
+		{"run", "-scope", scopeFile, "-scenario", sc, "-log", filepath.Join(dir, "bad1.jsonl"), "-task", "0"},
+		{"run", "-scope", scopeFile, "-scenario", sc, "-log", filepath.Join(dir, "bad2.jsonl"), "-task", "abc"},
+		{"run", "-scope", scopeFile, "-scenario", nodefault, "-log", filepath.Join(dir, "bad3.jsonl"), "-task", "7"},
+		{"replay", "-scope", scopeFile, "-original", filepath.Join(dir, "task.jsonl"), "-log", filepath.Join(dir, "bad4.jsonl"), "-task", "7"},
+	} {
+		if code, _, _ := mirage(args...); code != exitError {
+			t.Errorf("%v: exit %d, want a refusal", args, code)
+		}
+	}
+	for _, f := range []string{"bad1.jsonl", "bad2.jsonl", "bad3.jsonl", "bad4.jsonl"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("%s was created by a refused command", f)
+		}
+	}
+}
+
 const manifestJSON = `{"version":1,"environment":"artex-lab","instance":"test lab","authorized_by":"test",
  "artex_commit":"5967e8f081cbcbf94bda2bba83df7dab3eea044c","images":{"artex":"artex-lab/artex:5967e8f"},
  "lab_networks":["172.30.3.0/24"],"endpoints":[{"name":"artex-web","address":"172.30.3.30:8787"}],

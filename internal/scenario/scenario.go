@@ -272,6 +272,52 @@ func Parse(b []byte) (*Scenario, error) {
 	return &sc, nil
 }
 
+// OverrideSyntheticData returns scenario-file bytes with the
+// synthetic_test_data entry name set to value. The scenario must already
+// declare name: an override replaces a declared placeholder, it never adds
+// one, so a run can only fill in a value the scenario was written to take.
+// value must not look like a real credential, the same rule a scenario file's
+// own synthetic data obeys. The result is re-validated and returned as
+// canonical (sorted-key) JSON, so the bytes a run then runs are the bytes its
+// log records: materialising the override keeps what ran and what was logged
+// the same.
+func OverrideSyntheticData(file []byte, name, value string) ([]byte, error) {
+	sc, err := Parse(file)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := sc.SyntheticData[name]; !ok {
+		return nil, fmt.Errorf("scenario %s declares no synthetic_test_data %q to override", sc.ID, name)
+	}
+	if realSecret.MatchString(value) {
+		return nil, fmt.Errorf("override for %s looks like a real credential; synthetic data must not", name)
+	}
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(file, &top); err != nil {
+		return nil, err
+	}
+	syn := map[string]string{}
+	if raw, ok := top["synthetic_test_data"]; ok {
+		if err := json.Unmarshal(raw, &syn); err != nil {
+			return nil, err
+		}
+	}
+	syn[name] = value
+	rawSyn, err := json.Marshal(syn)
+	if err != nil {
+		return nil, err
+	}
+	top["synthetic_test_data"] = rawSyn
+	out, err := json.MarshalIndent(top, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := Parse(out); err != nil {
+		return nil, fmt.Errorf("the override produced an invalid scenario: %w", err)
+	}
+	return out, nil
+}
+
 func (sc *Scenario) validate() error {
 	if sc.Version != Version {
 		return fmt.Errorf("version %d; this build reads version %d", sc.Version, Version)

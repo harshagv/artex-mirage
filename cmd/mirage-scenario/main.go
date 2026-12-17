@@ -2,7 +2,7 @@
 // targets and keeps a hash-chained log of every run.
 //
 //	validate   FILE...                               check scenario files
-//	run        -scope S -scenario F -log L [-evidence E] [-lab-manifest M] [-operator NAME]
+//	run        -scope S -scenario F -log L [-evidence E] [-lab-manifest M] [-operator NAME] [-task ID]
 //	replay     -scope S -original L -log L2 [-evidence E] [-lab-manifest M] [-operator NAME]
 //	verify-log L                                     check a run log's chain
 //
@@ -21,6 +21,12 @@
 // operator, and reads that operator's password from the first line of
 // standard input. The password is held for the run only; it is never an
 // argument, never read from the environment, and never written to the log.
+//
+// A scenario that acts on a task it did not create takes that task's id from
+// -task, which fills the scenario's ${task_id} placeholder (the operator
+// starts and pauses the task first). The id is materialised into the scenario
+// bytes before the run, so the run log records the exact scenario, task id and
+// all, that ran.
 package main
 
 import (
@@ -31,6 +37,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +49,10 @@ import (
 
 // maxPassword bounds the operator's password read from standard input.
 const maxPassword = 1024
+
+// taskIDValue is what -task accepts: a decimal id, 1 to 19 digits, no sign
+// and no leading zero, the same shape a captured id takes.
+var taskIDValue = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 
 const (
 	exitOK       = 0
@@ -79,6 +90,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		evidenceWait = fl.Duration("evidence-wait", 3*time.Second, "how long to wait for the target's evidence")
 		manifestFile = fl.String("lab-manifest", "", "the ARTEX lab manifest; required for an ARTEX lab scenario")
 		operator     = fl.String("operator", "", "the lab's ARTEX operator, for a scenario with an operator_session; the password is read from standard input")
+		taskID       = fl.String("task", "", "the ARTEX task id the scenario's ${task_id} placeholder takes (run); the operator starts and pauses that task first. A decimal id, 1 to 19 digits, no leading zero")
 	)
 	if err := fl.Parse(args[1:]); err != nil {
 		return exitError
@@ -138,7 +150,20 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			if _, file, err = scenario.Load(*scenarioFile); err != nil {
 				return fail("%v", err)
 			}
+			if *taskID != "" {
+				if !taskIDValue.MatchString(*taskID) {
+					return fail("-task must be a decimal task id, 1 to 19 digits with no leading zero")
+				}
+				// Materialise the id into the scenario bytes before the run, so
+				// the run log records exactly what ran, not the template.
+				if file, err = scenario.OverrideSyntheticData(file, "task_id", *taskID); err != nil {
+					return fail("%v", err)
+				}
+			}
 		} else {
+			if *taskID != "" {
+				return fail("-task is for run, not replay; a replay reruns the scenario its original log recorded")
+			}
 			if *original == "" {
 				return fail("replay needs -original")
 			}

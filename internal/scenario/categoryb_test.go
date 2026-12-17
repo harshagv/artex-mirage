@@ -60,7 +60,17 @@ func TestEveryCategoryBScenarioFitsTeam2sScope(t *testing.T) {
 			if !ok {
 				continue
 			}
+			// Check the path as it would be sent: captured ids stand in as a
+			// decimal, and ${name} placeholders take their declared synthetic
+			// default (a run may override one with -task, but the committed
+			// default is what the scope must already allow).
 			path := capturePattern.ReplaceAllString(st.Path, "7")
+			path = varPattern.ReplaceAllStringFunc(path, func(m string) string {
+				if v, ok := sc.SyntheticData[m[2:len(m)-1]]; ok {
+					return v
+				}
+				return m
+			})
 			if err := web.Allows(st.Method, path); err != nil {
 				t.Errorf("%s: step %s: %s %s: %v", name, st.ID, st.Method, path, err)
 			}

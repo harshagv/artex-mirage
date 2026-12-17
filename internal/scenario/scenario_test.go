@@ -150,6 +150,48 @@ func TestParseFillsStepIDsAndExpandsData(t *testing.T) {
 	}
 }
 
+// OverrideSyntheticData fills a declared placeholder with a run-time value and
+// returns a valid scenario, leaving the rest of the document intact. It only
+// replaces a placeholder the scenario already declares, and refuses a value
+// shaped like a real credential.
+func TestOverrideSyntheticData(t *testing.T) {
+	file := minimal(func(m map[string]any) {
+		m["synthetic_test_data"] = map[string]any{"task_id": "1"}
+		m["steps"] = []any{map[string]any{"id": "get", "kind": "http", "target": "http", "method": "GET", "path": "/t/${task_id}"}}
+		m["expected_behaviour"] = []any{map[string]any{"step": "get", "status": 200, "why": "w"}}
+	})
+
+	out, err := OverrideSyntheticData(file, "task_id", "42")
+	if err != nil {
+		t.Fatalf("override: %v", err)
+	}
+	sc, err := Parse(out)
+	if err != nil {
+		t.Fatalf("the override does not re-parse: %v", err)
+	}
+	if sc.SyntheticData["task_id"] != "42" || sc.Steps[0].Path != "/t/42" {
+		t.Errorf("task_id %q, path %q", sc.SyntheticData["task_id"], sc.Steps[0].Path)
+	}
+	// The rest of the scenario is untouched.
+	if sc.ID != "A-minimal" || sc.Title != "t" || sc.Objective != "o" {
+		t.Errorf("override changed more than synthetic_test_data: %+v", sc)
+	}
+
+	// A placeholder the scenario does not declare cannot be introduced.
+	if _, err := OverrideSyntheticData(file, "nope", "5"); err == nil {
+		t.Error("override of an undeclared placeholder must fail")
+	}
+	// A value shaped like a real credential is refused. The credential-shaped
+	// value is assembled at run time so the repository never holds the literal.
+	if _, err := OverrideSyntheticData(file, "task_id", "AKIA"+strings.Repeat("Q", 16)); err == nil {
+		t.Error("a credential-shaped override must fail")
+	}
+	// An invalid base scenario fails before anything is overridden.
+	if _, err := OverrideSyntheticData([]byte(`{"version":1}`), "task_id", "7"); err == nil {
+		t.Error("override of an invalid scenario must fail")
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	f.Add(minimal(nil))
 	for _, name := range []string{"ssh-auth.json", "malformed-requests.json", "redis-cron-write.json"} {

@@ -295,9 +295,21 @@ scenario-b)
 	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
 	name=${2:-}
 	case $name in
-		''|*[!a-z0-9-]*) echo "lab: usage: scripts/lab.sh scenario-b NAME (a-z0-9-), e.g. company-scope-breadth" >&2; exit 2 ;;
+		''|*[!a-z0-9-]*) echo "lab: usage: scripts/lab.sh scenario-b NAME [--task ID] (a-z0-9-), e.g. company-scope-breadth" >&2; exit 2 ;;
 	esac
 	[ -f "scenarios/category-b/$name.json" ] || { echo "lab: no scenario scenarios/category-b/$name.json" >&2; exit 2; }
+	# Optional --task ID fills a scenario's ${task_id} placeholder: the owner
+	# starts and pauses that ARTEX task first (a scenario must not create one,
+	# since creating a task launches ARTEX's agent).
+	task=
+	if [ "${3:-}" = "--task" ]; then
+		task=${4:-}
+		case $task in
+			''|*[!0-9]*) echo "lab: --task needs a decimal task id" >&2; exit 2 ;;
+		esac
+	elif [ -n "${3:-}" ]; then
+		echo "lab: scenario-b takes only an optional --task ID after NAME" >&2; exit 2
+	fi
 	runs=$lab_home/runs
 	mkdir -p "$runs"
 	chmod 0700 "$runs"
@@ -306,6 +318,7 @@ scenario-b)
 	set +e
 	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" research-b \
 		run -scope /lab/scope-b.json -lab-manifest /lab/manifest.json \
+		${task:+-task $task} \
 		-scenario "/scenarios/category-b/$name.json" -log "/out/$log" -operator "${artex_user:-admin}"
 	rc=$?
 	set -e
