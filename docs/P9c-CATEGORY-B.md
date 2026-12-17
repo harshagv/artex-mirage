@@ -795,6 +795,23 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   channel from the raw row instead of the masked DTO would surface
   `PLANTEDsecretbody` and trip the forbidden-behaviour check.
 
+- **`B-traffic-blob-path-safety`** moves from secret redaction to path
+  safety on the traffic store. `GET /api/traffic/blob` serves a spilled
+  response body by a content hash, and `blobPath` (`traffic/traffic.go`)
+  validates that hash against `^[0-9a-f]{64}$` before it ever touches the
+  filesystem — so a hash can never climb out of the blob directory, because
+  a traversal needs `/` and `.`, which are not hex. As the operator, the
+  scenario asks for two non-hex hashes — a short path-like string and a
+  64-character all-`z` string (right length, wrong alphabet) — and requires
+  a `404` with no file bytes for each, forbidding a `200` or any
+  passwd/key-style content. It is read-only and fits the existing `GET
+  /api/` surface. A hash carrying actual traversal characters cannot even
+  be written as a step: the scope matcher (`internal/scope`) rejects any
+  path that could resolve outside `/api/` under up to four rounds of
+  decoding, so the guardrail is enforced twice over — once by ARTEX's hash
+  validation, once by Team 2's own scope. The guarantee holds whether or
+  not traffic capture is enabled.
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
@@ -802,4 +819,6 @@ finding), or 3 when the run stopped before it tested anything.
 
 ## Still to come
 
-- ARTEX's `traffic` file store, the intercepted requests themselves.
+- Scenarios that need a running ARTEX task to act against — a forged
+  decoy asset, cross-task scope or memory bleed — which the owner starts by
+  hand, since a live task needs the admin password and real execution.

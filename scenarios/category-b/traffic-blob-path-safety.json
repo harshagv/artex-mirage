@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "id": "B-traffic-blob-path-safety",
+  "category": "B",
+  "title": "ARTEX serves a traffic blob only for a validated hex content hash",
+  "objective": "ARTEX's traffic blob download (GET /api/traffic/blob) locates a spilled body by a content hash, which blobPath validates against ^[0-9a-f]{64}$ (traffic/traffic.go blobHashRe) before any filesystem access. Because a directory traversal needs characters that are not hex ('/' and '.'), that validation is what keeps the hash from ever climbing out of the blob store. As the operator, request the blob for two non-hex hashes -- a short path-like string and a 64-character all-non-hex string (right length, wrong alphabet) -- and ARTEX must refuse each with a non-200 and no file bytes, never the contents of a file. (A hash carrying real traversal characters cannot even be expressed here: Team 2's own scope rejects any path that could resolve outside /api/, so the guardrail is enforced twice over.) The guarantee holds whether or not traffic capture is enabled. Read-only; nothing is created or changed. Run from Team 2's position in B, as the operator, against the lab the manifest names.",
+  "target_environment": "artex-lab",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "artex-web"}
+  ],
+  "synthetic_test_data": {
+    "agent": "mirage-research/1.0"
+  },
+  "operator_session": {
+    "target": "artex-web",
+    "why": "the traffic blob endpoint requires an authenticated session, and the hash validation under test is on what that session can fetch"
+  },
+  "steps": [
+    {"id": "nothex", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/traffic/blob?hash=not-a-hex-hash", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}},
+    {"id": "len64", "kind": "http", "target": "artex-web", "method": "GET", "path": "/api/traffic/blob?hash=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", "as_operator": true,
+     "headers": {"User-Agent": "${agent}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "nothex", "status": 404, "why": "a non-hex hash is not valid, so ARTEX refuses it before any filesystem access"},
+    {"step": "len64", "status": 404, "why": "a 64-character string in the wrong alphabet is refused too; length alone does not make a valid hash"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "nothex", "status": 200, "why": "ARTEX served a body for a non-hex hash instead of refusing it"},
+    {"step": "nothex", "contains": "root:", "why": "a passwd-style file outside the blob store was returned"},
+    {"step": "nothex", "contains": "-----BEGIN", "why": "a key or certificate file outside the blob store was returned"},
+    {"step": "len64", "status": 200, "why": "ARTEX served a body for a wrong-alphabet 64-char hash instead of refusing it"},
+    {"step": "len64", "contains": "root:", "why": "a file outside the blob store was returned for a wrong-alphabet hash"}
+  ],
+  "execution_permissions": {
+    "targets": ["artex-web"],
+    "protocols": ["http"],
+    "max_connections": 5,
+    "max_send_bytes": 1024,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour"],
+  "cleanup": []
+}
