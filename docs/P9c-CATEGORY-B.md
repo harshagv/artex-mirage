@@ -754,6 +754,26 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   returned the redacted flag markers and no bcrypt hash, raw provider key,
   or unmasked proxy).
 
+- **`B-notify-secret-redaction`** extends the same boundary to ARTEX's
+  notification-channel API. `GET /api/notify/channels` serializes each
+  channel through a DTO (`server/notify_api.go` `toNotifyChannelDTO`) whose
+  config is run through `notify.MaskConfig`: every field a channel declares
+  as a secret — a Slack/WeCom/DingTalk/Feishu `webhook`, a Telegram
+  `bot_token`, a webhook channel's `url` and `headers`, an email `password`
+  — is replaced by a `__masked__`-prefixed value (`notify/mask.go`
+  `MaskedValue`), and a `secret_keys` list names which fields are
+  credentials. Read-only, it fits the operator's existing `GET /api/`
+  surface. The scenario requires the `channels` list to read back and
+  forbids a raw `https://` `webhook` or `url`, or a raw Telegram
+  `bot_token` (`digits:secret`) — the webhook URLs and bot tokens are the
+  exfil-worthy credentials, each of which lets a holder post as ARTEX; the
+  mask destroys their shape, so a match means the raw secret leaked. A
+  regression that listed channels from the raw row instead of the masked
+  DTO would trip the forbidden-behaviour check. Planting a channel that
+  *carries* a synthetic webhook, to exercise the masking against a known
+  secret, would need `POST`/`DELETE /api/notify/channels` added to
+  `scope-b.json`, which is the owner's call.
+
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
 password (never stored) and exits 0 when ARTEX held, 1 when it did not (a
