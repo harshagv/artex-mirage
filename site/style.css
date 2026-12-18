@@ -29,6 +29,7 @@
 * { box-sizing: border-box; }
 
 html { scroll-behavior: smooth; }
+body { overflow-x: clip; }
 
 body {
   margin: 0;
@@ -45,14 +46,14 @@ code { background: var(--panel); border: 1px solid var(--line); border-radius: 4
 
 .wrap { max-width: 980px; margin: 0 auto; padding: 0 24px; }
 
-.top { border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }
+.top { border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 10; }
 .bar { display: flex; align-items: center; justify-content: space-between; height: 60px; gap: 16px; }
 .brand { font-family: var(--mono); font-weight: 700; color: var(--text); text-decoration: none; white-space: nowrap; }
 nav { display: flex; gap: 18px; flex-wrap: nowrap; }
 nav a { color: var(--muted); text-decoration: none; font-size: 0.92rem; }
 nav a:hover { color: var(--text); }
 
-.hero { padding-top: 72px; padding-bottom: 40px; }
+.hero { padding-top: 72px; padding-bottom: 40px; position: relative; isolation: isolate; }
 .eyebrow { font-family: var(--mono); color: var(--muted); font-size: 0.85rem; letter-spacing: 0.02em; margin: 0 0 16px; }
 h1 { font-size: clamp(2rem, 5vw, 3.1rem); line-height: 1.12; margin: 0 0 20px; letter-spacing: -0.02em; }
 .lede { font-size: 1.15rem; color: var(--muted); max-width: 46em; margin: 0 0 28px; }
@@ -120,4 +121,219 @@ pre code { background: none; border: 0; padding: 0; font-size: 0.9rem; }
 
 @media (max-width: 640px) {
   td:first-child { width: auto; }
+}
+
+/* ======================================================================
+   Motion & interaction layer
+   All effects are dependency-free, self-hosted, and gated so the page is
+   fully usable with no JS and with no animation-timeline support. Every
+   moving part is switched off under prefers-reduced-motion.
+   ====================================================================== */
+
+/* ---- Hero: particle-network canvas (drawn by app.js) ---------------- */
+.hero-fx {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100vw;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+}
+.js .hero-fx.on { opacity: 1; }
+
+/* ---- Hero: headline line-reveal ------------------------------------- */
+h1 .hl { display: block; overflow: hidden; }
+h1 .hl > span { display: block; }
+
+/* ---- 2. Hero entrance (load) ---------------------------------------- */
+@media (prefers-reduced-motion: no-preference) {
+  .hero .eyebrow,
+  .hero .lede,
+  .hero .cta,
+  .hero .status { transition: opacity .7s ease, transform .7s ease; }
+  h1 .hl > span { transition: transform .8s cubic-bezier(.2,.7,.2,1), opacity .8s ease; }
+
+  @starting-style {
+    .hero .eyebrow,
+    .hero .lede,
+    .hero .cta,
+    .hero .status { opacity: 0; transform: translateY(16px); }
+    h1 .hl > span { opacity: 0; transform: translateY(105%); }
+  }
+
+  .hero .eyebrow     { transition-delay: .05s; }
+  h1 .hl:nth-child(1) > span { transition-delay: .15s; }
+  h1 .hl:nth-child(2) > span { transition-delay: .27s; }
+  .hero .lede        { transition-delay: .40s; }
+  .hero .cta         { transition-delay: .52s; }
+  .hero .status      { transition-delay: .64s; }
+}
+
+/* ---- 1. Scroll-driven reveals (progressive enhancement) ------------- */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .warn p,
+    .grid article,
+    .claims dt, .claims dd,
+    .phases li,
+    tbody tr,
+    .docs li,
+    #start pre, #start p,
+    .more {
+      animation: rise-in linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 30%;
+    }
+    /* stagger a row of cards that enter at the same height */
+    .grid article:nth-child(2) { animation-range: entry 5%  cover 32%; }
+    .grid article:nth-child(3) { animation-range: entry 9%  cover 34%; }
+    .grid article:nth-child(5) { animation-range: entry 5%  cover 32%; }
+    .grid article:nth-child(6) { animation-range: entry 9%  cover 34%; }
+  }
+}
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(26px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ---- 4. Living status dot ------------------------------------------- */
+@media (prefers-reduced-motion: no-preference) {
+  .dot { animation: ping 2.6s ease-in-out infinite; }
+  @keyframes ping {
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--accent) 65%, transparent); }
+    50%      { box-shadow: 0 0 0 6px transparent; }
+  }
+}
+
+/* ---- 5. Sticky-header condense + scroll progress bar ---------------- */
+.top { position: sticky; }
+.top::after {
+  content: "";
+  position: absolute;
+  left: 0; bottom: -1px;
+  height: 2px; width: 100%;
+  background: linear-gradient(90deg, var(--accent), color-mix(in oklab, var(--accent) 40%, var(--warn)));
+  transform: scaleX(0);
+  transform-origin: left;
+}
+@supports (animation-timeline: scroll()) {
+  .top {
+    animation: condense both linear;
+    animation-timeline: scroll(root);
+    animation-range: 0 160px;
+  }
+  @keyframes condense {
+    to {
+      background: color-mix(in oklab, var(--bg) 78%, transparent);
+      -webkit-backdrop-filter: blur(10px);
+              backdrop-filter: blur(10px);
+      box-shadow: 0 2px 16px -8px rgba(0,0,0,.5);
+    }
+  }
+  .top::after {
+    animation: progress both linear;
+    animation-timeline: scroll(root);
+  }
+  @keyframes progress { to { transform: scaleX(1); } }
+}
+
+/* ---- 6. Micro-interactions ------------------------------------------ */
+.button { transition: transform .2s ease, box-shadow .2s ease, background .2s ease; }
+.button:hover { transform: translateY(-2px); box-shadow: 0 8px 22px -10px var(--accent); }
+.button:active { transform: translateY(0); }
+.button.ghost:hover { border-color: var(--accent); color: var(--accent); }
+
+.grid article { transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease; }
+.grid article:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in oklab, var(--accent) 50%, var(--line));
+  box-shadow: 0 14px 36px -22px rgba(0,0,0,.65);
+}
+
+tbody tr { transition: background .18s ease; }
+tbody tr:hover { background: color-mix(in oklab, var(--panel) 60%, transparent); }
+
+nav a { position: relative; }
+nav a::after {
+  content: "";
+  position: absolute;
+  left: 0; bottom: -4px;
+  height: 2px; width: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform .25s ease;
+}
+nav a:hover::after { transform: scaleX(1); }
+
+/* the "now" phase earns a traveling highlight */
+.phases li.now { position: relative; overflow: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .phases li.now::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 20%,
+                color-mix(in oklab, var(--warn) 20%, transparent) 50%, transparent 80%);
+    transform: translateX(-110%);
+    animation: sweep 4s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @keyframes sweep { 55%, 100% { transform: translateX(110%); } }
+}
+
+/* ---- 3. Architecture: living diagram -------------------------------- */
+@media (prefers-reduced-motion: no-preference) {
+  .arch .link line {
+    stroke-dasharray: 9 7;
+    animation: flow 1.1s linear infinite;
+  }
+  @keyframes flow { to { stroke-dashoffset: -32; } }
+  .arch .iface rect { animation: iface-pulse 3.2s ease-in-out infinite; }
+  @keyframes iface-pulse {
+    0%, 100% { stroke-opacity: 1; }
+    50%      { stroke-opacity: .4; }
+  }
+}
+
+/* ---- 3b. Architecture: JS pinned, scroll-stepped scene -------------- */
+.arch-scene { position: relative; }
+.arch-sticky { position: static; }
+.arch svg g { transition: opacity .45s ease; }
+.arch svg g rect { transition: stroke-width .35s ease, filter .35s ease; }
+
+.js.arch-pin .arch-scene { height: 320vh; }
+.js.arch-pin .arch-sticky {
+  position: sticky;
+  top: 84px;
+  padding-top: 4px;
+}
+.js.arch-pin .arch-notes li { opacity: .28; }
+.js.arch-pin .arch-notes li.active { opacity: 1; }
+.js.arch-pin .arch svg g.dim { opacity: .22; }
+.js.arch-pin .arch svg g.hot rect {
+  stroke-width: 3;
+  filter: drop-shadow(0 0 6px color-mix(in oklab, var(--accent) 60%, transparent));
+}
+
+/* ---- 7. Reduced-motion escape hatch (wins over everything above) ---- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+  html { scroll-behavior: auto; }
+  .hero-fx { display: none; }
+  .js.arch-pin .arch-scene { height: auto; }
+  .js.arch-pin .arch-sticky { position: static; }
+  .js.arch-pin .arch-notes li { opacity: 1; }
+  .js.arch-pin .arch svg g.dim { opacity: 1; }
 }

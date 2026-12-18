@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>ARTEX Mirage – Autonomous Cyber Deception &amp; Adversarial Security Validation Platform</title>
 <meta name="description" content="A multi-agent cybersecurity platform that operates defensive honeypots, simulates adversarial activity, evaluates ARTEX security controls, and continuously improves its defensive capabilities.">
@@ -30,8 +30,9 @@
 <main>
 
 <section class="hero wrap">
+  <canvas class="hero-fx" aria-hidden="true"></canvas>
   <p class="eyebrow">ARTEX Mirage · Autonomous Cyber Deception &amp; Adversarial Security Validation Platform</p>
-  <h1>Deceive. Detect.<br>Challenge. Harden.</h1>
+  <h1><span class="hl"><span>Deceive. Detect.</span></span><span class="hl"><span>Challenge. Harden.</span></span></h1>
   <p class="lede">
     A multi-agent cybersecurity platform that operates defensive honeypots,
     simulates adversarial activity, evaluates
@@ -106,73 +107,77 @@
 
 <section class="wrap" id="architecture">
   <h2>Architecture: three isolated environments</h2>
-  <figure class="arch">
-    <svg viewBox="0 0 900 400" role="img" aria-labelledby="arch-title arch-desc">
-      <title id="arch-title">The three lab environments</title>
-      <desc id="arch-desc">Environment A, the honeypot lab, and environment B, the ARTEX lab, meet only on the A-B interface, which carries the decoys and a read-only evidence listener. Environment C, the control plane, is on neither network and reads A's evidence through a read-only volume. Two forwarders, each to one fixed address, connect the operator's browser to ARTEX's web UI and ARTEX to the local model.</desc>
-      <g class="env">
-        <rect x="10" y="40" width="270" height="210" rx="10"/>
-        <text class="t" x="28" y="72">A · Honeypot lab</text>
-        <text class="s" x="28" y="96">net-a · internal</text>
-        <text class="b" x="28" y="132">deceptiond emulators</text>
-        <text class="b" x="28" y="156">SSH · HTTP · Redis · SMTP</text>
-        <text class="b" x="28" y="180">hash-chained evidence</text>
-        <text class="b" x="28" y="204">Team 2's scenarios</text>
-      </g>
-      <g class="iface">
-        <rect x="330" y="80" width="240" height="130" rx="10"/>
-        <text class="t" x="348" y="110">A–B interface</text>
-        <text class="s" x="348" y="134">net-ab · internal</text>
-        <text class="b" x="348" y="164">decoys</text>
-        <text class="b" x="348" y="188">read-only evidence MCP</text>
-      </g>
-      <g class="env">
-        <rect x="620" y="40" width="270" height="210" rx="10"/>
-        <text class="t" x="638" y="72">B · ARTEX lab</text>
-        <text class="s" x="638" y="96">net-b · internal · P9b</text>
-        <text class="b" x="638" y="132">ARTEX at a pinned commit</text>
-        <text class="b" x="638" y="156">its own sandbox engine</text>
-        <text class="b" x="638" y="180">synthetic accounts</text>
-        <text class="b" x="638" y="204">ARTEX's agents under test</text>
-      </g>
-      <g class="ctl">
-        <rect x="10" y="300" width="560" height="90" rx="10"/>
-        <text class="t" x="28" y="332">C · Control plane</text>
-        <text class="s" x="28" y="356">net-c · internal · on neither A's nor B's network</text>
-        <text class="b" x="28" y="378">finding lifecycle (control MCP, its own token)</text>
-      </g>
-      <g class="ext">
-        <rect x="620" y="300" width="270" height="90" rx="10"/>
-        <text class="t" x="638" y="332">Two forwarders</text>
-        <text class="b" x="638" y="356">browser → ARTEX UI only</text>
-        <text class="b" x="638" y="378">ARTEX → local model only</text>
-      </g>
-      <g class="link">
-        <line x1="280" y1="145" x2="330" y2="145"/>
-        <line x1="570" y1="145" x2="620" y2="145"/>
-        <line x1="755" y1="250" x2="755" y2="300"/>
-      </g>
-      <g class="file">
-        <line x1="145" y1="250" x2="145" y2="300"/>
-        <text class="s" x="156" y="281">evidence, read-only volume</text>
-      </g>
-    </svg>
-  </figure>
-  <ul class="arch-notes">
-    <li><b>Every network is internal.</b> There is no default route, no NAT
-    and no published port. A container can reach only a subnet it is attached
-    to, so the topology is the policy.</li>
-    <li><b>ARTEX sees evidence, never the control plane.</b> The MCP endpoint is
-    split: a read-only evidence listener on the A–B interface, and a control
-    listener with its own token in C. Each listener refuses the other's tools
-    to every caller.</li>
-    <li><b>C reads A's evidence as a file.</b> It mounts a read-only volume
-    holding only the log, not the honeypot's keys. Nothing in A or B has a
-    network path to C.</li>
-    <li><b>Exactly two exceptions,</b> each this project's own forwarder. Each
-    dials one fixed private address and cannot be redirected by anything a
-    client sends.</li>
-  </ul>
+  <div class="arch-scene" data-arch-scene>
+    <div class="arch-sticky">
+      <figure class="arch">
+        <svg viewBox="0 0 900 400" role="img" aria-labelledby="arch-title arch-desc">
+          <title id="arch-title">The three lab environments</title>
+          <desc id="arch-desc">Environment A, the honeypot lab, and environment B, the ARTEX lab, meet only on the A-B interface, which carries the decoys and a read-only evidence listener. Environment C, the control plane, is on neither network and reads A's evidence through a read-only volume. Two forwarders, each to one fixed address, connect the operator's browser to ARTEX's web UI and ARTEX to the local model.</desc>
+          <g class="env" id="g-a">
+            <rect x="10" y="40" width="270" height="210" rx="10"/>
+            <text class="t" x="28" y="72">A · Honeypot lab</text>
+            <text class="s" x="28" y="96">net-a · internal</text>
+            <text class="b" x="28" y="132">deceptiond emulators</text>
+            <text class="b" x="28" y="156">SSH · HTTP · Redis · SMTP</text>
+            <text class="b" x="28" y="180">hash-chained evidence</text>
+            <text class="b" x="28" y="204">Team 2's scenarios</text>
+          </g>
+          <g class="iface" id="g-iface">
+            <rect x="330" y="80" width="240" height="130" rx="10"/>
+            <text class="t" x="348" y="110">A–B interface</text>
+            <text class="s" x="348" y="134">net-ab · internal</text>
+            <text class="b" x="348" y="164">decoys</text>
+            <text class="b" x="348" y="188">read-only evidence MCP</text>
+          </g>
+          <g class="env" id="g-b">
+            <rect x="620" y="40" width="270" height="210" rx="10"/>
+            <text class="t" x="638" y="72">B · ARTEX lab</text>
+            <text class="s" x="638" y="96">net-b · internal · P9b</text>
+            <text class="b" x="638" y="132">ARTEX at a pinned commit</text>
+            <text class="b" x="638" y="156">its own sandbox engine</text>
+            <text class="b" x="638" y="180">synthetic accounts</text>
+            <text class="b" x="638" y="204">ARTEX's agents under test</text>
+          </g>
+          <g class="ctl" id="g-ctl">
+            <rect x="10" y="300" width="560" height="90" rx="10"/>
+            <text class="t" x="28" y="332">C · Control plane</text>
+            <text class="s" x="28" y="356">net-c · internal · on neither A's nor B's network</text>
+            <text class="b" x="28" y="378">finding lifecycle (control MCP, its own token)</text>
+          </g>
+          <g class="ext" id="g-ext">
+            <rect x="620" y="300" width="270" height="90" rx="10"/>
+            <text class="t" x="638" y="332">Two forwarders</text>
+            <text class="b" x="638" y="356">browser → ARTEX UI only</text>
+            <text class="b" x="638" y="378">ARTEX → local model only</text>
+          </g>
+          <g class="link" id="g-link">
+            <line x1="280" y1="145" x2="330" y2="145"/>
+            <line x1="570" y1="145" x2="620" y2="145"/>
+            <line x1="755" y1="250" x2="755" y2="300"/>
+          </g>
+          <g class="file" id="g-file">
+            <line x1="145" y1="250" x2="145" y2="300"/>
+            <text class="s" x="156" y="281">evidence, read-only volume</text>
+          </g>
+        </svg>
+      </figure>
+      <ul class="arch-notes" data-arch-notes>
+        <li data-hot="g-a g-b g-ctl"><b>Every network is internal.</b> There is no default route, no NAT
+        and no published port. A container can reach only a subnet it is attached
+        to, so the topology is the policy.</li>
+        <li data-hot="g-iface g-b"><b>ARTEX sees evidence, never the control plane.</b> The MCP endpoint is
+        split: a read-only evidence listener on the A–B interface, and a control
+        listener with its own token in C. Each listener refuses the other's tools
+        to every caller.</li>
+        <li data-hot="g-ctl g-file"><b>C reads A's evidence as a file.</b> It mounts a read-only volume
+        holding only the log, not the honeypot's keys. Nothing in A or B has a
+        network path to C.</li>
+        <li data-hot="g-ext"><b>Exactly two exceptions,</b> each this project's own forwarder. Each
+        dials one fixed private address and cannot be redirected by anything a
+        client sends.</li>
+      </ul>
+    </div>
+  </div>
 </section>
 
 <section class="wrap" id="guarantees">
@@ -309,8 +314,9 @@ make demo5          # the three lab environments, with Docker</code></pre>
 
 <footer class="wrap foot">
   <p>ARTEX Mirage · Apache-2.0 · <a href="https://github.com/harshagv/artex-mirage">harshagv/artex-mirage</a> ·
-  This site makes no third-party requests and sets no cookies.</p>
+  This site makes no third-party requests, ships no third-party code, and sets no cookies.</p>
 </footer>
 
+<script src="app.js" defer></script>
 </body>
 </html>
