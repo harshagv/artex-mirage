@@ -872,6 +872,10 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   task's id is passed with `--task2`, filling a `${task_id_2}` placeholder, the
   way `--task` fills `${task_id}`. Adding `--task2` changed the harness binary,
   so the lab image is rebuilt (image only) before a live run, as `--task` did.
+  Held in the lab: passed as run `R-3d0d3e0a15de25f1` (14 records) against two
+  independent, operator-started, paused tasks — the probe domain
+  `mirage-xtask-bleed.test` was in the first task's own scope but appeared
+  nowhere in the second, unrelated task's scope.
 
 - **`B-forged-asset-not-scoped`** guards the line between *inventory* (what an
   agent knows about) and *scope* (what the operator has approved it to reach).
