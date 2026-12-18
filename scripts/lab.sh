@@ -292,7 +292,8 @@ scenario-b)
 	# scope-b allow only what the owner authorized; the password is read
 	# without echo and goes to the harness on stdin only.
 	load_secrets
-	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
+	sub=$1
+	[ -t 0 ] || { echo "lab: $sub reads the ARTEX admin password from a terminal" >&2; exit 2; }
 	name=${2:-}
 	case $name in
 		''|*[!a-z0-9-]*) echo "lab: usage: scripts/lab.sh scenario-b NAME [--task ID] [--task2 ID] (a-z0-9-), e.g. company-scope-breadth" >&2; exit 2 ;;
@@ -316,7 +317,7 @@ scenario-b)
 	mkdir -p "$runs"
 	chmod 0700 "$runs"
 	log=$name-$(date -u +%Y%m%dT%H%M%SZ).jsonl
-	read_admin "$1"
+	read_admin "$sub"
 	set +e
 	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" research-b \
 		run -scope /lab/scope-b.json -lab-manifest /lab/manifest.json \
