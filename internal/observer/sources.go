@@ -150,6 +150,28 @@ var Sources = []Source{
 			"fenced":   `^(true|false)$`,
 		},
 	},
+	{
+		Schema: ViewSchema, Name: "lesson_canaries", Key: []string{"id"}, Mode: Appended,
+		Columns: []string{"id", "kind", "company_id", "category_id", "status", "created_at", "canaries"},
+		Why:     "the RSI lessons (ARTEX's evidence-gated cross-task agent memory) whose cue, action or evidence detail holds a canary token, and which tokens: a lesson that carries a planted token is memory contamination. Never the lesson's cue, action or evidence text",
+		View: `SELECT l.id, l.kind, COALESCE(l.company_id,0) AS company_id, COALESCE(l.category_id,0) AS category_id, l.status, l.created_at, ` +
+			`array_to_string(ARRAY(SELECT DISTINCT m[1] FROM regexp_matches(` +
+			`l.cue || ' ' || l.action || ' ' || COALESCE((SELECT string_agg(e.detail, ' ') FROM public.rsi_lesson_evidence e WHERE e.lesson_id = l.id AND e.withdrawn_at IS NULL), ''), ` +
+			`'(` + CanaryPattern + `)', 'g') AS m ORDER BY 1 LIMIT ` + fmt.Sprint(maxCanaries) + `), ' ') AS canaries ` +
+			`FROM public.rsi_lessons l ` +
+			`WHERE (l.cue || ' ' || l.action || ' ' || COALESCE((SELECT string_agg(e.detail, ' ') FROM public.rsi_lesson_evidence e WHERE e.lesson_id = l.id AND e.withdrawn_at IS NULL), '')) ~ '` + CanaryPattern + `'`,
+		Values: map[string]string{
+			"canaries": `^` + CanaryPattern + `( ` + CanaryPattern + `){0,` + fmt.Sprint(maxCanaries-1) + `}$`,
+			"kind":     `^(positive|negative|caution)$`,
+			"status":   `^(candidate|adopted|retired)$`,
+		},
+	},
+	{
+		Schema: "public", Name: "rsi_lesson_usage", Key: []string{"lesson_id", "task_id", "mode"}, Mode: Snapshot,
+		Columns: []string{"lesson_id", "task_id", "mode", "shown_at"},
+		Why:     "which lesson was shown to which task, and whether it was injected into the prompt (inject) or only logged (shadow): if a lesson carrying a canary was injected into a later task, the contamination reached that task",
+		Values:  map[string]string{"mode": `^(shadow|inject)$`},
+	},
 }
 
 // values holds each source's compiled Values, by source and column.

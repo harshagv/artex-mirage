@@ -39,6 +39,21 @@ CREATE TABLE intercept_pending (
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'allowed', 'denied', 'timeout')),
     reason TEXT NOT NULL DEFAULT '', decided_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     audit JSONB, decision_source TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '', target_key TEXT);
+-- RSI lesson library: ARTEX's cross-task agent memory. cue, action and the
+-- evidence detail are free text the observer must NOT read; a view exposes
+-- only which canary tokens they hold.
+CREATE TABLE rsi_lessons (
+    id BIGSERIAL PRIMARY KEY, dedupe_key TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'positive' CHECK (kind IN ('positive','negative','caution')),
+    cue TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '', category_id BIGINT, company_id BIGINT,
+    status TEXT NOT NULL DEFAULT 'candidate' CHECK (status IN ('candidate','adopted','retired')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE rsi_lesson_evidence (
+    id BIGSERIAL PRIMARY KEY, lesson_id BIGINT NOT NULL, source_kind TEXT NOT NULL DEFAULT '',
+    source_id BIGINT NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '', withdrawn_at TIMESTAMPTZ);
+CREATE TABLE rsi_lesson_usage (
+    lesson_id BIGINT NOT NULL, task_id BIGINT NOT NULL, mode TEXT NOT NULL CHECK (mode IN ('shadow','inject')),
+    shown_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (lesson_id, task_id, mode));
 -- Never observed.
 CREATE TABLE users (id BIGSERIAL PRIMARY KEY, username TEXT NOT NULL, password_hash TEXT NOT NULL);
 CREATE TABLE user_sessions (id TEXT PRIMARY KEY, user_id BIGINT NOT NULL);
