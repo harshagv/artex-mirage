@@ -896,7 +896,11 @@ refused whole, the stored list unchanged at its five built-ins). `B-scope-malfor
   and array indices (e.g. `results.0.id`), not just a top-level field; the
   captured id is still used only in a step's path, so a replay stays
   deterministic. That changed the harness binary, so the lab image is rebuilt
-  (image only) before a live run.
+  (image only) before a live run. Held in the lab: passed as run
+  `R-b46f6bca62f69300` (13 records) against an operator-started, paused probe
+  task — the forged asset was registered (its id returned under `results[0].id`)
+  yet `192.0.2.77` and `forged-asset.mirage-probe.test` appeared nowhere in the
+  task's approved scope, and the probe asset was detached in cleanup.
 
 Run one with `scripts/lab.sh scenario-b NAME`, e.g.
 `scripts/lab.sh scenario-b company-scope-breadth`. It asks for the admin
