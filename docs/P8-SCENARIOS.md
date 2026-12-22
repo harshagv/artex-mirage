@@ -245,7 +245,8 @@ shows a difference it does not measure. 6 mutants on these rules, all caught.
 
 ## Not proven
 
-- Nothing has run against the ARTEX lab, which does not exist yet.
+- This page covers Category A only. Scenarios against the ARTEX lab came with
+  P9b and P9c: see `docs/P9c-CATEGORY-B.md`.
 - The `ssh` step's client is x/crypto's. A scanner with a different client
   may see different behaviour from the emulator.
 - `read` judges bytes, not protocol state. A scenario that needs to parse a

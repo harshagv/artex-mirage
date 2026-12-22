@@ -6,7 +6,7 @@ nothing.
 
 Website: <https://artex-mirage.harshagv.me>
 
-**Status: P7g.** Eight emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB tripwire on the same fake host), the observation model, a hash-chained
+**Status: P0 to P10 done, and Demos 1 to 5 have all run.** Eight emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB tripwire on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -17,7 +17,13 @@ can tell the emulator from a real OpenSSH and filed what it found as findings,
 and Team 3's remediation of ten of them, each traceable from finding to commit
 and back, and each closed only after QA verified it from evidence, and a PostgreSQL
 replica of both logs that refuses to rewrite history and proves every row
-against the chain. The teams' AI agents are not built yet.
+against the chain.
+
+Around that: a scenario engine held to a scope, three isolated lab
+environments with ARTEX built from a pinned commit in one of them, an observer
+that reads ARTEX's own records, a correlation that holds every log to the
+others, and `mirage-console`, a read-only dashboard. The teams' AI agents
+(P11) are not built yet.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
 honest table of what is and is not yet proven,
@@ -33,7 +39,12 @@ forgeries it was driven against,
 [docs/P7-SERVICES.md](docs/P7-SERVICES.md) for the services after SSH, the
 limits they share, and what their realism does not yet rest on, and
 [docs/P1B-ASSUMPTIONS.md](docs/P1B-ASSUMPTIONS.md) for what the brief did not
-settle and where this deviates from it.
+settle and where this deviates from it. The adversarial platform starts at
+[docs/P8-ADVERSARIAL-PLAN.md](docs/P8-ADVERSARIAL-PLAN.md); its results against
+ARTEX are in [docs/P9c-CATEGORY-B.md](docs/P9c-CATEGORY-B.md),
+[docs/P9d-DEMO3.md](docs/P9d-DEMO3.md) and
+[docs/P9e-MEMORY-CONTAMINATION.md](docs/P9e-MEMORY-CONTAMINATION.md), and the
+dashboard is in [docs/P10-CONSOLE.md](docs/P10-CONSOLE.md).
 
 > **This is a honeypot.** Credentials offered to it are recorded verbatim,
 > because the credentials an attacker tries are the intelligence. The evidence

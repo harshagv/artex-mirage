@@ -469,8 +469,8 @@ and appends a second start. Checked: up, down, up, stop; both exited 0.
 In a fresh lab, ARTEX has run no task, so the live pass writes no batch.
 The row path is proven by the package tests, which run against a real
 PostgreSQL with ARTEX's tables, the columns never to be read, and tables
-never to be seen (`internal/observer/testdata`). Rows will flow in the lab
-once the operator runs a task in ARTEX (P9c).
+never to be seen (`internal/observer/testdata`). Rows have
+flowed live since the first ARTEX tasks ran (P9c).
 
 **Breakages, each caught.** Sixteen in the code, each failing a test:
 - not checking extra column grants, whole-table privileges, memberships,

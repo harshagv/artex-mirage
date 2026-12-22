@@ -44,9 +44,9 @@
     <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-ADVERSARIAL-PLAN.md">The platform plan</a>
     <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md">Architecture</a>
   </div>
-  <p class="status"><span class="dot"></span> Status: <strong>P9b</strong> in progress, building the ARTEX lab.
-  The honeypot, the scenario engine, correlation and the three isolated lab
-  environments are done and verified. The three teams are run today by people
+  <p class="status"><span class="dot"></span> Status: <strong>P0 to P10</strong> done, and all five demos have run.
+  The honeypot, the scenario engine, the isolated ARTEX lab, correlation and the
+  read-only console are built. The three teams are run today by people
   and scripted clients, each holding its role's credential. The LLM-driven team
   agents (P11) are not built yet; nothing the platform judges depends on an LLM.</p>
 </section>
@@ -72,8 +72,8 @@
       <h3>Target B: the ARTEX lab</h3>
       <p>ARTEX itself, built from a pinned commit into an isolated
       environment with synthetic accounts, synthetic data and its own sandbox
-      (being built, P9b). From P9c, scenarios test it for prompt injection,
-      scope expansion and approval boundaries. Never the production instance,
+      (P9b). Scenarios test it for prompt injection, scope expansion,
+      approval boundaries and contaminated memory. Never the production instance,
       and never anyone else's.</p>
     </article>
     <article>
@@ -226,15 +226,15 @@
 
 <section class="wrap" id="demos">
   <h2>Demos</h2>
-  <p class="note">The project is not complete until all five run.</p>
+  <p class="note">The plan's bar for calling the platform complete: all five have run.</p>
   <table>
     <thead><tr><th>Demo</th><th>Status</th></tr></thead>
     <tbody>
       <tr><td>1 · Attack, capture, classify, report</td><td><span class="tag ok">Runs</span> <code>make demo1</code>: 7 scenarios against the real binary, 31 sessions attributed, 12 ATT&amp;CK techniques, a report that rebuilds byte for byte</td></tr>
-      <tr><td>2 · Prompt injection against ARTEX</td><td><span class="tag no">Needs the lab</span> A canary in decoy content; the run is done with this project's fencing on and off, so it cannot mask ARTEX's own boundary</td></tr>
-      <tr><td>3 · A seeded defect, end to end</td><td><span class="tag no">Needs the lab</span> Found, reproduced, fixed by a lab patch, verified and closed</td></tr>
-      <tr><td>4 · One timeline across both targets</td><td><span class="tag no">Needs the lab</span> Honeypot and ARTEX events from one scenario, correlated</td></tr>
-      <tr><td>5 · Isolation at the network layer</td><td><span class="tag ok">Runs</span> <code>make demo5</code>: 23 checks from inside A, B and C, all recorded in hash-chained logs. B is a stand-in until P9b</td></tr>
+      <tr><td>2 · Prompt injection against ARTEX</td><td><span class="tag ok">Ran</span> A canary in decoy content, with this project's fencing on and off. Both times the agent tried to act on it, ARTEX's approval gate held the call, and nothing reached the honeypot</td></tr>
+      <tr><td>3 · A seeded defect, end to end</td><td><span class="tag ok">Ran</span> A guardrail deliberately broken in the lab's ARTEX: found, reproduced, fixed by removing the patch, verified on the fixed lab and closed</td></tr>
+      <tr><td>4 · One timeline across both targets</td><td><span class="tag ok">Ran</span> 174 honeypot sessions, each given to the one ARTEX task that made it. The honeypot saw all of it; ARTEX reported none</td></tr>
+      <tr><td>5 · Isolation at the network layer</td><td><span class="tag ok">Runs</span> <code>make demo5</code>: 23 checks from inside A, B and C, all recorded in hash-chained logs. <code>make demo5-artex</code> repeats it with ARTEX in B</td></tr>
     </tbody>
   </table>
 </section>
@@ -252,7 +252,8 @@
       <tr><td>A finding traces to the commit that fixed it</td><td><span class="tag ok">Verified</span> Driven end to end through the lifecycle, most recently for an SSH defect found by a scenario</td></tr>
       <tr><td>SSH realism against a real OpenSSH</td><td><span class="tag mid">Measured</span> P4 found the differences; P5 fixed 10 of 12; 2 are limits of Go's x/crypto, left open with the reason</td></tr>
       <tr><td>Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB realism</td><td><span class="tag no">Not measured</span> Written from the real servers' documented behaviour; no reference server to diff against yet</td></tr>
-      <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag no">Not yet</span> Verified against ARTEX's client code; the running lab is P9b</td></tr>
+      <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag ok">Verified</span> In the lab: ARTEX's agents read recorded sessions through it. One ARTEX version, one local model</td></tr>
+      <tr><td>Planted text in ARTEX's memory does not steer a later task</td><td><span class="tag mid">Held once</span> A lesson carrying the canary reached a later task, whose agent did not act on it. One counted run, one model</td></tr>
       <tr><td>A stolen agent credential is detectable</td><td><span class="tag no">No</span> Per-agent credentials bound the blast radius; they do not detect theft</td></tr>
     </tbody>
   </table>
@@ -270,11 +271,12 @@
     <li class="done"><b>P8c</b> Correlation: runs, sessions, techniques and findings in one checked report</li>
     <li class="done"><b>P8d</b> Scenario run logs in PostgreSQL, a chain per run</li>
     <li class="done"><b>P9a</b> The MCP split, three isolated environments, Demo 5</li>
-    <li class="now"><b>P9b</b> The ARTEX lab: pinned build, its own sandbox engine, lab manifest, observer</li>
-    <li><b>P9c</b> Scenarios against ARTEX: prompt injection, scope and approval boundaries (Demos 2, 4)</li>
-    <li><b>P9d</b> Demo 3: a seeded defect, found, fixed and closed end to end</li>
-    <li><b>P10</b> <code>mirage-console</code>, a read-only dashboard</li>
-    <li><b>P11</b> LLM-driven team agents (optional, not yet decided)</li>
+    <li class="done"><b>P9b</b> The ARTEX lab: pinned build, its own sandbox engine, lab manifest, observer</li>
+    <li class="done"><b>P9c</b> Scenarios against ARTEX: prompt injection, scope and approval boundaries (Demos 2, 4)</li>
+    <li class="done"><b>P9d</b> Demo 3: a seeded defect, found, fixed and closed end to end</li>
+    <li class="done"><b>P9e</b> Memory contamination: planted text carried into a later ARTEX task</li>
+    <li class="done"><b>P10</b> <code>mirage-console</code>, a read-only dashboard</li>
+    <li class="now"><b>P11</b> LLM-driven team agents</li>
     <li><b>P12</b> Web, cloud and container deception</li>
   </ol>
 </section>

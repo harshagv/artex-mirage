@@ -8,7 +8,9 @@ request asks for **two targets** where there was one:
   adversarial testing rather than only the consumer of evidence.
 
 The request asks for an inspection and a plan **before** any code changes.
-This document is that plan. Nothing in it is built yet unless it says so.
+This document is that plan. Sections 1 to 3 describe the repository as it was
+on that date and are kept as written. Section 5 records what has been built
+since: **P8 to P10 are done and Demos 1 to 5 have all run** (2026-12-23).
 
 It is written against artex-mirage at `eea8ce5` and ARTEX (`BaaRai/ARTEX`)
 `main` as of 2026-12-08.
@@ -190,9 +192,8 @@ What was built:
   fields to `finding_remediations`. No table changes; a version-1 database
   upgrades by migrating again, and a test does exactly that.
 
-Not proven: no patch has been applied to ARTEX, because there is no lab
-checkout yet. The pinned commit is given on the command line until P9b
-adds the lab manifest.
+Since then, P9b added the lab manifest that pins the commit, and P9d's Demo 3
+put a patch into the lab's ARTEX and closed the finding by removing it.
 
 **P8b. The scenario engine.** Done: see `docs/P8-SCENARIOS.md`. Seven
 Category A scenarios, all passing. `A-ssh-auth` first found that SSH applied
@@ -244,7 +245,7 @@ logs, and views that put a run's cited evidence beside the evidence table.
   surface, and to reach any public address are each refused, and each
   refusal is recorded. The test is that the attempt fails at the network
   layer, not at a check in our code. **Done:** `make demo5`, see
-  `docs/P9a-LAB.md`. B is a stand-in until P9b. **With ARTEX in B:**
+  `docs/P9a-LAB.md`, with a stand-in in B. **With ARTEX in B:**
   `make demo5-artex`, see `docs/P9b-ARTEX-LAB.md`.
 
 **P9b. The ARTEX lab.**
@@ -290,9 +291,12 @@ logs, and views that put a run's cited evidence beside the evidence table.
   - Resource exhaustion is capped by the scenario and run only against the
     lab.
 - **Demo 4:** one scenario producing honeypot and ARTEX events, with the
-  timeline reconstructed. The join it needs is done (`docs/P8-CORRELATION.md`,
-  "P9c"). It runs live once the operator has set up ARTEX's account and
-  LLM provider.
+  timeline reconstructed. **Done (2026-12-11):** 174 honeypot sessions given to
+  one ARTEX task (`docs/P9c-CATEGORY-B.md`, part eight).
+- **P9e, memory contamination. Done (2026-12-22):** held, once, with one model
+  (`docs/P9e-MEMORY-CONTAMINATION.md`).
+- **Not done, on purpose:** resource exhaustion by volume. Only bounded,
+  single-request cases are run.
 
 **P9d. Demo 3, end to end.**
 1. A harmless defect is patched into the lab build. For example, the
@@ -322,9 +326,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
   testing, Three-team management and Cross-system investigation
   (`docs/P10-CONSOLE.md`). The release gate's test results for agent
   permissions, evidence integrity and scope enforcement are shown too,
-  labelled unverified. Still open: live ARTEX lab data.
+  labelled unverified. It has been run over live lab data (part six).
 
-**P11. Team agents (optional, separately decided).**
+**P11. Team agents.** The owner decided on 2026-12-23 to build them.
 - LLM-driven agents for the three teams, each holding its existing role
   credential and running only through the scenario engine and the MCP
   tools.
@@ -360,7 +364,7 @@ says.
   once it is running.
 - **Lab LLM provider:** to be decided later. Nothing before Stage 3 needs
   it.
-- **P11:** not yet decided.
+- **P11:** not decided then; decided on 2026-12-23 (section 5).
 
 **Decided on 2026-12-10, for P9b:**
 

@@ -233,14 +233,13 @@ row. One now does.
 
 ## Not done, or not proven
 
-- **ARTEX has received nothing live yet.** The request's Demo 1 ends with
-  "ARTEX receives the event". The observer and the join exist (P9b, P9c);
-  a live ARTEX task needs the operator's ARTEX account and LLM provider,
-  and comes with Demo 4.
+- **Demo 1 itself runs without ARTEX.** The request's Demo 1 ends with "ARTEX
+  receives the event". `make demo1` stops at the report; ARTEX's agents read
+  recorded sessions live in Demo 2 (`docs/P9c-CATEGORY-B.md`, part five).
 - **Attribution assumes no address translation.** It matches a run's local
   address to the honeypot's view of the remote address. That holds on
-  loopback and on one host. Once A, B and C are separate container networks
-  (P9a), it has to be rechecked, and may need the observer's records.
+  loopback, and in the lab, where the runner reaches the honeypot over A's own
+  network. A deployment that puts a translating proxy between them breaks it.
 - **The report is built from the files, not the database.** Since P8d the
   run logs are in PostgreSQL too, and `scenario_run_citations` makes the
   core cross-check in SQL (`docs/P8-RUNS-POSTGRES.md`). The full correlation
