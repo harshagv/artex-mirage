@@ -156,6 +156,10 @@ services:
       # The provider itself is added by the operator in ARTEX's UI.
       ARTEX_LLM_PRIVATE_ENDPOINTS: 172.30.3.40:11434
       ARTEX_UPDATE_CHECK: "0"
+      # ARTEX's own switch for cross-task lessons, and its default. Only the
+      # P9e exercise turns it on (docs/P9e-MEMORY-CONTAMINATION.md), with
+      # MIRAGE_RSI_LESSONS=inject for one `lab.sh up`.
+      ARTEX_RSI_LESSONS: ${MIRAGE_RSI_LESSONS:-off}
     volumes:
       - artex-data:/app/data
       - artex-tasks:/app/data/tasks

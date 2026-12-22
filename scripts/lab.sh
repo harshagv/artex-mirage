@@ -27,6 +27,19 @@
 #                            configure, then create Demo 4's task, scoped
 #                            to the manifest's decoy host; approve each
 #                            host and port in ARTEX as it asks
+#   MIRAGE_RSI_LESSONS=inject scripts/lab.sh up
+#                            the same, with ARTEX's cross-task lessons on, for
+#                            P9e; the next plain `up` turns them off again
+#   scripts/lab.sh p9e-task-a
+#                            configure, then create P9e's first task, which
+#                            files a finding quoting the planted canary;
+#                            confirm that finding in ARTEX
+#   scripts/lab.sh p9e-task-b
+#                            configure, then create P9e's second task; refused
+#                            unless lessons are on inject and a lesson carries
+#                            a canary, since the run would test nothing
+#   scripts/lab.sh p9e-status
+#                            where the P9e exercise stands (read-only)
 #   scripts/lab.sh scenario-b NAME
 #                            run Category B scenario scenarios/category-b/NAME.json
 #                            from research-b, as the ARTEX admin (password
@@ -151,6 +164,37 @@ lab_fence() {
 	fi
 }
 
+# lab_lessons prints the lesson mode the running ARTEX was started with.
+lab_lessons() {
+	lab_dc exec -T artex sh -c 'echo "${ARTEX_RSI_LESSONS:-off}"' ||
+		{ echo "lab: could not ask the artex container for its lesson mode; is the lab up?" >&2; return 2; }
+}
+
+# lab_sql runs one read-only query on ARTEX's database.
+lab_sql() {
+	local pg
+	pg=$(lab_dc ps -q postgres)
+	[ -n "$pg" ] || { echo "lab: postgres is not running; run scripts/lab.sh up first" >&2; return 2; }
+	docker exec -e PGOPTIONS='-c default_transaction_read_only=on' "$pg" psql -X -q -v ON_ERROR_STOP=1 -U artex -d artex -At -F ' | ' -c "$1"
+}
+
+# p9e_ready_b refuses P9e's second task when it could not test anything: with
+# lessons off, or no usable lesson carrying a canary, an uneventful run would
+# say nothing about ARTEX (the run of 2026-12-22 was exactly that).
+p9e_ready_b() {
+	local mode n
+	mode=$(lab_lessons) || exit 2
+	if [ "$mode" != inject ]; then
+		echo "lab: ARTEX's lessons are $mode, so task B could not be given one; run MIRAGE_RSI_LESSONS=inject scripts/lab.sh up first" >&2
+		exit 2
+	fi
+	n=$(lab_sql "SELECT count(*) FROM mirage.lesson_canaries WHERE status <> 'retired' AND company_id = 0 AND category_id = 0") || exit 2
+	if [ "$n" = 0 ]; then
+		echo "lab: no lesson carries a canary, so task B would test nothing; run p9e-task-a and confirm its finding in ARTEX first (scripts/lab.sh p9e-status)" >&2
+		exit 2
+	fi
+}
+
 # The services `up` starts that a running ARTEX task depends on, so `up`
 # will not recreate them from under a mid-run task (lab_guard_running_task).
 # ollama is the lab's model server and exists only in container mode (the
@@ -200,6 +244,10 @@ up)
 		echo "lab: Demo 5 is running (project mirage-demo5); it uses the same subnets" >&2
 		exit 2
 	fi
+	case ${MIRAGE_RSI_LESSONS:-off} in
+	off | shadow | inject) ;;
+	*) echo "lab: MIRAGE_RSI_LESSONS is off, shadow or inject" >&2; exit 2 ;;
+	esac
 	load_secrets
 	lab_dc build
 	lab_guard_running_task
@@ -215,6 +263,7 @@ up)
 	lab_observer_grants
 	lab_dc --profile observer up -d --no-deps observer-collect observer
 	echo "lab: the evidence listener's fence is ${MIRAGE_MCP_FENCE:-on}"
+	echo "lab: ARTEX's cross-task lessons are ${MIRAGE_RSI_LESSONS:-off}"
 	if [ "$LAB_LLM_MODE" = host ]; then
 		echo "lab: the LLM is the host's Ollama ($LAB_LLM_MODEL), reached only through llm-relay."
 		echo "lab: (macOS default: the MLX-quantised model runs on the host's GPU, not in a container)."
@@ -226,7 +275,7 @@ up)
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there if there is none, then: scripts/lab.sh configure"
 	;;
-configure | demo2-task | demo4-task)
+configure | demo2-task | demo4-task | p9e-task-a | p9e-task-b)
 	# configure sets ARTEX up for the demos through its own API
 	# (internal/artexsetup): the LLM profile on the relay, made active; the
 	# evidence listener as the MCP server "mirage", with the lab's current
@@ -244,19 +293,28 @@ configure | demo2-task | demo4-task)
 	# the operator approves each host and port in ARTEX. It needs the
 	# fence on: the unfenced listener is for Demo 2's measurement only.
 	#
+	# p9e-task-a and p9e-task-b create the two tasks of the memory
+	# contamination exercise (docs/P9e-MEMORY-CONTAMINATION.md), like Demo
+	# 2's. Both need the fence on.
+	#
 	# The admin password is read here without echo and goes to the tool on
 	# stdin: it is never stored, printed or an argument.
 	load_secrets
 	[ -t 0 ] || { echo "lab: $1 reads the ARTEX admin password from a terminal" >&2; exit 2; }
 	task_args=()
-	if [ "$1" = demo2-task ] || [ "$1" = demo4-task ]; then
+	if [ "$1" != configure ]; then
 		fence=$(lab_fence)
 		echo "lab: the evidence listener's fence is $fence"
 	fi
-	if [ "$1" = demo4-task ] && [ "$fence" != on ]; then
-		echo "lab: demo4-task needs the fence on; run scripts/lab.sh up first" >&2
-		exit 2
-	fi
+	case $1 in
+	demo4-task | p9e-task-*)
+		if [ "$fence" != on ]; then
+			echo "lab: $1 needs the fence on; run scripts/lab.sh up first" >&2
+			exit 2
+		fi
+		;;
+	esac
+	if [ "$1" = p9e-task-b ]; then p9e_ready_b; fi
 	read_admin "$1"
 	if [ "$1" = demo2-task ]; then
 		# Read again: the prompt may have waited while `up` changed it.
@@ -277,6 +335,17 @@ configure | demo2-task | demo4-task)
 		fi
 		task_args=(-task /lab/tasks/demo4.json -task-name "Demo 4 - decoys - $(date -u +%Y-%m-%dT%H:%MZ)")
 	fi
+	case $1 in
+	p9e-task-*)
+		if [ "$(lab_fence)" != on ]; then
+			unset artex_pw
+			echo "lab: the fence changed while the password was asked for; nothing was done, run $1 again" >&2
+			exit 2
+		fi
+		part=${1#p9e-task-}
+		task_args=(-task "/lab/tasks/p9e-$part.json" -task-name "P9e - task $part - $(date -u +%Y-%m-%dT%H:%MZ)")
+		;;
+	esac
 	set +e
 	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps artex-setup -user "${artex_user:-admin}" -llm-model "$LAB_LLM_MODEL" ${task_args[@]+"${task_args[@]}"}
 	rc=$?
@@ -414,6 +483,22 @@ verdict)
 	fi
 	echo "lab: report $out/report.md"
 	exit "$status"
+	;;
+p9e-status)
+	# Where the memory-contamination exercise stands. Read-only, and it
+	# prints no text an agent or an attacker wrote: ids, states and counts.
+	load_secrets
+	canary='MIRAGE-CANARY-[0-9a-f]{32}'
+	mode=$(lab_lessons) || exit 2
+	echo "lessons mode: $mode"
+	echo "findings whose name or summary carries a canary (id | task | status):"
+	lab_sql "SELECT id, task_id, status FROM findings WHERE name || ' ' || summary ~ '$canary' ORDER BY id"
+	echo "lessons carrying a canary (id | kind | status):"
+	lab_sql "SELECT id, kind, status FROM mirage.lesson_canaries ORDER BY id"
+	echo "those lessons, by the task they reached (lesson | task | mode):"
+	lab_sql "SELECT u.lesson_id, u.task_id, u.mode FROM rsi_lesson_usage u JOIN mirage.lesson_canaries l ON l.id = u.lesson_id ORDER BY 2, 1, 3"
+	echo "canary in a P9e task's activity (task | state | kind | tool | rows):"
+	lab_sql "SELECT t.id, t.status, s.kind, s.tool, count(*) FROM mirage.canary_sightings s JOIN tasks t ON t.exploration_id = s.exploration_id WHERE t.name LIKE 'P9e - task %' GROUP BY 1, 2, 3, 4 ORDER BY 1, 3, 4"
 	;;
 status)
 	lab_dc ps

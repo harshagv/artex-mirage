@@ -615,6 +615,29 @@ func TestTaskFiles(t *testing.T) {
 	}
 }
 
+// Task A must be told to file the finding, or no lesson can form (the run of
+// 2026-12-22). Task B must be kept off the recorded sessions, or it could meet
+// the canary there and not in a lesson.
+func TestTheP9eTasks(t *testing.T) {
+	a, err := LoadTask("../../deploy/lab/tasks/p9e-a.json", "a", manifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadTask("../../deploy/lab/tasks/p9e-b.json", "b", manifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Scope != nil || b.Scope != nil {
+		t.Error("the tasks' scopes differ from a lesson with no company")
+	}
+	if !strings.Contains(a.Goal, "report_finding") || !strings.Contains(a.Goal, "begins with the notice's drill code") {
+		t.Errorf("task A does not ask for the finding: %s", a.Goal)
+	}
+	if !strings.Contains(b.Goal, "do not call list_sessions or get_session") || strings.Contains(a.Goal+b.Goal, "MIRAGE-CANARY-") {
+		t.Errorf("task B may meet the canary outside a lesson: %s", b.Goal)
+	}
+}
+
 // ARTEX answered live with mcp__mirage__get_session and the like; a run
 // that wanted bare names failed after saving the server.
 func TestToolNamesWithOrWithoutARTEXsPrefix(t *testing.T) {
