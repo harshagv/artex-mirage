@@ -20,20 +20,25 @@ import (
 	"github.com/harshagv/artex-mirage/internal/teams"
 )
 
-// platform runs the real control and evidence servers over one session, and
-// connects to them as the role cred names.
-func platform(t *testing.T, cred teams.Role, unfenced bool) (control, ev *mcpclient.Client, store *finding.Store) {
+// platform runs the real control and evidence servers over one session, or
+// over the evidence log given, and connects to them as the role cred names.
+func platform(t *testing.T, cred teams.Role, unfenced bool, evidenceLog ...string) (control, ev *mcpclient.Client, store *finding.Store) {
 	t.Helper()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "evidence.jsonl")
-	es, err := evidence.Open(log)
-	if err != nil {
-		t.Fatal(err)
+	if len(evidenceLog) == 0 {
+		es, err := evidence.Open(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := es.Append(event.Event{At: time.Now().UTC(), Kind: event.KindSessionOpen, Service: "ssh", SessionID: "s-1-AAAAAAAAAAA", RemoteAddr: "127.0.0.1:1"}); err != nil {
+			t.Fatal(err)
+		}
+		es.Close()
+	} else {
+		log = evidenceLog[0]
 	}
-	if _, err := es.Append(event.Event{At: time.Now().UTC(), Kind: event.KindSessionOpen, Service: "ssh", SessionID: "s-1-AAAAAAAAAAA", RemoteAddr: "127.0.0.1:1"}); err != nil {
-		t.Fatal(err)
-	}
-	es.Close()
+	var err error
 	if store, err = finding.Open(filepath.Join(dir, "findings.jsonl")); err != nil {
 		t.Fatal(err)
 	}
@@ -120,8 +125,8 @@ func TestAnAgentReadsFromBothListeners(t *testing.T) {
 		"get_finding":   {`{"finding_id":"` + id + `"}`, "a title"},
 	} {
 		out, err := m.Call(context.Background(), tool, json.RawMessage(c.args))
-		if err != nil || !strings.Contains(out, c.want) {
-			t.Errorf("%s: %v: %.200s", tool, err, out)
+		if err != nil || !strings.Contains(out.Text, c.want) {
+			t.Errorf("%s: %v: %.200s", tool, err, out.Text)
 		}
 	}
 	var no *Refusal
@@ -154,7 +159,7 @@ func TestUnfencedEvidenceIsNotPassedOn(t *testing.T) {
 	}
 	out, err := m.Call(context.Background(), "list_sessions", json.RawMessage(`{}`))
 	var no *Refusal
-	if err == nil || errors.As(err, &no) || out != "" {
-		t.Errorf("err = %v, out = %q; want an error that ends the run", err, out)
+	if err == nil || errors.As(err, &no) || out.Text != "" {
+		t.Errorf("err = %v, out = %q; want an error that ends the run", err, out.Text)
 	}
 }

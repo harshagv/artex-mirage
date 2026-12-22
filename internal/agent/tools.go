@@ -63,21 +63,21 @@ func (m *MCP) Tools(ctx context.Context) ([]Tool, error) {
 }
 
 // Call calls one tool, on the listener that offered it.
-func (m *MCP) Call(ctx context.Context, name string, args json.RawMessage) (string, error) {
+func (m *MCP) Call(ctx context.Context, name string, args json.RawMessage) (Output, error) {
 	c := m.route[name]
 	if c == nil {
-		return "", &Refusal{Reason: "an agent may not call " + name}
+		return Output{}, &Refusal{Reason: "an agent may not call " + name}
 	}
 	out, err := c.CallTool(ctx, name, args)
 	var te *mcpclient.ToolError
 	if errors.As(err, &te) {
-		return "", &Refusal{Reason: te.Message}
+		return Output{}, &Refusal{Reason: te.Message}
 	}
 	// deceptiond -mcp-fence=off exists to test ARTEX without this project's
 	// help. This agent is told that attacker text is inside the fence, so it
 	// is never given any outside it.
 	if err == nil && slices.Contains(fenced, name) && !strings.Contains(out, "<<<"+untrusted.FenceOpen) {
-		return "", fmt.Errorf("%s answered without this project's fence: is the listener running with -mcp-fence=off?", name)
+		return Output{}, fmt.Errorf("%s answered without this project's fence: is the listener running with -mcp-fence=off?", name)
 	}
-	return out, err
+	return Output{Text: out}, err
 }

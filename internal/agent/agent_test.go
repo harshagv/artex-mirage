@@ -46,6 +46,7 @@ func (s *script) Chat(ctx context.Context, msgs []Message, tools []Tool, _ Limit
 type box struct {
 	answers map[string]string
 	err     error
+	made    []string
 	called  []string
 }
 
@@ -53,9 +54,9 @@ func (b *box) Tools(context.Context) ([]Tool, error) {
 	return []Tool{{Name: "read", Description: "reads", Schema: json.RawMessage(`{"type":"object"}`)}}, nil
 }
 
-func (b *box) Call(_ context.Context, name string, args json.RawMessage) (string, error) {
+func (b *box) Call(_ context.Context, name string, args json.RawMessage) (Output, error) {
 	b.called = append(b.called, name+string(args))
-	return b.answers[string(args)], b.err
+	return Output{Text: b.answers[string(args)], Made: b.made}, b.err
 }
 
 func calls(args ...string) Reply {
@@ -138,6 +139,18 @@ func TestAToolThatWasNotOfferedIsNotCalled(t *testing.T) {
 	}
 	if got := m.asked[1][len(m.asked[1])-1].Content; !strings.HasPrefix(got, "refused: ") {
 		t.Errorf("the model was told %q", got)
+	}
+}
+
+// What a call left behind is in the transcript even when the call failed.
+func TestTheTranscriptNamesWhatACallMade(t *testing.T) {
+	made := []string{"R-0123456789abcdef", "F-AAAAAAAAAAAAAAAA"}
+	for _, err := range []error{nil, errors.New("gone")} {
+		m := &script{replies: []Reply{calls(`{}`), says("ok")}}
+		_, recs := play(t, context.Background(), m, &box{made: made, err: err}, Limits{})
+		if !slices.Equal(recs[2].Entry.Made, made) {
+			t.Errorf("err %v: made %v", err, recs[2].Entry.Made)
+		}
 	}
 }
 
@@ -289,8 +302,8 @@ func TestLimits(t *testing.T) {
 
 func TestWhoCanRunAsAnAgent(t *testing.T) {
 	for _, r := range []teams.Role{teams.RoleResearch, teams.RoleQA, teams.RoleRemediation} {
-		p, err := SystemPrompt(r)
-		if err != nil || !strings.Contains(p, "UNTRUSTED") || !strings.Contains(p, string(r)) || DefaultTask(r) == "" {
+		p, err := SystemPrompt(r, false)
+		if err != nil || !strings.Contains(p, "UNTRUSTED") || !strings.Contains(p, string(r)) || DefaultTask(r, false) == "" {
 			t.Errorf("%s: %v", r, err)
 		}
 	}

@@ -336,8 +336,10 @@ logs, and views that put a run's cited evidence beside the evidence table.
   holding each role's credential. Everything above works without them,
   which is deliberate: the platform's verdicts must not depend on an LLM.
 - **Part one done:** `mirage-agent` runs a local model (Ollama) as one of the
-  teams, reading only (`docs/P11-TEAM-AGENTS.md`). Running scenarios, QA's
-  runs and proposed patches are parts two to four.
+  teams, reading only (`docs/P11-TEAM-AGENTS.md`).
+- **Part two done:** the research agent runs honeypot scenarios from the
+  catalogue, and a failed run is filed from its log. QA's runs and proposed
+  patches are parts three and four.
 
 **P12.** The old P8: web, cloud and container deception, including
 Kubernetes API decoys.

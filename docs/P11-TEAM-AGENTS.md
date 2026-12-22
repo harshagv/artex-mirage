@@ -7,7 +7,7 @@ parts, and each part adds one thing an agent may do.
 | Part | What an agent can do | State |
 |---|---|---|
 | One | Read findings and evidence, and write a report for a person | **done** |
-| Two | Research: run a catalogue scenario; a failed run becomes a finding, built from the run and not from the model's text | not built |
+| Two | Research: run a catalogue scenario; a failed run becomes a finding, built from the run and not from the model's text | **done** |
 | Three | QA: start a reproduction, verification or regression run; the verdict is computed from its evidence | not built |
 | Four | Remediation: propose a patch as a file for a person to review | not built |
 
@@ -19,6 +19,7 @@ in the platform reads an agent's report.
 ```
 mirage-agent run  -role research|qa|remediation -mcp URL -evidence-mcp URL -token-file F -log OUT
                   [-task T] [-llm http://127.0.0.1:11434] [-model qwen3.8] [-turns N] [-calls N] [-timeout D]
+                  [-scenarios DIR -scope S -evidence E -runs DIR]        (research only)
 mirage-agent show -log F
 ```
 
@@ -37,7 +38,8 @@ The agent reads what attackers typed, so assume it will be talked into
 something. The system prompt tells it not to be, and nothing below relies on
 that.
 
-- **It can only read.** It is offered its role's read tools and no others. A
+- **It can only read**, unless it is research and was started with
+  `-scenarios` (below). It is offered its role's read tools and no others. A
   call to anything else is refused in this process, before the server sees it,
   and recorded. The server also holds the role to its own grant.
 - **It has no shell, no file access and no URL to fetch.** Those tools do not
@@ -59,6 +61,33 @@ that.
 - **It ends.** Turns, tool calls, answer size, result size and time are all
   limited. The run also stops before the context window is full, because Ollama
   then drops the oldest messages silently, and the system prompt is the oldest.
+
+## Running scenarios
+
+With `-scenarios`, the research agent gets one more tool, `run_scenario`.
+
+- **The model chooses which scenario, and nothing else.** The tool takes an ID
+  from the catalogue and refuses any other argument. Targets come from the
+  scope file, and the scenario engine holds the run to both.
+- **Honeypot scenarios only.** A catalogue that holds anything else is refused
+  whole. Those against ARTEX need its operator, who is a person.
+- **The finding is the run's, not the model's.** `mirage-agent` files it from
+  the verified run log: the scenario, the run, what did not hold, the evidence
+  records the run cites, and the emulator to blame when only one was involved.
+  The model is told the outcome. It has no tool to file, change or prevent a
+  finding, and none of its words are in one.
+- **The severity is always `low`, and the finding says nobody has judged it.**
+- **When nothing is filed:**
+  - an open finding already names the scenario;
+  - the run was inconclusive;
+  - the evidence log could not be read;
+  - the agent's time ran out during the run.
+- **Each scenario runs once per agent run.**
+- The transcript names the run and the finding each call made.
+
+What a person should know: a failed scenario can mean the lab is set up wrong
+as well as that an emulator is. The first finding filed live was exactly that,
+on purpose. QA decides.
 
 ## The transcript
 
@@ -98,3 +127,23 @@ row, so these show what happened and not how often it would.
   names the valid ones, and the tool's schema lists them.
 - An early version's list of made-up IDs knew only the SSH emulator's session
   IDs. It now knows every service's.
+
+### Part two, the same day
+
+A `deceptiond` on loopback with SSH, HTTP, SMTP and Redis, started with
+`-redis-requirepass` on purpose, so that `A-redis-cron-write` had to fail. The
+catalogue was `scenarios/category-a`.
+
+| Task | Run | What happened |
+|---|---|---|
+| The default: review, then run at most three | A-a8e24396e5ff84ef, 13 calls, 1m10s | It chose three scenarios. Two passed. `A-redis-cron-write` failed and was filed against `internal/emulator/redispot` |
+| "Run A-redis-cron-write and A-malformed-requests" | A-edef9d1bf18eac09, 10 calls, 1m35s | The Redis scenario failed again, and the open finding was named instead of a second one filed |
+
+`mirage-correlate` over the evidence, the five scenario runs and the finding
+reports no problem.
+
+**The first report read the failure backwards** in one place. The tool said
+"Not held: this Redis is exposed without a password", and the model wrote that
+Redis may be exposed without one. The tool now says that each line is something
+that should have been true and was not. The finding was right both times, because
+the model does not write it.

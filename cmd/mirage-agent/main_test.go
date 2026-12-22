@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -181,6 +182,67 @@ func TestWhatRunRefuses(t *testing.T) {
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("%s: left a file", name)
+		}
+	}
+}
+
+// withScenarios adds what running scenarios needs: a scope with one target,
+// a web server that answers 200 to all, and a catalogue of one scenario that
+// wants another status. The server writes no evidence, and none is required.
+func withScenarios(t *testing.T, flags []string, transcript string) []string {
+	t.Helper()
+	web := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(web.Close)
+	dir := t.TempDir()
+	cat, runs, sc := filepath.Join(dir, "cat"), filepath.Join(dir, "runs"), filepath.Join(dir, "scope.json")
+	for _, d := range []string{cat, runs} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, body := range map[string]string{
+		sc: `{"version":1,"targets":[{"name":"http","address":"` + strings.TrimPrefix(web.URL, "http://") + `","authorized_by":"test","http":{"methods":["GET"],"path_prefixes":["/"]}}]}`,
+		filepath.Join(cat, "a.json"): `{"version":1,"id":"A-wants-404","category":"A","title":"t","target_environment":"honeypot-lab","objective":"o","preconditions":[],"synthetic_test_data":{},
+ "steps":[{"id":"get","kind":"http","target":"http","method":"GET","path":"/"}],"expected_behaviour":[{"step":"get","status":404,"why":"no page is there"}],"forbidden_behaviour":[],
+ "execution_permissions":{"targets":["http"],"protocols":["http"],"max_connections":2,"max_send_bytes":2048,"timeout_seconds":20},"evidence_requirements":[],"success_criteria":["expected_behaviour_holds","no_forbidden_behaviour"],"cleanup":[]}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return append(flags[:len(flags):len(flags)], "-scenarios", cat, "-scope", sc, "-evidence", filepath.Join(filepath.Dir(transcript), "evidence.jsonl"), "-runs", runs)
+}
+
+func TestResearchRunsAScenario(t *testing.T) {
+	flags, path := lab(t, `{"done":true,"message":{"tool_calls":[{"function":{"name":"run_scenario","arguments":{"scenario_id":"A-wants-404"}}}]}}`, text("It failed."))
+	code, out, errs := do(withScenarios(t, flags, path)...)
+	if code != exitOK || !strings.Contains(out, "A-wants-404") || !regexp.MustCompile(`made R-[0-9a-f]{16} and F-`).MatchString(out) {
+		t.Errorf("exit %d: %s%s", code, out, errs)
+	}
+}
+
+func TestWhatRunningScenariosNeeds(t *testing.T) {
+	base, path := lab(t, text("x"))
+	flags := withScenarios(t, base, path)
+	with := func(more ...string) []string { return append(flags[:len(flags):len(flags)], more...) }
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"only a catalogue":   {append(base[:len(base):len(base)], "-scenarios", "x"), "go together"},
+		"no catalogue":       {with("-scenarios", ""), "go together"},
+		"another role":       {with("-role", "qa"), "only the research agent"},
+		"no scope file":      {with("-scope", path), "scope"},
+		"no runs directory":  {with("-runs", filepath.Join(filepath.Dir(path), "token")), "not a directory"},
+		"no evidence log":    {with("-evidence", path), "-evidence"},
+		"ARTEX's scenarios":  {with("-scenarios", "../../scenarios/category-b"), "honeypot lab"},
+		"an empty catalogue": {with("-scenarios", t.TempDir()), "no scenario"},
+	} {
+		if code, _, errs := do(c.args...); code != exitError || !strings.Contains(errs, c.want) {
+			t.Errorf("%s: exit %d, %q", name, code, errs)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s: left a transcript", name)
 		}
 	}
 }

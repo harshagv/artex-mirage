@@ -24,8 +24,9 @@ environments with ARTEX built from a pinned commit in one of them, an observer
 that reads ARTEX's own records, a correlation that holds every log to the
 others, and `mirage-console`, a read-only dashboard. The teams' AI agents
 (P11) have begun: `mirage-agent` lets a local model hold a team's role, read
-the findings and evidence, and write a report. It can change nothing yet
-([docs/P11-TEAM-AGENTS.md](docs/P11-TEAM-AGENTS.md)).
+the findings and evidence, and write a report. As research it can also run
+scenarios against the emulators; a failed one is filed from its log, not from
+the model's words ([docs/P11-TEAM-AGENTS.md](docs/P11-TEAM-AGENTS.md)).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
 honest table of what is and is not yet proven,
@@ -585,7 +586,7 @@ cmd/mirage-lifecycle/      moves findings through the lifecycle; QA decides from
 cmd/mirage-pg/             replicates both logs to PostgreSQL and proves the replica
 cmd/mirage-scenario/       runs and replays attack scenarios; hash-chained run logs
 cmd/mirage-correlate/      joins runs, sessions, techniques and findings into one checked report
-cmd/mirage-agent/          runs a local LLM as one of the three teams, reading only
+cmd/mirage-agent/          runs a local LLM as one of the three teams
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator

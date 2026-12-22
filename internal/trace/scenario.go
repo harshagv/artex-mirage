@@ -34,7 +34,7 @@ type ScenarioRun struct {
 	// and LabCommit the ARTEX commit it pins; empty for a honeypot run.
 	LabManifestSHA256 string
 	LabCommit         string
-	// NotHeld are the checks that did not hold, as "section index: why",
+	// NotHeld are the checks and evidence requirements that did not hold, as "section index: why",
 	// in the log's order, and Head is the log's last hash.
 	NotHeld []string
 	Head    string
@@ -70,7 +70,7 @@ func LoadScenarioRun(path string) (ScenarioRun, error) {
 			}
 		case scenario.RecRunEnd:
 			end = true
-		case scenario.RecCheck:
+		case scenario.RecCheck, scenario.RecEvidence:
 			if e := rec.Entry; e.Held != nil && !*e.Held {
 				r.NotHeld = append(r.NotHeld, fmt.Sprintf("%s %d: %s", e.Section, e.Index, e.Detail))
 			}

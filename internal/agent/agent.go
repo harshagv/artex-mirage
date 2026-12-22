@@ -3,8 +3,9 @@
 //
 // The agent holds its role's own credential and can do only what the runner
 // hands it: the tools its role's grant allows, that the server offers that
-// credential, and that this build lets an agent use. In part one those are
-// the tools that read. Nothing it writes is a verdict. Its report is a
+// credential, and that this build lets an agent use. Those are the tools that
+// read, and for research one that runs a scenario from a catalogue
+// (research.go). Nothing it writes is a verdict. Its report is a
 // model's text, kept in a hash-chained transcript and labelled as such, and
 // no other part of the platform reads it.
 //
@@ -84,7 +85,13 @@ type Toolbox interface {
 	Tools(ctx context.Context) ([]Tool, error)
 	// Call runs one. A *Refusal is the tool saying no, which the model is
 	// told; any other error ends the run.
-	Call(ctx context.Context, name string, args json.RawMessage) (string, error)
+	Call(ctx context.Context, name string, args json.RawMessage) (Output, error)
+}
+
+// Output is what a tool call came to.
+type Output struct {
+	Text string   // for the model
+	Made []string // IDs of the runs and findings the call made, even if it then failed
 }
 
 // Refusal is a tool that ran and refused, or could not use its arguments.
@@ -179,8 +186,7 @@ const lastTurn = "You can call no more tools. Write your report now, from what y
 // run could not start or its transcript could not be written; a run that
 // started and failed says so in its Result.
 func (r *Runner) Run(ctx context.Context, task string, log *Log) (Result, error) {
-	system, err := SystemPrompt(r.Role)
-	if err != nil {
+	if _, err := SystemPrompt(r.Role, false); err != nil {
 		return Result{}, err
 	}
 	if strings.TrimSpace(task) == "" {
@@ -203,6 +209,10 @@ func (r *Runner) Run(ctx context.Context, task string, log *Log) (Result, error)
 	names := make([]string, len(tools))
 	for i, t := range tools {
 		names[i] = t.Name
+	}
+	system, err := SystemPrompt(r.Role, slices.Contains(names, ToolRunScenario))
+	if err != nil {
+		return Result{}, err
 	}
 	runID, err := newRunID()
 	if err != nil {
@@ -309,7 +319,9 @@ func (r *Runner) call(ctx context.Context, c Call, offered []string, res *Result
 		return refuse("you have used all your tool calls")
 	}
 	res.ToolCalls++
-	out, err := r.Tools.Call(ctx, c.Tool, json.RawMessage(c.Arguments))
+	made, err := r.Tools.Call(ctx, c.Tool, json.RawMessage(c.Arguments))
+	out := made.Text
+	e.Made = made.Made
 	var no *Refusal
 	switch {
 	case errors.As(err, &no):

@@ -2,11 +2,17 @@
 // docs/P11-TEAM-AGENTS.md).
 //
 //	run   -role R -mcp URL -evidence-mcp URL -token-file F -log OUT [-task T] [-llm URL] [-model M] [-turns N] [-calls N] [-timeout D]
+//	      [-scenarios DIR -scope S -evidence E -runs DIR]                    (research)
 //	show  -log F
 //
 // run holds the role's own credential and lets the model read findings and
 // evidence through deceptiond's two MCP listeners. It cannot write anything:
-// the write tools are never offered, and a call to one is refused here. The
+// the write tools are never offered, and a call to one is refused here.
+//
+// With -scenarios the research agent can also run a scenario from that
+// catalogue, against the scope file's targets, and choose nothing but which
+// one. A failed run becomes a finding, filed by this program from the run's
+// verified log and not by the model. The
 // whole run goes into a new hash-chained transcript, and the model's report
 // is printed as what it is, a model's text. No verdict comes from it.
 //
@@ -28,7 +34,10 @@ import (
 	"unicode"
 
 	"github.com/harshagv/artex-mirage/internal/agent"
+	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/mcpclient"
+	"github.com/harshagv/artex-mirage/internal/scenario"
+	"github.com/harshagv/artex-mirage/internal/scope"
 	"github.com/harshagv/artex-mirage/internal/teams"
 )
 
@@ -56,18 +65,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fl.SetOutput(stderr)
 	logPath := fl.String("log", "", "the transcript: a new file for run, an existing one for show (required)")
 	var (
-		role, control, evidence, tokenFile, task, llm, model string
+		role, control, sessions, tokenFile, task, llm, model string
 		turns, calls                                         int
 		timeout                                              time.Duration
+		scenarios, scopeFile, evidenceLog, runs              string
 	)
 	if args[0] == "run" {
 		fl.StringVar(&role, "role", "", "research, qa or remediation (required)")
 		fl.StringVar(&control, "mcp", "", "deceptiond's control listener, which has the findings, e.g. http://127.0.0.1:8823/mcp (required)")
-		fl.StringVar(&evidence, "evidence-mcp", "", "deceptiond's evidence listener, which has the sessions, e.g. http://127.0.0.1:8822/mcp (required)")
+		fl.StringVar(&sessions, "evidence-mcp", "", "deceptiond's evidence listener, which has the sessions, e.g. http://127.0.0.1:8822/mcp (required)")
 		fl.StringVar(&tokenFile, "token-file", "", "file holding this role's agent credential, mode 0600 (required)")
 		fl.StringVar(&task, "task", "", "what to do (default: the role's usual review)")
 		fl.StringVar(&llm, "llm", "http://127.0.0.1:11434", "the Ollama server, an IP literal on a private network")
 		fl.StringVar(&model, "model", "qwen3.8", "the model, which must run on that server")
+		fl.StringVar(&scenarios, "scenarios", "", "let the research agent run the honeypot scenarios in this directory; needs -scope, -evidence and -runs")
+		fl.StringVar(&scopeFile, "scope", "", "with -scenarios: the scope file naming the authorised targets")
+		fl.StringVar(&evidenceLog, "evidence", "", "with -scenarios: the honeypot's evidence log, read to judge the runs")
+		fl.StringVar(&runs, "runs", "", "with -scenarios: an existing directory for the scenario run logs")
 		fl.IntVar(&turns, "turns", agent.DefaultLimits.Turns, "answers to ask of the model")
 		fl.IntVar(&calls, "calls", agent.DefaultLimits.ToolCalls, "tool calls it may make")
 		fl.DurationVar(&timeout, "timeout", time.Duration(agent.DefaultLimits.Seconds)*time.Second, "time for the whole run")
@@ -89,19 +103,42 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return show(stdout, recs)
 	}
 
-	if role == "" || control == "" || evidence == "" || tokenFile == "" {
+	if role == "" || control == "" || sessions == "" || tokenFile == "" {
 		return fail("-role, -mcp, -evidence-mcp and -token-file are required")
 	}
 	r := teams.Role(role)
-	if _, err := agent.SystemPrompt(r); err != nil {
+	if _, err := agent.SystemPrompt(r, false); err != nil {
 		return fail("%v", err)
 	}
 	if task == "" {
-		task = agent.DefaultTask(r)
+		task = agent.DefaultTask(r, scenarios != "")
 	}
 	// A limit of 0 means the default inside the package; here it was typed.
 	if turns < 1 || calls < 1 || timeout < time.Second {
 		return fail("-turns and -calls must be at least 1, and -timeout at least 1s")
+	}
+	var research *agent.Research
+	if scenarios != "" || scopeFile != "" || evidenceLog != "" || runs != "" {
+		if scenarios == "" || scopeFile == "" || evidenceLog == "" || runs == "" {
+			return fail("-scenarios, -scope, -evidence and -runs go together")
+		}
+		if r != teams.RoleResearch {
+			return fail("only the research agent runs scenarios")
+		}
+		s, err := scope.Load(scopeFile)
+		if err != nil {
+			return fail("%v", err)
+		}
+		if fi, err := os.Stat(runs); err != nil || !fi.IsDir() {
+			return fail("-runs %s is not a directory", runs)
+		}
+		if _, err := evidence.VerifyFile(evidenceLog); err != nil {
+			return fail("-evidence: %v", err)
+		}
+		research = &agent.Research{Dir: runs, Runner: &scenario.Runner{Scope: s, Dialer: scope.NewDialer(s, 5*time.Second), EvidencePath: evidenceLog, EvidenceWait: 3 * time.Second}}
+		if err := research.LoadCatalogue(scenarios); err != nil {
+			return fail("%v", err)
+		}
 	}
 	lm, err := agent.NewOllama(llm, model)
 	if err != nil {
@@ -115,7 +152,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	for _, l := range []struct {
 		flag, url string
 		to        **mcpclient.Client
-	}{{"-mcp", control, &box.Control}, {"-evidence-mcp", evidence, &box.Evidence}} {
+	}{{"-mcp", control, &box.Control}, {"-evidence-mcp", sessions, &box.Evidence}} {
 		c, err := mcpclient.New(l.url, token, 30*time.Second)
 		if err != nil {
 			return fail("%s: %v", l.flag, err)
@@ -131,7 +168,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	runner := agent.Runner{Role: r, Model: lm, Tools: box,
+	var tools agent.Toolbox = box
+	if research != nil {
+		research.MCP = *box
+		tools = research
+	}
+	runner := agent.Runner{Role: r, Model: lm, Tools: tools,
 		Limits: agent.Limits{Turns: turns, ToolCalls: calls, Seconds: int(timeout / time.Second)}}
 	_, err = runner.Run(ctx, task, log)
 	if cerr := log.Close(); err == nil {
@@ -167,6 +209,9 @@ func show(out io.Writer, recs []agent.Record) int {
 			detail := fmt.Sprintf("%d bytes", e.ResultBytes)
 			if e.Detail != "" {
 				detail = e.Detail
+			}
+			if len(e.Made) > 0 {
+				detail += ", made " + strings.Join(e.Made, " and ")
 			}
 			fmt.Fprintf(w, "  turn %d: %s %s: %s, %s\n", e.Turn, oneLine(e.Tool), oneLine(e.Arguments), e.Outcome, detail)
 		}
