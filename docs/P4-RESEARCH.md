@@ -182,6 +182,18 @@ upgrade quietly changes how the emulator looks on the wire, it fails, and
 someone has to decide whether the change is wanted. After the unstable
 property was marked, it passed 10 runs out of 10 without `-race` and 10 out of 10 with it.
 
+## Seen, and not yet a finding
+
+The battery records *whether* the emulator closes a connection, not how soon.
+On 2026-12-23 GitHub's runner showed that the time can be seen: the emulator
+sends its refusal, writes the evidence record to disk, and only then closes. On
+a Mac the gap was about 4 ms with one client and about 50 ms with twelve at
+once. An SSH server that writes no such record has no reason to wait. It has not
+been compared with a real OpenSSH, so it is not filed; a finding needs that.
+
+The command's tests used a 200 ms window, and failed there when the disk took
+longer than that. They now use the command's default, 1.5 s.
+
 ## Mistakes made, and how they were caught
 
 1. **The first reference was one draw.** Its 13 differences turned out to be

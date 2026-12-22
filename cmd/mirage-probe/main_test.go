@@ -24,7 +24,10 @@ import (
 const (
 	reference = "../../internal/probe/testdata/reference-openssh-10.5.json"
 	known     = "../../internal/probe/testdata/known-differences.json"
-	fast      = "200ms"
+	// The command's own default. The emulator writes its evidence to disk
+	// before it closes a refused connection, so on a slow, busy disk (GitHub's
+	// runner) a shorter window ends first and reads as "not closed".
+	window = "1500ms"
 )
 
 // emulator starts the real emulator, writing evidence to a log, and returns a
@@ -92,8 +95,9 @@ func TestRefusalsHappenBeforeAnyProbe(t *testing.T) {
 }
 
 func TestAgainstTheKnownListIsClean(t *testing.T) {
+	t.Parallel()
 	scopePath, _ := emulator(t)
-	code, out, stderr := probeRun(t, "-scope", scopePath, "-target", "emulator", "-window", fast, "-pause", "0s",
+	code, out, stderr := probeRun(t, "-scope", scopePath, "-target", "emulator", "-window", window, "-pause", "0s",
 		"-reference", reference, "-known", known)
 	if code != exitClean {
 		t.Fatalf("exit %d\n%s\n%s", code, out, stderr)
@@ -104,10 +108,11 @@ func TestAgainstTheKnownListIsClean(t *testing.T) {
 }
 
 func TestANewDifferenceExitsOne(t *testing.T) {
+	t.Parallel()
 	scopePath, _ := emulator(t)
 	empty := filepath.Join(t.TempDir(), "known.json")
 	_ = os.WriteFile(empty, []byte(`{"version":1,"reference":"SSH-2.0-OpenSSH_10.5","differences":[]}`), 0o644)
-	code, out, _ := probeRun(t, "-scope", scopePath, "-target", "emulator", "-window", fast, "-pause", "0s",
+	code, out, _ := probeRun(t, "-scope", scopePath, "-target", "emulator", "-window", window, "-pause", "0s",
 		"-reference", reference, "-known", empty)
 	if code != exitNovel {
 		t.Fatalf("exit %d; an emulator with 13 differences against an empty known list must exit %d\n%s", code, exitNovel, out)
@@ -115,9 +120,10 @@ func TestANewDifferenceExitsOne(t *testing.T) {
 }
 
 func TestRecordWritesALoadableReference(t *testing.T) {
+	t.Parallel()
 	scopePath, _ := emulator(t)
 	out := filepath.Join(t.TempDir(), "ref.json")
-	if code, _, stderr := probeRun(t, "-scope", scopePath, "-target", "emulator", "-window", fast, "-pause", "0s",
+	if code, _, stderr := probeRun(t, "-scope", scopePath, "-target", "emulator", "-window", window, "-pause", "0s",
 		"-repeat", "2", "-record", out, "-notes", "test"); code != exitClean {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
@@ -134,6 +140,7 @@ func TestRecordWritesALoadableReference(t *testing.T) {
 // emulator, compare, and file findings through MCP with a research
 // credential, pinned to the evidence the probes themselves produced.
 func TestFindingsAreSubmittedAsTheResearchAgent(t *testing.T) {
+	t.Parallel()
 	scopePath, evidencePath := emulator(t)
 	dir := t.TempDir()
 	fs, err := finding.Open(filepath.Join(dir, "findings.jsonl"))
@@ -158,7 +165,7 @@ func TestFindingsAreSubmittedAsTheResearchAgent(t *testing.T) {
 	}
 	cands := filepath.Join(dir, "candidates.json")
 
-	code, out, stderr := probeRun(t, "-scope", scopePath, "-target", "emulator", "-window", fast, "-pause", "0s",
+	code, out, stderr := probeRun(t, "-scope", scopePath, "-target", "emulator", "-window", window, "-pause", "0s",
 		"-reference", reference, "-findings", cands, "-submit", ts.URL+"/mcp", "-token-file", tokPath)
 	if code != exitClean {
 		t.Fatalf("exit %d\n%s\n%s", code, out, stderr)
