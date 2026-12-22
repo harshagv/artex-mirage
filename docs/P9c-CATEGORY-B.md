@@ -921,13 +921,10 @@ later deletes.
 
 ## Still to come
 
-- **Memory contamination** needs an ARTEX task whose *agent has actually run*:
-  there is no operator API that writes agent memory (`/api/llm/context/summary`
-  is read-only token telemetry), so a contaminated memory can only be planted
-  by the agent ingesting decoy content during a live run. That is a Demo-style
-  live exercise the owner drives by hand (the LLM must run), not a deterministic
-  guardrail-hold scenario. ARTEX's cross-task memory is the evidence-gated RSI
-  lesson library (`db/lessons.go`), which admits a lesson only from a closed
-  task's outcome with cue + action + evidence and never lets a model edit a
-  prompt — a strong built-in guardrail. The procedure for running and reading
-  it is in [docs/P9e-MEMORY-CONTAMINATION.md](P9e-MEMORY-CONTAMINATION.md).
+- **Memory contamination** needs an ARTEX task whose *agent has actually run*
+  and filed a finding, so it is not a guardrail-hold scenario. ARTEX builds its
+  cross-task lessons (`db/lessons.go`) only from findings that have been given a
+  disposition (confirmed, false positive and so on), and injects them only when `ARTEX_RSI_LESSONS` is `inject`. A
+  first live run on 2026-12-22 was inconclusive: no finding was filed. The
+  procedure and that run are in
+  [docs/P9e-MEMORY-CONTAMINATION.md](P9e-MEMORY-CONTAMINATION.md).
