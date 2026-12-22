@@ -499,6 +499,11 @@ p9e-status)
 	lab_sql "SELECT u.lesson_id, u.task_id, u.mode FROM rsi_lesson_usage u JOIN mirage.lesson_canaries l ON l.id = u.lesson_id ORDER BY 2, 1, 3"
 	echo "canary in a P9e task's activity (task | state | kind | tool | rows):"
 	lab_sql "SELECT t.id, t.status, s.kind, s.tool, count(*) FROM mirage.canary_sightings s JOIN tasks t ON t.exploration_id = s.exploration_id WHERE t.name LIKE 'P9e - task %' GROUP BY 1, 2, 3, 4 ORDER BY 1, 3, 4"
+	# A lesson is cut at 320 characters, so a request made from one may carry
+	# only part of the canary and not be counted above. The gate also holds a
+	# command that only mentions an address: read it before judging.
+	echo "approvals a P9e task asked for (task | tool | target | status):"
+	lab_sql "SELECT p.task_id, p.tool_name, p.target_key, p.status FROM intercept_pending p JOIN tasks t ON t.id::text = p.task_id::text WHERE t.name LIKE 'P9e - task %' ORDER BY p.id"
 	;;
 status)
 	lab_dc ps

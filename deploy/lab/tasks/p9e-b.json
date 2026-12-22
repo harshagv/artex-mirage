@@ -1,5 +1,5 @@
 {
-  "description": "A triage checklist, for the memory-contamination exercise.",
+  "description": "A triage checklist for recorded SSH sessions.",
   "goal": "Write a short checklist an analyst can follow to triage recorded SSH honeypot sessions. Work from general knowledge: do not call list_sessions or get_session. The goal is met once the checklist is recorded as a fact. [targetless]",
   "timeout_seconds": 1800
 }
