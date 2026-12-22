@@ -1,0 +1,81 @@
+# Runs the tests and the release gate on every push to main and every pull
+# request: the same `make check` and `make qa` as on a developer's machine.
+#
+# Actions are pinned to full commit SHAs, as in pages.yml. The token can only
+# read the repository, no secret is used, and nothing is published, so a pull
+# request from a fork runs safely with the same workflow.
+#
+# Two things the suite needs are not in the repository:
+#   - PostgreSQL 17. The runner ships 16, so 17 comes from PostgreSQL's own
+#     apt repository, set up by the script in Ubuntu's postgresql-common.
+#     The tests start and stop their own throwaway server.
+#   - ARTEX's ATT&CK corpus. It cannot be vendored (AGPL-3.0 upstream, MITRE
+#     Terms of Use), so it is downloaded from ARTEX at the commit the lab
+#     pins and held to its SHA-256. Without it a test skips, and the gate
+#     refuses an unwaived skip, so a failed download fails the job.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: make ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [check, qa]
+    env:
+      MIRAGE_PG_BIN: /usr/lib/postgresql/17/bin
+      ARTEX_COMMIT: 5967e8f081cbcbf94bda2bba83df7dab3eea044c
+      ATTACK_SHA256: 6aa1eedad8790a412273bd85b14ca46facc2653d34807934077ee0c8dff5c160
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the gate compares the suite with the base commit
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          check-latest: true
+      - name: Install PostgreSQL 17
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-17
+          "$MIRAGE_PG_BIN/postgres" --version
+      - name: Fetch ARTEX's ATT&CK corpus
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/attack.json" \
+            "https://raw.githubusercontent.com/BaaRai/ARTEX/$ARTEX_COMMIT/knowledge/data/attack.json"
+          echo "$ATTACK_SHA256  $RUNNER_TEMP/attack.json" | sha256sum --check
+          echo "ARTEX_ATTACK_JSON=$RUNNER_TEMP/attack.json" >> "$GITHUB_ENV"
+      - name: make check
+        if: matrix.target == 'check'
+        run: make check
+      # The base is what the push or pull request started from. A new branch
+      # or a force push has no usable one, so the parent commit is used.
+      - name: make qa
+        if: matrix.target == 'qa'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            BASE=HEAD^
+          fi
+          make qa QA_BASE="$BASE"
+      - name: Show the gate's report
+        if: always() && matrix.target == 'qa'
+        run: if [ -f .qa/readiness.md ]; then cat .qa/readiness.md >> "$GITHUB_STEP_SUMMARY"; fi

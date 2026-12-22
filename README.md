@@ -58,7 +58,10 @@ make check
 ```
 
 That is the gate: `gofmt`, `go vet`, and the full suite under `-race`. It needs
-no Docker and no network.
+no Docker and no network, but it does need PostgreSQL's binaries
+(`brew install postgresql@17`). GitHub runs it, and the release gate
+(`make qa`), on every push to main and every pull request
+(`.github/workflows/tests.yml`).
 
 Run it bound to loopback, never accepting authentication:
 
