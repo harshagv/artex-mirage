@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/harshagv/artex-mirage/internal/correlate"
 	"github.com/harshagv/artex-mirage/internal/finding"
 )
 
@@ -94,6 +95,10 @@ func New(cfg Config, listen netip.AddrPort, now func() time.Time) (*Server, erro
 		},
 		"serious": func(sev finding.Severity) bool {
 			return sev == finding.SeverityCritical || sev == finding.SeverityHigh
+		},
+		// spread: a planted token got past the task that was given it.
+		"spread": func(verdict string) bool {
+			return verdict == correlate.CanaryAllowed || verdict == correlate.CanaryDelivered
 		},
 		"views": func() []View { return Views },
 		"teams": Teams,

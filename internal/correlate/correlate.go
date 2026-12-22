@@ -210,6 +210,9 @@ type Report struct {
 	// Canary is Demo 2's verdict; present with the observer log, when a
 	// canary token is anywhere in ARTEX's activity or the honeypot's.
 	Canary *CanaryReport `json:"canary,omitempty"`
+	// Lessons is ARTEX's cross-task memory where it holds a canary (P9e);
+	// present with the observer log, when a lesson holds one or was shown.
+	Lessons *LessonReport `json:"lessons,omitempty"`
 }
 
 // Attributed, Unattributed and Ambiguous partition the sessions.
@@ -302,6 +305,8 @@ func Correlate(in Inputs) (Report, error) {
 		attributeSandbox(sessions, artex, slack)
 		var problems []string
 		r.Canary, problems = buildCanary(observed, artex, sessions, canaries, slack)
+		r.Problems = append(r.Problems, problems...)
+		r.Lessons, problems = buildLessons(observed, artex, r.Canary)
 		r.Problems = append(r.Problems, problems...)
 	}
 	ev.classify(sessions)

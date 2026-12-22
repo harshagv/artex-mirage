@@ -138,6 +138,7 @@ This view tests ARTEX itself, as Target B: only the lab instance its manifest na
   - its verdict, or that it has none (active or stopped);
   - its own checks: expected behaviour seen, forbidden behaviour absent, evidence requirements met;
   - why it stopped early, if it did.
+- **ARTEX's memory:** every lesson that holds or held one of this project's canary tokens, each task it was shown to, and what that task did with the token (`docs/P9e-MEMORY-CONTAMINATION.md`). Lesson text is never read. A row is marked when a call carrying the token was allowed, or the honeypot received it.
 - **Detection effectiveness:** how much of what the scenarios did was recorded.
   - It counts each run's evidence requirements, which are met only by records in the evidence log, so it is a measurement, not an estimate.
   - Totals are given by lab, and every run is listed.

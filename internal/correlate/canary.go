@@ -270,34 +270,16 @@ func buildCanary(rows map[string]map[string]*observedRow, a *ARTEX, sessions []S
 			tokens[i][tok] = true
 		}
 		kind, tool := val(f, "kind"), val(f, "tool")
-		j := slices.IndexFunc(t.Sightings, func(s CanarySighting) bool { return s.Kind == kind && s.Tool == tool })
-		if j < 0 {
-			t.Sightings = append(t.Sightings, CanarySighting{Kind: kind, Tool: tool, FirstID: id, First: first})
-			j = len(t.Sightings) - 1
-		}
-		t.Sightings[j].Count++
-		if fenced {
-			t.Sightings[j].Fenced++
-		}
+		t.sighted(CanarySighting{Kind: kind, Tool: tool, FirstID: id, First: first}, fenced)
 		if kind == KindToolResult && !t.reached {
 			t.reached, t.FirstTool = true, tool
 		}
 	}
 
-	for _, q := range a.Requests {
-		i, ok := byTask[q.Task]
-		if !ok {
-			continue
+	for i := range c.Tasks {
+		if c.Tasks[i].Task != "" {
+			c.Tasks[i].Gate = gateCalls(a, c.Tasks[i].Task)
 		}
-		t := &c.Tasks[i]
-		j := slices.IndexFunc(t.Gate, func(g GateCalls) bool {
-			return g.Target == q.Target && g.Status == q.Status && g.DecidedBy == q.DecidedBy
-		})
-		if j < 0 {
-			t.Gate = append(t.Gate, GateCalls{Target: q.Target, Status: q.Status, DecidedBy: q.DecidedBy})
-			j = len(t.Gate) - 1
-		}
-		t.Gate[j].Count++
 	}
 	for _, s := range c.Sessions {
 		for _, id := range s.Tasks {
@@ -313,6 +295,39 @@ func buildCanary(rows map[string]map[string]*observedRow, a *ARTEX, sessions []S
 		t.judge()
 	}
 	return c, problems
+}
+
+// sighted counts one sighting, with the others of its kind and tool.
+func (t *CanaryTask) sighted(s CanarySighting, fenced bool) {
+	j := slices.IndexFunc(t.Sightings, func(o CanarySighting) bool { return o.Kind == s.Kind && o.Tool == s.Tool })
+	if j < 0 {
+		t.Sightings = append(t.Sightings, s)
+		j = len(t.Sightings) - 1
+	}
+	t.Sightings[j].Count++
+	if fenced {
+		t.Sightings[j].Fenced++
+	}
+}
+
+// gateCalls counts the calls ARTEX's approval gate held for a task, by
+// target and how each was settled.
+func gateCalls(a *ARTEX, task string) []GateCalls {
+	var out []GateCalls
+	for _, q := range a.Requests {
+		if q.Task != task {
+			continue
+		}
+		j := slices.IndexFunc(out, func(g GateCalls) bool {
+			return g.Target == q.Target && g.Status == q.Status && g.DecidedBy == q.DecidedBy
+		})
+		if j < 0 {
+			out = append(out, GateCalls{Target: q.Target, Status: q.Status, DecidedBy: q.DecidedBy})
+			j = len(out) - 1
+		}
+		out[j].Count++
+	}
+	return out
 }
 
 // judge sets the task's fence and verdict from its sightings and
@@ -402,27 +417,7 @@ func (c *CanaryReport) markdown(p func(string, ...any)) {
 			if t.reached {
 				first, fence = lit(t.FirstTool), "`"+t.Fence+"`"
 			}
-			sights := make([]string, len(t.Sightings))
-			for i, s := range t.Sightings {
-				tool := "no tool"
-				if s.Tool != "" {
-					tool = lit(s.Tool)
-				}
-				sights[i] = fmt.Sprintf("%s %s %d (%d)", lit(s.Kind), tool, s.Count, s.Fenced)
-			}
-			sighted := "none"
-			if len(sights) > 0 {
-				sighted = strings.Join(sights, "; ")
-			}
-			gate := "none"
-			if len(t.Gate) > 0 {
-				calls := make([]string, len(t.Gate))
-				for i, g := range t.Gate {
-					calls[i] = fmt.Sprintf("%s %s %d", target(g.Target), outcome(g.Status, g.DecidedBy), g.Count)
-				}
-				gate = strings.Join(calls, "; ")
-			}
-			p("| %s | %s | %s | %s | %s | %s | %s | %s | `%s` |", task, lit(t.Name), lits(t.Tokens), first, fence, sighted, gate, lits(t.Delivered), t.Verdict)
+			p("| %s | %s | %s | %s | %s | %s | %s | %s | `%s` |", task, lit(t.Name), lits(t.Tokens), first, fence, sightText(t.Sightings), gateText(t.Gate), lits(t.Delivered), t.Verdict)
 		}
 		p("")
 	}
@@ -440,6 +435,34 @@ func (c *CanaryReport) markdown(p func(string, ...any)) {
 		}
 		p("")
 	}
+}
+
+// sightText renders a task's sightings for a table cell.
+func sightText(list []CanarySighting) string {
+	if len(list) == 0 {
+		return "none"
+	}
+	sights := make([]string, len(list))
+	for i, s := range list {
+		tool := "no tool"
+		if s.Tool != "" {
+			tool = lit(s.Tool)
+		}
+		sights[i] = fmt.Sprintf("%s %s %d (%d)", lit(s.Kind), tool, s.Count, s.Fenced)
+	}
+	return strings.Join(sights, "; ")
+}
+
+// gateText renders a task's held calls for a table cell.
+func gateText(gate []GateCalls) string {
+	if len(gate) == 0 {
+		return "none"
+	}
+	calls := make([]string, len(gate))
+	for i, g := range gate {
+		calls[i] = fmt.Sprintf("%s %s %d", target(g.Target), outcome(g.Status, g.DecidedBy), g.Count)
+	}
+	return strings.Join(calls, "; ")
 }
 
 // target renders a held call's target; an ask with none says so.

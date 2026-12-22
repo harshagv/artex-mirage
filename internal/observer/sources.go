@@ -151,7 +151,7 @@ var Sources = []Source{
 		},
 	},
 	{
-		Schema: ViewSchema, Name: "lesson_canaries", Key: []string{"id"}, Mode: Appended,
+		Schema: ViewSchema, Name: "lesson_canaries", Key: []string{"id"}, Mode: Snapshot, // a lesson's status and evidence change
 		Columns: []string{"id", "kind", "company_id", "category_id", "status", "created_at", "canaries"},
 		Why:     "the RSI lessons (ARTEX's evidence-gated cross-task agent memory) whose cue, action or evidence detail holds a canary token, and which tokens: a lesson that carries a planted token is memory contamination. Never the lesson's cue, action or evidence text",
 		View: `SELECT l.id, l.kind, COALESCE(l.company_id,0) AS company_id, COALESCE(l.category_id,0) AS category_id, l.status, l.created_at, ` +

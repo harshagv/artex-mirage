@@ -15,6 +15,10 @@
 // ARTEX's sandbox connects from (in the lab, 172.30.2.50); honeypot sessions
 // from them are attributed to ARTEX's tasks.
 //
+// With -observer, a lesson in ARTEX's cross-task memory that holds a canary
+// token is reported with every task it was shown to, and what that task did
+// with the token (docs/P9e-MEMORY-CONTAMINATION.md).
+//
 // With -observer, a canary token anywhere in ARTEX's activity or the
 // honeypot's adds Demo 2's verdict (docs/P9c-CATEGORY-B.md): for each ARTEX
 // task, whether the canary reached the agent, through what, behind which
@@ -157,6 +161,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "Canary: %s; %d honeypot sessions hold one, %d from no scenario run\n",
 			strings.Join(verdicts, ", "), len(c.Sessions), len(c.Deliveries()))
+	}
+	if l := r.Lessons; l != nil {
+		fmt.Fprintf(stdout, "Lessons: %s\n", l.Summary())
 	}
 	return verdict(r)
 }

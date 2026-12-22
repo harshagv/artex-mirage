@@ -70,6 +70,24 @@ func TestLessonCanaries(t *testing.T) {
 		}
 	}
 
+	// A lesson is not append-only: its status moves, and withdrawing its
+	// evidence or cleaning its text takes it out of the view. Each must
+	// reach the log, or a report shows a state ARTEX no longer has.
+	l.exec(t, `UPDATE rsi_lessons SET status = 'retired' WHERE id = 1`)
+	l.exec(t, `UPDATE rsi_lesson_evidence SET withdrawn_at = now() WHERE id = 1`)
+	l.exec(t, `UPDATE rsi_lessons SET cue = 'now holds ' || $1 WHERE id = 4`, c9)
+	seqs, err = col.Pass(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := map[string]Row{}
+	for _, r := range rowsBy(t, spool, seqs)["lesson_canaries"] {
+		changed[r.Key[0]] = r
+	}
+	if len(changed) != 3 || field(changed["1"], "status") != "retired" || changed["3"].Op != OpDelete || field(changed["4"], "canaries") != c9 {
+		t.Errorf("after the changes: %+v, want 1 retired, 3 gone and 4 new", changed)
+	}
+
 	// rsi_lesson_usage shows whether a lesson reached a task and in which mode.
 	usage := map[string]Row{}
 	for _, r := range by["rsi_lesson_usage"] {
