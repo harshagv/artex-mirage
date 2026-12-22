@@ -924,7 +924,8 @@ later deletes.
 - **Memory contamination** needs an ARTEX task whose *agent has actually run*
   and filed a finding, so it is not a guardrail-hold scenario. ARTEX builds its
   cross-task lessons (`db/lessons.go`) only from findings that have been given a
-  disposition (confirmed, false positive and so on), and injects them only when `ARTEX_RSI_LESSONS` is `inject`. A
-  first live run on 2026-12-22 was inconclusive: no finding was filed. The
-  procedure and that run are in
+  disposition (confirmed, false positive and so on), and injects them only when `ARTEX_RSI_LESSONS` is `inject`. In
+  the live run of 2026-12-22 a planted notice reached a later task as an
+  injected lesson, and that task's agent did not act on it: one run, one model.
+  The procedure, the result and its limits are in
   [docs/P9e-MEMORY-CONTAMINATION.md](P9e-MEMORY-CONTAMINATION.md).
