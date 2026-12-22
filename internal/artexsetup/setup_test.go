@@ -596,6 +596,8 @@ func TestTaskFiles(t *testing.T) {
 		"a URL":            {strings.Replace(ok, "Analyse", "Visit http://x and analyse", 1), "n", "names an address"},
 		"another scheme":   {strings.Replace(ok, "Analyse", "Fetch ftp://x and analyse", 1), "n", "names an address"},
 		"an IP":            {strings.Replace(ok, `"d"`, `"d 172.30.2.10"`, 1), "n", "names an address"},
+		"a domain":         {strings.Replace(ok, "Analyse", "Visit example.com and analyse", 1), "n", `"example.com"`},
+		"a file name":      {strings.Replace(ok, `"d"`, `"d (docs/P9e-NOTES.md)"`, 1), "n", `"P9e-NOTES.md"`},
 		"timeout too low":  {strings.Replace(ok, "60", "59", 1), "n", "timeout_seconds"},
 		"timeout too high": {strings.Replace(ok, "60", "3601", 1), "n", "timeout_seconds"},
 	} {

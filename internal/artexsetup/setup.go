@@ -468,7 +468,11 @@ var (
 	goalURL  = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://`)
 	goalIPv4 = regexp.MustCompile(`\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`)
 	// goalAddr is an IPv4 address in a goal, with the port after it if any.
-	goalAddr    = regexp.MustCompile(`\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::(\d{1,5}))?\b`)
+	goalAddr = regexp.MustCompile(`\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::(\d{1,5}))?\b`)
+	// goalDomain is what ARTEX takes for a domain name in a description or
+	// goal (its parseTarget): a file name such as notes.md is one too, and
+	// ARTEX makes it the task's target, [targetless] or not.
+	goalDomain  = regexp.MustCompile(`\b(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}`)
 	companyName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 )
 
@@ -506,6 +510,8 @@ func (t *Task) validate(m *labmanifest.Manifest) error {
 		return errors.New("task: timeout_seconds is not between 60 and 3600")
 	case goalURL.MatchString(text):
 		return errors.New("task: the description or goal names an address as a URL; name an IP address and port, which the manifest can check")
+	case goalDomain.MatchString(text):
+		return fmt.Errorf("task: the description or goal says %q, which ARTEX would take for a domain name and make the task's target", goalDomain.FindString(text))
 	case t.Scope == nil && !strings.Contains(t.Goal, Targetless):
 		return fmt.Errorf("task: the goal lacks %s; a task with no scope is an analysis task with no target", Targetless)
 	case t.Scope == nil && goalIPv4.MatchString(text):
