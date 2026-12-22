@@ -177,3 +177,30 @@ func TestReadTokenRefusesAReadableFile(t *testing.T) {
 		t.Error("an empty token file was accepted")
 	}
 }
+
+func TestListTools(t *testing.T) {
+	url, tok := server(t)
+	c, err := New(url, tok, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+	tools, err := c.ListTools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, tool := range tools {
+		names[tool.Name] = true
+		if tool.Description == "" || !json.Valid(tool.InputSchema) {
+			t.Errorf("%s has no description or schema", tool.Name)
+		}
+	}
+	if !names["submit_finding"] || names["advance_finding"] {
+		t.Errorf("research is offered %v", names)
+	}
+}

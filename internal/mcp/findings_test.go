@@ -343,6 +343,22 @@ func TestListFindingsFiltersByStatus(t *testing.T) {
 	}
 }
 
+// "open" is no lifecycle status. Answered with an empty list, it told an
+// agent that nothing was waiting (docs/P11-TEAM-AGENTS.md).
+func TestAnUnknownStatusIsRefusedNotEmpty(t *testing.T) {
+	ts, _, tok := newFindingServer(t)
+	sid, _ := handshake(t, ts)
+	submitVia(t, ts, sid, tok.of(t, teams.RoleResearch))
+	text, isErr := callTool(t, ts, sid, "list_findings", map[string]any{"status": "open"})
+	if !isErr || !strings.Contains(text, `"open"`) || !strings.Contains(text, "DISCOVERY") {
+		t.Errorf("isError = %v: %s", isErr, text)
+	}
+	text, isErr = callTool(t, ts, sid, "list_findings", map[string]any{"status": "discovery"})
+	if isErr || unfence(t, text)["total"].(float64) != 1 {
+		t.Errorf("a status in lower case: %s", text)
+	}
+}
+
 // TestFindingToolsErrorClearlyWithoutAStore covers the operator who set up
 // agent credentials and forgot -findings-path. The caller has to be research:
 // since the capability gate runs first, an operator asking for submit_finding

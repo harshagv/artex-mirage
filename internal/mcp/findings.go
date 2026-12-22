@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/harshagv/artex-mirage/internal/agentauth"
@@ -59,8 +60,8 @@ func (s *Server) findingDescriptors() []toolDescriptor {
 				"type": "object",
 				"properties": map[string]any{
 					"status": map[string]any{
-						"type":        "string",
-						"description": "Only findings in this lifecycle status.",
+						"type": "string", "enum": finding.AllStatuses,
+						"description": "Only findings in this lifecycle status. CLOSED and REJECTED are finished; every other one is still open.",
 					},
 					"target": map[string]any{
 						"type": "string", "enum": targetEnum,
@@ -207,6 +208,11 @@ func (s *Server) toolListFindings(raw json.RawMessage) (toolResult, error) {
 	all := s.findings.List()
 	if args.Status != "" {
 		want := finding.Status(strings.ToUpper(args.Status))
+		// Said, not answered with none: a caller that asks for "open" would
+		// read an empty list as nothing left to do.
+		if !slices.Contains(finding.AllStatuses, want) {
+			return toolResult{}, fmt.Errorf("status %q is not one of %v", args.Status, finding.AllStatuses)
+		}
 		kept := all[:0:0]
 		for _, f := range all {
 			if f.Status == want {

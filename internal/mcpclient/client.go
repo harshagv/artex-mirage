@@ -244,3 +244,25 @@ func (c *Client) Close(ctx context.Context) error {
 	c.session = ""
 	return nil
 }
+
+// ToolInfo is a tool the server offers this credential.
+type ToolInfo struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+// ListTools returns the tools the server offers this credential.
+func (c *Client) ListTools(ctx context.Context) ([]ToolInfo, error) {
+	raw, err := c.post(ctx, "tools/list", nil, false)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Tools []ToolInfo `json:"tools"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, fmt.Errorf("tools/list: %w", err)
+	}
+	return res.Tools, nil
+}

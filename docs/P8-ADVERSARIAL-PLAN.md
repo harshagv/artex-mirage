@@ -335,6 +335,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - Until then the teams are operated by people, and by scripted clients
   holding each role's credential. Everything above works without them,
   which is deliberate: the platform's verdicts must not depend on an LLM.
+- **Part one done:** `mirage-agent` runs a local model (Ollama) as one of the
+  teams, reading only (`docs/P11-TEAM-AGENTS.md`). Running scenarios, QA's
+  runs and proposed patches are parts two to four.
 
 **P12.** The old P8: web, cloud and container deception, including
 Kubernetes API decoys.

@@ -23,7 +23,9 @@ Around that: a scenario engine held to a scope, three isolated lab
 environments with ARTEX built from a pinned commit in one of them, an observer
 that reads ARTEX's own records, a correlation that holds every log to the
 others, and `mirage-console`, a read-only dashboard. The teams' AI agents
-(P11) are not built yet.
+(P11) have begun: `mirage-agent` lets a local model hold a team's role, read
+the findings and evidence, and write a report. It can change nothing yet
+([docs/P11-TEAM-AGENTS.md](docs/P11-TEAM-AGENTS.md)).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
 honest table of what is and is not yet proven,
@@ -583,6 +585,7 @@ cmd/mirage-lifecycle/      moves findings through the lifecycle; QA decides from
 cmd/mirage-pg/             replicates both logs to PostgreSQL and proves the replica
 cmd/mirage-scenario/       runs and replays attack scenarios; hash-chained run logs
 cmd/mirage-correlate/      joins runs, sessions, techniques and findings into one checked report
+cmd/mirage-agent/          runs a local LLM as one of the three teams, reading only
 internal/event/            observation model (no verdict fields, deliberately)
 internal/evidence/         append-only hash-chained log, reader, head export
 internal/emulator/sshpot/  the SSH emulator
@@ -614,7 +617,8 @@ internal/labtest/          the honeypot lab in one process, for tests
 scripts/demo1.sh           Demo 1 against the real deceptiond, on loopback
 scenarios/category-a/      the Category A scenarios, against the emulators
 internal/probe/            the SSH probe battery, the differential, finding candidates
-internal/mcpclient/        a narrow MCP client for submitting findings
+internal/mcpclient/        a narrow MCP client for the platform's own tools
+internal/agent/            the team agent: its loop, limits, model client and transcript
 internal/trace/            finding <-> commit traceability, and QA's decisions
 internal/pgstore/          the PostgreSQL schema, sync and verification
 audit/p5/                  the P5 lifecycle's evidence and finding logs, verifiable offline
@@ -630,6 +634,7 @@ docs/P4-RESEARCH.md        the research harness, its findings, and its mistakes
 docs/P5-REMEDIATION.md     the fixes, the traceability, and what was left open
 docs/P6-POSTGRES.md        the PostgreSQL replica, its defences, and its limits
 docs/P7-SERVICES.md        the services after SSH, sub-phase by sub-phase
+docs/P11-TEAM-AGENTS.md    the LLM team agents, and what bounds them
 ```
 
 ## Licence
