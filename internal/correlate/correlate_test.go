@@ -45,6 +45,16 @@ func (f *fixture) event(t *testing.T, at time.Duration, session, remote string, 
 	return rec.Seq
 }
 
+// eventOn is event for a service other than SSH.
+func (f *fixture) eventOn(t *testing.T, service string, at time.Duration, session, remote string, kind event.Kind, detail map[string]string) uint64 {
+	t.Helper()
+	rec, err := f.ev.Append(event.Event{At: t0.Add(at), Kind: kind, Service: service, SessionID: session, RemoteAddr: remote, Detail: detail})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.Seq
+}
+
 type runSpec struct {
 	id, scenario string
 	start, end   time.Duration
@@ -53,6 +63,7 @@ type runSpec struct {
 	head         uint64 // evidence head seq the run says it read; 0 for none
 	headHash     string
 	unfinished   bool
+	steps        []scenario.Entry // connections with a target, beside locals
 }
 
 func (f *fixture) run(t *testing.T, r runSpec) string {
@@ -73,6 +84,10 @@ func (f *fixture) run(t *testing.T, r runSpec) string {
 	add(scenario.Entry{At: t0.Add(r.start), Kind: scenario.RecRunStart, ScenarioFile: file, ScenarioSHA256: scenario.Digest(file)})
 	for i, a := range r.locals {
 		add(scenario.Entry{At: t0.Add(r.start), Kind: scenario.RecStep, Step: "s", StepKind: "connect", Conn: string(rune('a' + i)), LocalAddr: a})
+	}
+	for _, e := range r.steps {
+		e.At, e.Kind = t0.Add(r.start), scenario.RecStep
+		add(e)
 	}
 	if len(r.cites) > 0 {
 		add(scenario.Entry{At: t0.Add(r.end), Kind: scenario.RecEvidence, Section: "evidence_requirements", Index: 1, EvidenceSeqs: r.cites, EvidenceHeadSeq: r.head, EvidenceHead: r.headHash})
@@ -156,6 +171,40 @@ func TestAnAmbiguousSessionBelongsToNoRun(t *testing.T) {
 	}
 	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "matches several runs (R-1, R-2)") {
 		t.Errorf("problems %v", r.Problems)
+	}
+}
+
+// Two runs in a row can get the same port. The service a connection went to
+// tells them apart, without guessing: GitHub's first run of this suite met it.
+func TestARunThatUsedThePortForAnotherServiceIsRuledOut(t *testing.T) {
+	const a = "127.0.0.1:40001"
+	to := func(target string) scenario.Entry {
+		return scenario.Entry{Step: "c", StepKind: "connect", Conn: "c", Target: target, LocalAddr: a}
+	}
+	send := scenario.Entry{Step: "s", StepKind: "send", Conn: "c", LocalAddr: a} // names no target
+	for name, c := range map[string]struct {
+		first, second []scenario.Entry
+		want          string // the run the SMTP session belongs to; "" for ambiguous
+	}{
+		"another service":             {[]scenario.Entry{to("smtp"), send}, []scenario.Entry{to("ssh"), send}, "R-1"},
+		"the same service":            {[]scenario.Entry{to("smtp")}, []scenario.Entry{to("smtp")}, ""},
+		"both services":               {[]scenario.Entry{to("smtp")}, []scenario.Entry{to("ssh"), to("smtp")}, ""},
+		"a target that is no service": {[]scenario.Entry{to("smtp")}, []scenario.Entry{to("mail")}, ""},
+		"a target not recorded":       {[]scenario.Entry{to("smtp")}, []scenario.Entry{send}, ""},
+		"a request with no target":    {[]scenario.Entry{to("smtp")}, []scenario.Entry{to("ssh"), {StepKind: "http", LocalAddr: a}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.eventOn(t, "ssh", 0, "other", "127.0.0.1:40009", event.KindSessionOpen, nil) // the log holds SSH too
+			seq := f.eventOn(t, "smtp", 3*time.Second, "mail", a, event.KindSessionOpen, nil)
+			f.run(t, runSpec{id: "R-1", scenario: "A-x", end: 3 * time.Second, steps: c.first, cites: []uint64{seq}})
+			f.run(t, runSpec{id: "R-2", scenario: "A-y", start: 4 * time.Second, end: 6 * time.Second, steps: c.second})
+			r := f.correlate(t, 2*time.Second)
+			s := session(r, "mail")
+			if s.Run != c.want || (c.want == "") != (len(s.Candidates) == 2) || (c.want == "") != (len(r.Problems) == 1) {
+				t.Errorf("session %+v, problems %v", s, r.Problems)
+			}
+		})
 	}
 }
 

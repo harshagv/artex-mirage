@@ -8,6 +8,9 @@
 //     the run's own local addresses, and the session started inside the
 //     run's time window, widened by Slack. Ports are reused, so the address
 //     alone is not enough, and the window alone is not either.
+//   - A run whose connections from that address all went to other services is
+//     ruled out. Runs that follow each other closely can be given the same
+//     port, and the slack makes their windows overlap.
 //   - A session that matches more than one run is ambiguous and attributed to
 //     none of them. Guessing would put one run's evidence under another.
 //   - A session that matches no run is traffic from somewhere else. In a lab
@@ -155,7 +158,8 @@ type Run struct {
 	LabManifestSHA256 string `json:"lab_manifest_sha256,omitempty"`
 	LabCommit         string `json:"lab_commit,omitempty"`
 
-	evidence []scenario.Entry // the run's evidence records, for the checks
+	evidence []scenario.Entry    // the run's evidence records, for the checks
+	targets  map[string][]string // by local address, what its connections went to
 }
 
 // Link is a finding's link to a run, with what it rests on.
@@ -370,6 +374,7 @@ func loadRuns(paths []string) ([]Run, error) {
 			if e.LocalAddr != "" && !slices.Contains(run.Locals, e.LocalAddr) {
 				run.Locals = append(run.Locals, e.LocalAddr)
 			}
+			run.sawTarget(e)
 			switch e.Kind {
 			case scenario.RecEvidence:
 				run.evidence = append(run.evidence, e)
@@ -539,8 +544,41 @@ func hostOf(addr string) string {
 	return addr
 }
 
+// sawTarget notes which target a connection from one of the run's addresses
+// went to. A step on an open connection names the connection and not the
+// target, which its connect step already gave; a record with neither is
+// kept as unknown, so it rules nothing out.
+func (r *Run) sawTarget(e scenario.Entry) {
+	if e.LocalAddr == "" || (e.Target == "" && e.Conn != "") {
+		return
+	}
+	if r.targets == nil {
+		r.targets = map[string][]string{}
+	}
+	if !slices.Contains(r.targets[e.LocalAddr], e.Target) {
+		r.targets[e.LocalAddr] = append(r.targets[e.LocalAddr], e.Target)
+	}
+}
+
+// wentElsewhere reports whether every connection the run made from addr went
+// to another service than this one. Only a target named as a service this log
+// holds counts: any other name could be this service under another name.
+func (r *Run) wentElsewhere(addr, service string, services map[string]bool) bool {
+	targets := r.targets[addr]
+	for _, t := range targets {
+		if t == service || !services[t] {
+			return false
+		}
+	}
+	return len(targets) > 0
+}
+
 // attribute assigns each session to the one run it can belong to.
 func attribute(sessions []Session, runs []Run, slack time.Duration) {
+	services := map[string]bool{}
+	for _, s := range sessions {
+		services[s.Service] = true
+	}
 	for i := range sessions {
 		s := &sessions[i]
 		if s.RemoteAddr == "" {
@@ -552,6 +590,9 @@ func attribute(sessions []Session, runs []Run, slack time.Duration) {
 				continue
 			}
 			if s.Started.Before(r.Started.Add(-slack)) || s.Started.After(r.Ended.Add(slack)) {
+				continue
+			}
+			if r.wentElsewhere(s.RemoteAddr, s.Service, services) {
 				continue
 			}
 			match = append(match, j)

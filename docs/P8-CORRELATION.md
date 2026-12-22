@@ -25,7 +25,7 @@ Exit 2: it could not do what was asked.
 
 | Join | Rule |
 |---|---|
-| session → run | The session's remote address is one of the run's own local addresses, **and** it started inside the run's time window, widened by `-slack` (default 2 s). Ports are reused, so neither condition is enough alone. |
+| session → run | The session's remote address is one of the run's own local addresses, **and** it started inside the run's time window, widened by `-slack` (default 2 s). Ports are reused, so neither condition is enough alone. A run whose connections from that address all went to other services is ruled out. |
 | ambiguous session | Matches more than one run, so it is attributed to **none**. Guessing would file one run's evidence under another. |
 | session from no run | Matches no run. In the lab it is worth a look; on a deployed honeypot, it is the point. |
 | finding → run | The finding names the run's scenario ID as a whole word, mentions the run's ID, or cites a session attributed to the run. Each link records which of these it rests on. |
@@ -100,6 +100,14 @@ The 12 techniques observed:
 
 Each technique in the report lists the evidence records that support it.
 
+**The first run of this suite on GitHub (2026-12-22) found an ambiguous
+session.** Two scenarios in a row were given the same client port, one for
+SMTP and one for another service, and the slack made their windows overlap.
+The run log names each connection's target, so a run that used the port only
+for other services is now ruled out. On Linux, the ports of 156 runs of the
+seven scenarios were compared: 2 reuses between services, none within one.
+Reuse within one service would still be reported as ambiguous.
+
 **The first run of Demo 1 reported 8 sessions from no run.** They were the
 script's own readiness checks: it connected to each port twice to see
 whether the daemon was up. The correlation was right, and the script was
@@ -131,6 +139,7 @@ first run did not get there cleanly:
 |---|---|
 | attribution ignores the window / the address / the slack's size | `TestAttributionNeedsTheAddressAndTheWindow`, Demo 1 |
 | an ambiguous session goes to the first run | `TestAnAmbiguousSessionBelongsToNoRun` |
+| a run is not ruled out by the service, or is ruled out by a target that names none | `TestARunThatUsedThePortForAnotherServiceIsRuledOut` |
 | citations, head hashes, heads past the end, or unfinished runs go unchecked | `TestARunsClaimsAreHeldToTheEvidence`, `TestLogsFromDifferentLabsAreProblems` |
 | breadth counted by host | `TestGuessingAndSprayingAreJudgedPerActor`, Demo 1 |
 | a finding's pin goes unchecked; the scenario link is dropped | `TestAFindingsPinIsHeldToTheEvidence`, Demo 1 |
