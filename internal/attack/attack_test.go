@@ -532,3 +532,52 @@ func TestKubernetes(t *testing.T) {
 		t.Errorf("a connection: %v", got)
 	}
 }
+
+func TestDocker(t *testing.T) {
+	const d = "docker"
+	ids := func(o Observation) string { o.Service = d; return strings.Join(IDs(Map(o)), " ") }
+	for line, want := range map[string]string{
+		"GET /_ping": "", "HEAD /_ping": "", "GET /version": "", "GET /v1.43/version": "",
+		"GET /v1.43/containers/json?all=1":                 "T1613",
+		"GET /containers/json":                             "T1613",
+		"GET /info":                                        "T1613",
+		"GET /v1.24/images/json":                           "T1613",
+		"GET /v1.43/networks":                              "T1613",
+		"GET /v1.43/volumes/x":                             "T1613",
+		"GET /v1.43/containers/x/top":                      "T1613",
+		"GET /v1.43/containers/x/json":                     "T1552.007 T1613",
+		"GET /v1.43/containers/x/logs?stdout=1":            "T1552.007",
+		"GET /v1.43/containers/x/archive?path=/etc/shadow": "T1005",
+		"GET /v1.43/containers/x/export":                   "T1005",
+		"GET /v1.43/secrets":                               "T1552.007",
+		"POST /v1.43/containers/create?name=json":          "", // its request.denied record says
+		"PUT /v1.43/containers/x/archive?path=/tmp":        "",
+		"GET /v1.43":                                       "", "GET /v": "", "GET": "", "GET /": "", "": "", "cat /etc/shadow": "",
+	} {
+		if got := ids(Observation{Kind: event.KindSessionInput, Command: line}); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+	for reason, want := range map[string]string{
+		"docker_deploy_container": "T1610", "docker_start_container": "T1610", "docker_host_escape": "T1611", "docker_exec": "T1609",
+		"docker_image_build": "T1612", "docker_image_pull": "T1105", "docker_image_load": "T1105", "docker_image_import": "T1105",
+		"docker_image_push": "T1525", "docker_image_commit": "T1525", "docker_stop_container": "T1489",
+		"docker_delete": "", "docker_write": "", "docker_registry_login": "", "docker_swarm_init": "", "docker_swarm_join": "",
+	} {
+		if got := ids(Observation{Kind: event.KindRequestDenied, Reason: reason}); got != want {
+			t.Errorf("%s: %q, want %q", reason, got, want)
+		}
+	}
+	// A line typed into a container is a shell's.
+	for line, want := range map[string]string{"cat /etc/shadow": "T1003.008 T1059.004 T1609", "x": "T1059.004 T1609", "uname -a": "T1059.004 T1082 T1609"} {
+		if got := ids(Observation{Kind: event.KindSessionExec, Command: line}); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+	if got := ids(Observation{Kind: event.KindFileUpload}); got != "T1105" {
+		t.Errorf("an upload: %q", got)
+	}
+	if got := ids(Observation{Kind: event.KindSessionOpen}); got != "" {
+		t.Errorf("a connection: %q", got)
+	}
+}

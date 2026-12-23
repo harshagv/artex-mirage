@@ -107,12 +107,12 @@ func (q *call) items(k *kindDef, ns string) []*object {
 		m := o.at("metadata")
 		at[[2]string{m.str("namespace"), m.str("name")}] = o
 	}
-	for _, x := range q.e.store.of(q.source, resource, q.now) {
+	for _, x := range q.e.store.of(q.Source, resource, q.now) {
 		at[[2]string{x.key.ns, x.key.name}] = x.obj
 	}
 	gone := map[string]bool{}
 	if k.namespaced {
-		for _, x := range q.e.store.of(q.source, "namespaces", q.now) {
+		for _, x := range q.e.store.of(q.Source, "namespaces", q.now) {
 			gone[x.key.name] = x.obj == nil
 		}
 	}

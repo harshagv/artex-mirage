@@ -103,6 +103,8 @@ fuzz:
 	$(GO) test ./internal/emulator/smbpot/ -run XXX -fuzz '^FuzzMessages$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/k8spot/ -run XXX -fuzz '^FuzzAnswer$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/k8spot/ -run XXX -fuzz '^FuzzDecodeProto$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/dockerpot/ -run XXX -fuzz '^FuzzAnswer$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/dockerpot/ -run XXX -fuzz '^FuzzCommand$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/kubeapi/ -run XXX -fuzz '^FuzzParseLine$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/trace/ -run XXX -fuzz '^FuzzPatchPaths$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/scenario/ -run XXX -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME)

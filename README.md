@@ -6,7 +6,7 @@ nothing.
 
 Website: <https://artex-mirage.harshagv.me>
 
-**Status: P0 to P11 done, and Demos 1 to 5 have all run. P12 (web, cloud and container deception) is under way.** Nine emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire and a Kubernetes API on the same fake host), the observation model, a hash-chained
+**Status: P0 to P11 done, and Demos 1 to 5 have all run. P12 (web, cloud and container deception) is under way.** Ten emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire, a Kubernetes API and a Docker Engine API on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -310,6 +310,20 @@ always fails as a real misconfigured cluster's does, and a planted token is
 recognised when it is used. `-kubernetes-deny-anonymous` closes the hole and
 leaves the token as the only way in. See [docs/P12-CLOUD.md](docs/P12-CLOUD.md).
 
+### Adding the Docker API
+
+```bash
+./bin/deceptiond -docker-addr 0.0.0.0:2375 -state-dir ./.state
+```
+
+Docker 24.0.7 left open without TLS. The `docker` command works against it: an
+attacker can pull images, start privileged containers with the host's disk
+mounted, and type into them. All of it is answered as done, and none of it is:
+no container runs, no image is fetched, and a file copied in is hashed and
+dropped. Each line typed is recorded. A client that needs a newer API (Docker
+29's does) refuses it, as it refuses any Docker 24; set
+`DOCKER_API_VERSION=1.43` to try it.
+
 ### Replicating to PostgreSQL
 
 ```bash
@@ -420,6 +434,7 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **MySQL (P7f)** | Opt-in. MySQL 8.0.40's login with its auto-generated TLS certificates. The password is obtained by caching_sha2_password's own full-authentication step; scrambles kept when a client stops short; connection attributes name the tool. Denied, or with `-mysql-accept-logins` let in to a canned read-only catalogue; OUTFILE, UDF and LOAD_FILE refused and recorded. Nothing executed |
 | **SMB (P7g)** | Opt-in tripwire. Samba 4.15's negotiation (2.0.2 to 3.1.1, SPNEGO, 3.1.1 contexts), client fingerprint recorded, SMB1-only sweeps flagged, every session refused with its token unread. No credential capture |
 | **Kubernetes (P12a)** | Opt-in. The API server of a kubeadm 1.28.2 cluster, exposed or not. RBAC evaluated; secrets and a signed service account token planted for each installation; what an attacker creates is kept for their address alone and never runs; host escapes, exec, role bindings and token requests recorded |
+| **Docker (P12b)** | Opt-in. Docker Engine 24.0.7's API on a plaintext port. Containers, images, exec, attach, builds, copies, networks and volumes are answered as done and exist only as records, for the attacker's address alone. Host escapes, commands, typed lines, pulls and uploads recorded; planted passwords in the containers' environment; registry logins kept only as a hash. Nothing runs or is fetched |
 | **Auth** | Records every password and public key offered. Public keys are never accepted. Passwords accept on configured credentials or after N failures |
 | **Sessions** | `exec` and `shell`. Shell input is recorded line by line and answered from a fixed table |
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
@@ -613,6 +628,8 @@ internal/emulator/redispot/ the Redis emulator
 internal/emulator/mysqlpot/ the MySQL emulator
 internal/emulator/smbpot/  the SMB tripwire
 internal/emulator/k8spot/  the Kubernetes API emulator
+internal/emulator/dockerpot/ the Docker Engine API emulator
+internal/emulator/netweb/  bounded net/http serving, for the Kubernetes and Docker emulators
 internal/kubeapi/          reads a Kubernetes request's verb, resource and namespace
 internal/emulator/potnet/  what every TCP emulator after SSH shares: limits, ids, records
 internal/emulator/persona/ the one fake host every emulator presents

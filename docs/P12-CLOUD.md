@@ -7,7 +7,7 @@ leak their credentials. The owner approved the plan on 2026-12-23.
 | Part | What it adds | State |
 |---|---|---|
 | **P12a** | A Kubernetes API server | **done** |
-| P12b | A Docker Engine API left open | planned |
+| **P12b** | A Docker Engine API left open | **done** |
 | P12c | A cloud metadata service | planned |
 | P12d | Web decoys whose credentials the other services recognise | planned |
 | P12e | Scenarios, correlation, the lab, and the website | planned |
@@ -151,3 +151,127 @@ else to T1613, and using a token to T1550.001.
 - The server's certificate runs out 268 days after the first start, as an
   unrenewed kubeadm cluster's would. Deleting the identity file makes a new
   one, and forgets every planted credential with it.
+
+## P12b: the Docker API
+
+```bash
+./bin/deceptiond -docker-addr 0.0.0.0:2375 -state-dir ./.state
+```
+
+It presents a Docker Engine whose API was left open on the plaintext port. It
+is version 24.0.7 (API 1.43), as Ubuntu 22.04's own `docker.io` package
+installs it, on the persona's host. A small reporting application runs on it.
+
+### The hole
+
+There is no login: whoever reaches the port has the host. Unlike the
+Kubernetes decoy, **everything appears to work**, because an attacker who is
+told "yes" shows what they came to do:
+
+- `docker run` creates, starts and attaches. `docker ps` then shows it "Up".
+- Simple commands (`id`, `cat /etc/passwd`, `ls`, `ps` and so on) are answered
+  from a fixed table, and the container ends as it would.
+- With the host's disk mounted, `chroot /mnt` and reads below the mount answer
+  as the host.
+- A shell, by `run -it`, `exec -it` or a script on standard input, takes
+  typed lines and answers from the same table.
+- A pull shows layers arriving. A build answers each step as done.
+
+### What is planted
+
+Three credentials, generated once and kept in
+`-state-dir/docker-identity.json` (0600). They are where `docker inspect`
+shows them:
+
+| Container | Contents |
+|---|---|
+| `reports-db`, `billing-reports` | A PostgreSQL password |
+| `billing-reports` | An SMTP password |
+| `ci-runner` | A GitLab runner token; the container also has the engine's socket |
+
+They are not yet recognised by the other emulators. That is P12d.
+
+### What happens to what an attacker creates
+
+It is a record in memory, **for their address only**. A source keeps at most
+32 containers, 32 images, 64 exec instances, 16 networks and 32 volumes. All
+sources together keep at most 1,024 addresses and 32 MiB, for 24 hours. The
+planted containers can be stopped and deleted, for that source alone.
+
+### What is recorded
+
+Each request, before it is answered, with the body's hash and first 4 KiB.
+Also:
+
+- **`session.exec`**, for each line typed into a container, up to 250.
+- **`file.upload`**, for each file in a `docker cp`, a build context or a
+  loaded image: name, size, mode and SHA-256. The content is dropped.
+- **`request.denied`**, for each thing asked for and not done:
+
+| Reason | ATT&CK |
+|---|---|
+| `docker_deploy_container`, `docker_start_container`, with the image, command and mounts | T1610 Deploy Container |
+| `docker_host_escape`: privileged, a host namespace, a host path, a device, a dangerous capability | T1611 Escape to Host |
+| `docker_exec`, with the command | T1609 Container Administration Command |
+| `docker_image_build`, with the Dockerfile and its commands | T1612 Build Image on Host |
+| `docker_image_pull`, `docker_image_load`, `docker_image_import` | T1105 Ingress Tool Transfer |
+| `docker_image_commit`, `docker_image_push` | T1525 Implant Internal Image |
+| `docker_stop_container` | T1489 Service Stop |
+| `docker_delete`, `docker_write`, `docker_registry_login`, `docker_swarm_init`, `docker_swarm_join` | none: not a technique by itself |
+
+"Denied" is the platform's word for "not done". Here the attacker was told it
+was. Reading a container's configuration maps to T1552.007 and T1613, its logs
+to T1552.007, copying files out to T1005, and listing anything to T1613.
+
+A registry login may be another victim's, so its password is kept only as a
+hash. The user and the registry are kept.
+
+### Decisions
+
+- **It shares its HTTP serving with the Kubernetes emulator.** Both real
+  servers are Go `net/http` servers. The bounded connection, the request limit
+  and the records of malformed requests moved out of `k8spot` into
+  `internal/emulator/netweb`, with tests of their own. `k8spot`'s tests pass on
+  it with no assertion changed.
+- **A command the table does not know says nothing.** A container started with
+  one stays "Up", as a miner would. A line of several commands ends if each of
+  them would.
+- **Digests and layers are this installation's own,** derived from its seed.
+- **The engine's own words.** Error texts, field order and header order were
+  taken from the v24.0.7 source, which is Apache-2.0.
+
+### Verified
+
+- **Tests over real TCP** under `-race`, including the streams that leave HTTP
+  behind.
+- **`FuzzAnswer`** sends arbitrary requests and then checks every list still
+  answers. **`FuzzCommand`** does so for typed lines. Both are in `make fuzz`.
+- **Planted bugs.** 53 were tried. 51 are caught, nine of them by tests added
+  after they first survived. The two that survive remove a limit that another
+  one still backs: the part of a Dockerfile that is kept, and the check that
+  ends a stream with its session, whose connection ends anyway.
+- **Driven with the real `docker` CLI 29.10.1** and `DOCKER_API_VERSION=1.43`:
+  `run`, `run -it` from a terminal, `exec`, `attach`, `logs`, `top`, `stats`,
+  `build`, `cp`, `commit`, `push`, `pull`, `save`, `load`, `network`, `volume`,
+  `system df`, `swarm join` and the rest of a container's life. It found several
+  gaps, all fixed. The worst were a `run` whose JSON was refused, and a
+  `sh -c 'exit'` that never ended.
+
+### Not verified, and known differences
+
+- **Realism against a real engine: not measured.** It was not compared with a
+  real 24.0.7.
+- Docker 29's client asks for API 1.44 or later and refuses this daemon, as it
+  refuses a real 24.0.7.
+- The digest of a pulled image is not the one Docker Hub has. Anyone who
+  compares them can tell.
+- A line with a pipe, a redirect or a variable gives no output.
+- A change is not seen by a later command: a file copied in or written is not
+  there to `ls`. An installed program is not found by a shell.
+- Containers stop at once, where a real one may take ten seconds. A container
+  with `--restart always` whose command ends is not started again.
+- `docker events` is silent, `docker search` finds nothing, and pushes and
+  swarm joins fail.
+- JSON bodies are read up to 64 KiB. A connection's whole input is bounded at
+  8 MiB, so a larger image or build context is cut, and recorded as cut.
+- All clients behind one address share what they create.

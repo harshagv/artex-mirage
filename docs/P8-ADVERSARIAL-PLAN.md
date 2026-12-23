@@ -345,8 +345,8 @@ logs, and views that put a run's cited evidence beside the evidence table.
   proposes a patch as a file. A person applies it or does not.
 
 **P12.** The old P8: web, cloud and container deception. The owner approved
-its plan on 2026-12-23. The Kubernetes API decoy is done
-(`docs/P12-CLOUD.md`); Docker, cloud metadata and web decoys follow.
+its plan on 2026-12-23. The Kubernetes and Docker API decoys are
+done (`docs/P12-CLOUD.md`); cloud metadata and web decoys follow.
 
 The project is not declared complete until Demos 1 to 5 run, as the request
 says.

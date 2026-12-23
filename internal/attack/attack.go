@@ -86,6 +86,11 @@ var (
 	EscapeToHost       = Technique{"T1611", "Escape to Host"}
 	ClusterRoles       = Technique{"T1098.006", "Additional Container Cluster Roles"}
 
+	// The Docker Engine's API, besides those of Kubernetes.
+	BuildImage   = Technique{"T1612", "Build Image on Host"}
+	ImplantImage = Technique{"T1525", "Implant Internal Image"}
+	ServiceStop  = Technique{"T1489", "Service Stop"}
+
 	// All is every technique this package can emit, for the corpus check.
 	All = []Technique{
 		PasswordGuessing, PasswordSpraying, ValidAccounts, RemoteServicesSSH,
@@ -97,6 +102,7 @@ var (
 		ContainerDiscovery, PermissionGroups, ContainerAPICreds, StealToken,
 		UseToken, DeployContainer, ContainerJob, ContainerExec, EscapeToHost,
 		ClusterRoles,
+		BuildImage, ImplantImage, ServiceStop,
 	}
 )
 
@@ -202,7 +208,14 @@ func Map(o Observation) []Technique {
 			out = append(out, kubernetesRead(o.Command)...)
 			break
 		}
-		if !shellService(o.Service) {
+		if o.Service == "docker" {
+			if o.Kind == event.KindSessionInput {
+				out = append(out, dockerRead(o.Command)...)
+				break
+			}
+			out = append(out, ContainerExec) // a line typed into a container
+		}
+		if !shellService(o.Service) && o.Service != "docker" {
 			// An FTP command is not a shell command, however it is spelled.
 			break
 		}
@@ -260,6 +273,22 @@ func Map(o Observation) []Technique {
 			out = append(out, StealToken)
 		case o.Reason == "k8s_proxy_not_dialed":
 			out = append(out, Proxy)
+		// Docker: the same, asked of the engine of one host.
+		case o.Reason == "docker_deploy_container", o.Reason == "docker_start_container":
+			out = append(out, DeployContainer)
+		case o.Reason == "docker_host_escape":
+			out = append(out, EscapeToHost)
+		case o.Reason == "docker_exec":
+			out = append(out, ContainerExec)
+		case o.Reason == "docker_image_build":
+			out = append(out, BuildImage)
+		case o.Reason == "docker_image_pull", o.Reason == "docker_image_load", o.Reason == "docker_image_import":
+			out = append(out, IngressTool)
+		case o.Reason == "docker_image_push", o.Reason == "docker_image_commit":
+			// An image of theirs put where others will run it.
+			out = append(out, ImplantImage)
+		case o.Reason == "docker_stop_container":
+			out = append(out, ServiceStop)
 		case o.Reason == "redis_replicaof_not_dialed":
 			// The rogue-master technique: replicate from the attacker to
 			// receive a module file, then MODULE LOAD it.
@@ -309,6 +338,43 @@ func kubernetesRead(line string) []Technique {
 		return []Technique{PermissionGroups}
 	}
 	return []Technique{ContainerDiscovery}
+}
+
+// dockerRead is what reading the Docker Engine's API is an attempt at. Again
+// a write is judged by its request.denied record.
+func dockerRead(line string) []Technique {
+	method, target, _ := strings.Cut(line, " ")
+	if method != "GET" {
+		return nil
+	}
+	p, _, _ := strings.Cut(target, "?")
+	if rest, ok := strings.CutPrefix(p, "/v"); ok && rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+		if _, after, ok := strings.Cut(rest, "/"); ok {
+			p = "/" + after
+		}
+	}
+	part := strings.Split(strings.Trim(p, "/"), "/")
+	last := part[len(part)-1]
+	switch part[0] {
+	case "containers":
+		switch {
+		case len(part) < 3: // the list
+			return []Technique{ContainerDiscovery}
+		case last == "json":
+			// Its configuration, where its environment has the passwords.
+			return []Technique{ContainerDiscovery, ContainerAPICreds}
+		case last == "logs":
+			return []Technique{ContainerAPICreds}
+		case last == "archive", last == "export":
+			return []Technique{DataFromLocal}
+		}
+		return []Technique{ContainerDiscovery}
+	case "images", "info", "networks", "volumes", "system", "services", "nodes", "tasks", "swarm":
+		return []Technique{ContainerDiscovery}
+	case "secrets", "configs":
+		return []Technique{ContainerAPICreds}
+	}
+	return nil // /version and /_ping: any client
 }
 
 // remoteService is the Remote Services technique for an interactive login

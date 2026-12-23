@@ -285,7 +285,7 @@ func (q *call) save(k *kindDef, o *object, name string) {
 	if q.param("dryRun") != "" {
 		return
 	}
-	q.e.store.put(key{q.source, k.qualified(), q.scope(k), name}, o, int64(len(q.body))+512, q.now)
+	q.e.store.put(key{q.Source, k.qualified(), q.scope(k), name}, o, int64(len(q.body))+512, q.now)
 }
 
 func (q *call) create(k *kindDef) *answer {

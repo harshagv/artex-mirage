@@ -20,23 +20,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
-	"net"
 	"net/http"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/harshagv/artex-mirage/internal/emulator/netweb"
 	"github.com/harshagv/artex-mirage/internal/emulator/potnet"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/kubeapi"
@@ -45,15 +41,11 @@ import (
 // Service is the name in every record.
 const Service = "kubernetes"
 
-// What is kept of a request in its record. HTTP/2 compresses headers, so a
-// few bytes on the wire can stand for many: these bound what is written, not
-// only what is read.
+// What is kept of a request in its record, besides its line and headers.
 const (
-	recordLine    = 2048
-	recordValue   = 512
-	recordHeaders = 4096
-	recordBody    = 4096
-	maxHeader     = 64 << 10
+	recordValue = 512
+	recordBody  = 4096
+	maxHeader   = 64 << 10
 )
 
 // Config configures the emulator.
@@ -148,286 +140,32 @@ func New(cfg Config) (*Emulator, error) {
 	return e, nil
 }
 
-// conn is one connection's state. HTTP/2 serves requests concurrently, so
-// everything in it is behind mu.
+// conn is one connection. HTTP/2 serves requests concurrently, so what
+// changes in it is behind mu.
 type conn struct {
-	e      *Emulator
-	s      *potnet.Session
-	source string
-	tls    map[string]string // recorded with the first request
-	peer   []*x509.Certificate
+	*netweb.Conn
+	e *Emulator
 
-	mu      sync.Mutex
-	idle    *sync.Cond
-	running int
-	over    bool
-	started bool // the server began to read a request
-	handled int  // requests that reached the handler
-	creds   map[string]bool
-	reason  string
+	mu    sync.Mutex
+	creds map[string]bool // the credentials already recorded
 }
 
 // handle serves one connection: TLS, then HTTP by net/http.
 func (e *Emulator) handle(_ context.Context, s *potnet.Session) {
-	c := &conn{e: e, s: s, source: s.Remote, creds: map[string]bool{}}
-	c.idle = sync.NewCond(&c.mu)
-	if host, _, err := net.SplitHostPort(s.Remote); err == nil {
-		c.source = host
-	}
-	wire := &wireConn{Conn: s.Conn()}
-	tc := tls.Server(wire, e.cfg.Identity.TLS)
-	_ = wire.SetDeadline(time.Now().Add(e.cfg.HandshakeTimeout))
-	if err := tc.Handshake(); err != nil {
-		c.refuseHandshake(wire, err)
-		return
-	}
-	_ = wire.SetDeadline(time.Time{}) // back to the session's own
-	st := tc.ConnectionState()
-	c.peer = st.PeerCertificates
-	c.tls = map[string]string{
-		"tls_version": tls.VersionName(st.Version), "tls_cipher": tls.CipherSuiteName(st.CipherSuite),
-		"tls_alpn": st.NegotiatedProtocol, "tls_sni": clip(st.ServerName, recordValue),
-	}
-
-	// net/http speaks HTTP/2 only to a *tls.Conn. For HTTP/1 it gets one that
-	// notices the refusals net/http writes itself, which reach no handler.
-	plain := &plainConn{Conn: tc}
-	ln := &oneConn{conn: plain, done: make(chan struct{})}
-	if st.NegotiatedProtocol == "h2" {
-		ln.conn = tc
-	}
-	srv := &http.Server{
-		Handler:           c,
-		TLSConfig:         e.cfg.Identity.TLS.Clone(),
+	c := &conn{e: e, creds: map[string]bool{}, Conn: netweb.New(s, netweb.Config{
+		TLS:               e.cfg.Identity.TLS,
+		HandshakeTimeout:  e.cfg.HandshakeTimeout,
 		ReadHeaderTimeout: 32 * time.Second, // the API server's
 		IdleTimeout:       e.cfg.IdleTimeout,
 		MaxHeaderBytes:    maxHeader,
-		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: 100},
-		ErrorLog:          log.New(io.Discard, "", 0),
-		ConnState: func(_ net.Conn, st http.ConnState) {
-			switch st {
-			case http.StateActive:
-				c.mu.Lock()
-				c.started = true
-				c.mu.Unlock()
-			case http.StateClosed, http.StateHijacked:
-				ln.finish()
-			}
-		},
-	}
-	_ = srv.Serve(ln)
-	_ = tc.Close()
-
-	// No record may follow the session's close: wait for the requests still
-	// being answered. Their connection is gone, so they end.
-	c.mu.Lock()
-	c.over = true
-	for c.running > 0 {
-		c.idle.Wait()
-	}
-	incomplete := c.started && c.handled == 0 && st.NegotiatedProtocol != "h2"
-	reason := c.reason
-	c.mu.Unlock()
-	refused := plain.refused()
-	if refused != nil || incomplete {
-		detail := map[string]string{"phase": "request", "error": "request_incomplete"}
-		if refused != nil {
-			detail = refused
-		}
-		s.Record(event.KindProtocolError, detail)
-	}
-	if reason == "" {
-		reason = wire.why(s.Deadline())
-		if refused != nil && (reason == "" || reason == "server_close") {
-			reason = "bad_request"
-		} else if reason == "" {
-			// TLS said goodbye, which the wire does not show. The server
-			// itself closes only for the reasons above.
-			reason = "client_closed"
-		}
-	}
-	s.CloseReason(reason)
+		MaxRequests:       e.cfg.MaxRequests,
+		Logger:            e.cfg.Logger,
+	})}
+	c.Serve(c.serve)
 }
 
-// refuseHandshake records why TLS failed. A client that spoke plain HTTP is
-// told so in the words of Go's server.
-func (c *conn) refuseHandshake(wire *wireConn, err error) {
-	detail := map[string]string{"phase": "handshake", "error": clip(err.Error(), recordValue)}
-	reason := "tls_failed"
-	var re tls.RecordHeaderError
-	switch {
-	case errors.As(err, &re) && plainHTTP(re.RecordHeader):
-		detail["error"] = "http_on_https_port"
-		detail["first_bytes"] = strconv.QuoteToASCII(string(re.RecordHeader[:]))
-		_, _ = io.WriteString(wire, "HTTP/1.0 400 Bad Request\r\n\r\nClient sent an HTTP request to an HTTPS server.\n")
-		reason = "bad_request"
-	case errors.As(err, &re):
-		detail["first_bytes"] = strconv.QuoteToASCII(string(re.RecordHeader[:]))
-	}
-	if errors.Is(err, io.EOF) && c.s.BytesIn() == 0 {
-		// Connected and left: a port scan, which the open and close show.
-		c.s.CloseReason("client_closed")
-		return
-	}
-	c.s.Record(event.KindProtocolError, detail)
-	c.s.CloseReason(reason)
-}
-
-func plainHTTP(h [5]byte) bool {
-	switch string(h[:]) {
-	case "GET /", "HEAD ", "POST ", "PUT /", "OPTIO":
-		return true
-	}
-	return false
-}
-
-// oneConn is a listener with one connection. It ends when that does.
-type oneConn struct {
-	mu   sync.Mutex
-	conn net.Conn
-	done chan struct{}
-	once sync.Once
-}
-
-func (l *oneConn) Accept() (net.Conn, error) {
-	l.mu.Lock()
-	c := l.conn
-	l.conn = nil
-	l.mu.Unlock()
-	if c != nil {
-		return c, nil
-	}
-	<-l.done
-	return nil, net.ErrClosed
-}
-func (l *oneConn) finish()        { l.once.Do(func() { close(l.done) }) }
-func (l *oneConn) Close() error   { return nil }
-func (l *oneConn) Addr() net.Addr { return &net.TCPAddr{} }
-
-// wireConn remembers how reading ended.
-type wireConn struct {
-	net.Conn
-	mu       sync.Mutex
-	err      error
-	aborting bool // net/http interrupts its own read with a deadline long past
-}
-
-func (w *wireConn) Read(p []byte) (int, error) {
-	n, err := w.Conn.Read(p)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.err = err; w.aborting {
-		w.err = nil
-	}
-	return n, err
-}
-
-func (w *wireConn) SetReadDeadline(t time.Time) error {
-	w.mu.Lock()
-	w.aborting = !t.IsZero() && t.Before(time.Unix(86400, 0))
-	w.mu.Unlock()
-	return w.Conn.SetReadDeadline(t)
-}
-
-func (w *wireConn) why(deadline time.Time) string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if errors.Is(w.err, net.ErrClosed) {
-		return "server_close" // HTTP/2: idle, or a protocol error
-	}
-	reason := potnet.ReasonFor(w.err)
-	if reason == "deadline" && time.Until(deadline) > 0 {
-		return "idle_timeout"
-	}
-	return reason
-}
-
-// plainConn is the decrypted side of an HTTP/1 connection.
-type plainConn struct {
-	net.Conn
-	mu     sync.Mutex
-	last   []byte // the start of what was read last
-	detail map[string]string
-}
-
-func (p *plainConn) Read(b []byte) (int, error) {
-	n, err := p.Conn.Read(b)
-	if n > 1 { // net/http reads one byte ahead while a handler runs
-		p.mu.Lock()
-		p.last = append(p.last[:0], b[:min(n, recordValue)]...)
-		p.mu.Unlock()
-	}
-	return n, err
-}
-
-// Write sees every response. Those of this package carry an Audit-Id; one
-// without is net/http refusing a request it could not read.
-func (p *plainConn) Write(b []byte) (int, error) {
-	if rest, ok := bytes.CutPrefix(b, []byte("HTTP/1.1 ")); ok && len(rest) > 3 && rest[0] >= '4' && !bytes.Contains(b, []byte("\r\nAudit-Id: ")) {
-		p.mu.Lock()
-		p.detail = map[string]string{"phase": "request", "error": "malformed_request", "status": string(rest[:3]), "first_bytes": strconv.QuoteToASCII(string(p.last))}
-		p.mu.Unlock()
-	}
-	return p.Conn.Write(b)
-}
-
-func (p *plainConn) refused() map[string]string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.detail
-}
-
-// enter admits a request, and says which one on the connection it is.
-func (c *conn) enter() (n int, ok bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.over {
-		return 0, false
-	}
-	c.running++
-	c.handled++
-	return c.handled, true
-}
-
-func (c *conn) leave() {
-	c.mu.Lock()
-	c.running--
-	c.idle.Broadcast()
-	c.mu.Unlock()
-}
-
-func (c *conn) closeReason(r string) {
-	c.mu.Lock()
-	c.reason = r
-	c.mu.Unlock()
-}
-
-// ServeHTTP answers one request, and records it before the answer is sent.
-func (c *conn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	n, ok := c.enter()
-	if !ok || n > c.e.cfg.MaxRequests {
-		if ok {
-			c.leave()
-		}
-		panic(http.ErrAbortHandler)
-	}
-	defer c.leave()
-	defer func() {
-		p := recover()
-		if p == nil {
-			return
-		}
-		if p != http.ErrAbortHandler {
-			c.e.cfg.Logger.Error("handler panic", "service", Service, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-			c.closeReason("emulator_error")
-		}
-		panic(http.ErrAbortHandler)
-	}()
-	if n == c.e.cfg.MaxRequests {
-		w.Header().Set("Connection", "close") // GOAWAY in HTTP/2
-		c.closeReason("max_requests")
-	}
-
+// serve answers one request, and records it before the answer is sent.
+func (c *conn) serve(w http.ResponseWriter, r *http.Request, n int) {
 	q := &call{conn: c, r: r, query: r.URL.Query(), now: c.e.now()}
 	q.info = kubeapi.Parse(r.Method, r.URL.Path, q.query)
 	tooLarge, err := q.readBody()
@@ -442,7 +180,7 @@ func (c *conn) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q.classify(a)
 	var extra map[string]string
 	if n == 1 {
-		extra = c.tls
+		extra = c.TLS
 	}
 	q.record(a.status, extra)
 	for _, reason := range a.denied {
@@ -504,13 +242,11 @@ func (q *call) readBody() (tooLarge bool, err error) {
 	return tooLarge, nil
 }
 
-func (q *call) line() string { return clip(q.r.Method+" "+q.r.RequestURI, recordLine) }
-
 // record writes the request: what was asked, by whom, and the answer's code.
 func (q *call) record(status int, extra map[string]string) {
-	d := map[string]string{
-		"line": q.line(), "method": q.r.Method, "proto": q.r.Proto, "status": strconv.Itoa(status),
-	}
+	// The credential is in its own record, once.
+	d := netweb.Describe(q.r, "authorization", "sec-websocket-protocol")
+	d["status"] = strconv.Itoa(status)
 	put := func(k, v string) {
 		if v != "" {
 			d[k] = clip(v, recordValue)
@@ -526,22 +262,6 @@ func (q *call) record(status int, extra map[string]string) {
 		put("namespace", q.info.Namespace)
 		put("name", q.info.Name)
 	}
-	put("header.host", q.r.Host)
-	left := recordHeaders
-	for name, vals := range q.r.Header {
-		name = strings.ToLower(name)
-		v := clip(strings.Join(vals, ", "), recordValue)
-		if name == "authorization" || name == "sec-websocket-protocol" {
-			// The credential is in its own record, once.
-			v, _, _ = strings.Cut(v, " ")
-			v = clip(v, 32)
-		}
-		if left -= len(name) + len(v); left < 0 {
-			d["headers_truncated"] = "true"
-			break
-		}
-		d["header."+name] = v
-	}
 	if len(q.body) > 0 {
 		d["body_bytes"], d["body_sha256"] = strconv.Itoa(len(q.body)), q.bodySum
 		d["body"] = clip(string(q.body), recordBody)
@@ -553,25 +273,20 @@ func (q *call) record(status int, extra map[string]string) {
 	for k, v := range extra {
 		put(k, v)
 	}
-	q.s.Record(event.KindSessionInput, d)
+	q.S.Record(event.KindSessionInput, d)
 }
 
 func (q *call) recordDenied(reason string, detail map[string]string) {
-	d := map[string]string{"reason": reason, "line": q.line(), "user": clip(q.user, recordValue)}
+	d := map[string]string{"reason": reason, "line": netweb.Line(q.r), "user": clip(q.user, recordValue)}
 	for k, v := range detail {
 		if v != "" {
 			d[k] = clip(v, recordBody)
 		}
 	}
-	q.s.Record(event.KindRequestDenied, d)
+	q.S.Record(event.KindRequestDenied, d)
 }
 
-func clip(s string, n int) string {
-	if len(s) > n {
-		return s[:n]
-	}
-	return s
-}
+func clip(s string, n int) string { return netweb.Clip(s, n) }
 
 // answer is what a request gets.
 type answer struct {

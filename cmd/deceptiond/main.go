@@ -26,6 +26,7 @@ import (
 
 	"github.com/harshagv/artex-mirage/internal/agentauth"
 	"github.com/harshagv/artex-mirage/internal/capability"
+	"github.com/harshagv/artex-mirage/internal/emulator/dockerpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/ftppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/httppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/k8spot"
@@ -80,6 +81,7 @@ func run() error {
 		smbAddr     = flag.String("smb-addr", "", "listen address for the SMB tripwire (empty disables it), e.g. 0.0.0.0:445; it negotiates as Samba 4.15 and refuses every session")
 		k8sAddr     = flag.String("kubernetes-addr", "", "listen address for the Kubernetes API emulator (empty disables it), e.g. 0.0.0.0:6443; its certificates, keys and planted credentials are generated once and kept in -state-dir")
 		k8sDeny     = flag.Bool("kubernetes-deny-anonymous", false, "the Kubernetes emulator does not bind system:anonymous to cluster-admin: an anonymous client gets what a stock kubeadm cluster gives it, and only a planted token gets in")
+		dockerAddr  = flag.String("docker-addr", "", "listen address for the Docker Engine API emulator (empty disables it), e.g. 0.0.0.0:2375; no container ever runs; its planted credentials are generated once and kept in -state-dir")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		evidenceDir = flag.String("evidence-dir", "", "directory for the evidence log alone (default: -state-dir); lets the log be shared, read only, without the host keys")
@@ -349,6 +351,23 @@ func run() error {
 		emulators = append(emulators, api)
 	} else if *k8sDeny {
 		return errors.New("-kubernetes-deny-anonymous needs -kubernetes-addr")
+	}
+	if *dockerAddr != "" {
+		identity, err := dockerpot.LoadOrCreateIdentity(filepath.Join(*stateDir, "docker-identity.json"))
+		if err != nil {
+			return fmt.Errorf("docker identity: %w", err)
+		}
+		engine, err := dockerpot.New(dockerpot.Config{
+			Addr:     *dockerAddr,
+			Hostname: *hostname,
+			Identity: identity,
+			Sink:     sinkAdapter{store},
+			Logger:   logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, engine)
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a

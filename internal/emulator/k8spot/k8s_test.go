@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/harshagv/artex-mirage/internal/emulator/netweb"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/kubeapi"
 )
@@ -1054,7 +1055,7 @@ func testCall(e *Emulator, source, method, target, contentType, body string) *ca
 		r.URL = u
 	}
 	r.Header.Set("Content-Type", contentType)
-	q := &call{conn: &conn{e: e, source: source}, r: r, query: r.URL.Query(), body: []byte(body), now: time.Now()}
+	q := &call{conn: &conn{e: e, Conn: &netweb.Conn{Source: source}}, r: r, query: r.URL.Query(), body: []byte(body), now: time.Now()}
 	q.info = kubeapi.Parse(method, r.URL.Path, q.query)
 	q.setUser(anonymousUser)
 	return q

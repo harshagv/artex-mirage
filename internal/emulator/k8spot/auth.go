@@ -29,9 +29,9 @@ func hash(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[
 // token with every request.
 func (q *call) authenticate() *answer {
 	failed := false
-	if len(q.peer) > 0 {
+	if len(q.Peer) > 0 {
 		// The CA signed no client certificate, so none is ever right.
-		c := q.peer[0]
+		c := q.Peer[0]
 		failed = true
 		q.recordAttempt(hash(c.Raw), map[string]string{
 			"method": "certificate", "accepted": "false", "user": c.Subject.CommonName,
@@ -101,7 +101,7 @@ func (q *call) recordAttempt(id string, d map[string]string) {
 			delete(d, k)
 		}
 	}
-	q.s.Record(event.KindAuthAttempt, d)
+	q.S.Record(event.KindAuthAttempt, d)
 }
 
 func (q *call) setUser(name string) {
