@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/harshagv/artex-mirage/internal/cloudmeta"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/kubeapi"
 )
@@ -91,6 +92,10 @@ var (
 	ImplantImage = Technique{"T1525", "Implant Internal Image"}
 	ServiceStop  = Technique{"T1489", "Service Stop"}
 
+	// A cloud's instance metadata.
+	CloudMetadataAPI = Technique{"T1552.005", "Cloud Instance Metadata API"}
+	NetworkConfig    = Technique{"T1016", "System Network Configuration Discovery"}
+
 	// All is every technique this package can emit, for the corpus check.
 	All = []Technique{
 		PasswordGuessing, PasswordSpraying, ValidAccounts, RemoteServicesSSH,
@@ -103,6 +108,7 @@ var (
 		UseToken, DeployContainer, ContainerJob, ContainerExec, EscapeToHost,
 		ClusterRoles,
 		BuildImage, ImplantImage, ServiceStop,
+		CloudMetadataAPI, NetworkConfig,
 	}
 )
 
@@ -208,6 +214,10 @@ func Map(o Observation) []Technique {
 			out = append(out, kubernetesRead(o.Command)...)
 			break
 		}
+		if o.Service == "metadata" {
+			out = append(out, metadataRead(o.Command)...)
+			break
+		}
 		if o.Service == "docker" {
 			if o.Kind == event.KindSessionInput {
 				out = append(out, dockerRead(o.Command)...)
@@ -232,7 +242,7 @@ func Map(o Observation) []Technique {
 		switch {
 		case strings.Contains(o.Reason, "direct-tcpip") || strings.Contains(o.Reason, "forward"):
 			out = append(out, ProtocolTunneling, Proxy)
-		case o.Reason == "ftp_bounce", o.Reason == "http_proxy_request":
+		case o.Reason == "ftp_bounce", o.Reason == "http_proxy_request", o.Reason == "metadata_proxy_request":
 			// PORT naming someone else's address, or an HTTP request for
 			// another host (absolute URI, CONNECT): an attempt to use this
 			// server to reach a third party.
@@ -375,6 +385,20 @@ func dockerRead(line string) []Technique {
 		return []Technique{ContainerAPICreds}
 	}
 	return nil // /version and /_ping: any client
+}
+
+// metadataRead is what a request to a cloud's metadata service is an attempt
+// at, answered or not, and whichever cloud it was meant for.
+func metadataRead(line string) []Technique {
+	switch cloudmeta.ParseLine(line).What {
+	case cloudmeta.Credentials, cloudmeta.UserData:
+		return []Technique{CloudMetadataAPI}
+	case cloudmeta.Network:
+		return []Technique{NetworkConfig}
+	case cloudmeta.Instance, cloudmeta.Identity:
+		return []Technique{SystemInfo}
+	}
+	return nil // a session token opens nothing by itself
 }
 
 // remoteService is the Remote Services technique for an interactive login

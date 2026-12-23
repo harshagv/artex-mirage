@@ -3,6 +3,7 @@
 // It is for emulators of servers that are themselves Go net/http servers
 // (the Kubernetes API server, the Docker Engine), whose answer to a malformed
 // request, HTTP/2, or the wrong protocol is then not imitated but the same.
+// An emulator of another kind of server gives its own words: see Refusal.
 // Underneath, the session's byte budget and deadline hold. On top, a request
 // limit does, and nothing is recorded after the session's close.
 //
@@ -50,7 +51,10 @@ type Config struct {
 	IdleTimeout       time.Duration
 	MaxHeaderBytes    int
 	MaxRequests       int
-	Logger            *slog.Logger
+	// Refusal, if set, is the whole answer to an HTTP/1 request that net/http
+	// refuses itself, in place of Go's. OPTIONS * then reaches the handler.
+	Refusal func(status int) string
+	Logger  *slog.Logger
 }
 
 // Conn is one connection being served. HTTP/2 serves requests concurrently,
@@ -119,12 +123,13 @@ func (c *Conn) Serve(h Handler) {
 		c.ln.conn = conn
 	}
 	srv := &http.Server{
-		Handler:           http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { c.serve(h, w, r) }),
-		ReadHeaderTimeout: c.cfg.ReadHeaderTimeout,
-		IdleTimeout:       c.cfg.IdleTimeout,
-		MaxHeaderBytes:    c.cfg.MaxHeaderBytes,
-		HTTP2:             &http.HTTP2Config{MaxConcurrentStreams: 100},
-		ErrorLog:          log.New(io.Discard, "", 0),
+		Handler:                      http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { c.serve(h, w, r) }),
+		ReadHeaderTimeout:            c.cfg.ReadHeaderTimeout,
+		IdleTimeout:                  c.cfg.IdleTimeout,
+		MaxHeaderBytes:               c.cfg.MaxHeaderBytes,
+		HTTP2:                        &http.HTTP2Config{MaxConcurrentStreams: 100},
+		ErrorLog:                     log.New(io.Discard, "", 0),
+		DisableGeneralOptionsHandler: c.cfg.Refusal != nil,
 		ConnState: func(_ net.Conn, st http.ConnState) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -370,6 +375,13 @@ func (p *plainConn) Write(b []byte) (int, error) {
 			p.detail["error"] = "tls_on_http_port"
 		}
 		p.mu.Unlock()
+		if p.c.cfg.Refusal != nil {
+			status, _ := strconv.Atoi(string(b[9:12]))
+			if _, err := io.WriteString(p.Conn, p.c.cfg.Refusal(status)); err != nil {
+				return 0, err
+			}
+			return len(b), nil // net/http writes a refusal at once, and closes
+		}
 	}
 	return p.Conn.Write(b)
 }

@@ -8,7 +8,7 @@ leak their credentials. The owner approved the plan on 2026-12-23.
 |---|---|---|
 | **P12a** | A Kubernetes API server | **done** |
 | **P12b** | A Docker Engine API left open | **done** |
-| P12c | A cloud metadata service | planned |
+| **P12c** | A cloud metadata service | **done** |
 | P12d | Web decoys whose credentials the other services recognise | planned |
 | P12e | Scenarios, correlation, the lab, and the website | planned |
 
@@ -275,3 +275,112 @@ hash. The user and the registry are kept.
 - JSON bodies are read up to 64 KiB. A connection's whole input is bounded at
   8 MiB, so a larger image or build context is cut, and recorded as cut.
 - All clients behind one address share what they create.
+
+## P12c: the cloud metadata service
+
+```bash
+./bin/deceptiond -metadata-addr 0.0.0.0:8169 -state-dir ./.state
+```
+
+On a cloud machine, software asks a fixed address, 169.254.169.254, who it is
+and for the keys of its role. Attackers ask it too, often through a web
+application that fetches any URL it is given (SSRF). This presents Amazon
+EC2's service, for the persona's host.
+
+### Where it listens
+
+**Never on the real address.** On a cloud machine, that would hand made-up keys
+to the machine's own software. The emulator refuses to start on any link-local
+address, on the addresses of real services that are not link-local (EC2's and
+Google's over IPv6, Alibaba's, Azure's host), and on a host name. The research
+harness's refusal to connect to 169.254.169.254 is unchanged.
+
+So an attacker finds it as an open port, or by a hint that a decoy gives them.
+No decoy gives one yet: that is for P12d.
+
+### The hole
+
+By default no session token is needed (IMDSv1), which is what a simple SSRF
+relies on. `-metadata-require-token` answers as an instance set to IMDSv2 only:
+a read needs a token, a token needs a `PUT` with a header, and none is given to
+a request that came through a proxy (`X-Forwarded-For`).
+
+### What is planted
+
+Everything derives from a seed made once and kept in
+`-state-dir/metadata-identity.json` (0600):
+
+| Where | Contents |
+|---|---|
+| `iam/security-credentials/billing-prod-node` | The role's temporary keys, which change every six hours |
+| `identity-credentials/.../ec2-instance` | The instance's own keys, likewise |
+| `user-data` | A boot script with a registry password and a MySQL backup password |
+
+The keys are made up and open nothing. The account number inside a key id is
+the one in the ARNs, since there are tools that read it. The passwords are not
+yet recognised by the other emulators. That is P12d.
+
+### What is recorded
+
+Each request, before it is answered: its line and headers, the body's hash and
+first 1 KiB, and:
+
+| Field | Meaning |
+|---|---|
+| `cloud` | Which cloud's service it was meant for: AWS, Google, Azure, DigitalOcean, Oracle, OpenStack or Alibaba |
+| `asks_for` | `credentials`, `user_data`, `session_token`, `network`, `identity` or `instance` |
+| `session_token` | `none`, `valid`, `expired` or `invalid` |
+| `access_key_id` | The key that was given out, to look for elsewhere |
+
+Only EC2's paths are answered. The others get the 404 a real EC2 instance
+gives, and are still recorded for what they are.
+
+| What | ATT&CK |
+|---|---|
+| Asking for credentials or user data, on any cloud | T1552.005 Cloud Instance Metadata API |
+| Asking about its network | T1016 System Network Configuration Discovery |
+| Asking anything else about the instance | T1082 System Information Discovery |
+| `metadata_proxy_request`: a request for another host, or `CONNECT` | T1090 Proxy |
+| `metadata_token_required`, `metadata_token_invalid`, `metadata_token_expired`, `metadata_token_via_proxy` | none: not a technique by itself |
+
+A request that takes it for a proxy is answered from here. Nothing is dialled.
+
+### Decisions
+
+- **EC2's service only.** One host is in one cloud. Answering for several
+  would give it away.
+- **Shared code.** `internal/cloudmeta` reads a request for both the emulator
+  and the ATT&CK mapping. The seed file moved out of `dockerpot` into
+  `internal/emulator/seed`; its format is the same, so an existing one works.
+- **The refusals of malformed requests are in the service's own form.**
+  `netweb` gives Go's by default, which is right for Kubernetes and Docker
+  only.
+- The Docker emulator now calls the host's interface `ens5`, as an EC2
+  instance does.
+
+### Verified
+
+- **Tests over real TCP** under `-race`: the answers byte for byte, every
+  listed path, tokens, records, and the addresses it refuses.
+- **`FuzzAnswer`** asks both settings for arbitrary paths, and checks that
+  nothing is read without a token where one is needed. **`FuzzParseLine`**
+  covers the reading of requests. Both are in `make fuzz`.
+- **Planted bugs.** 50 were tried. 48 are caught, four of them by tests added
+  after they first survived. The two that survive change nothing that can be
+  seen: the connection ends after one request anyway, and `net/http` ignores
+  how much of a refusal was written.
+- **Driven with `curl`** against the built binary, in both settings.
+
+### Not verified, and known differences
+
+- **Realism against a real instance: not measured.** It was written from AWS's
+  documentation and its open-source mock (`amazon-ec2-metadata-mock`), and
+  tried with `curl`. No AWS client was tried: none on the development host
+  runs there.
+- The signatures of the identity document are random bytes, and verify as
+  nothing. The keys fail at AWS, which a thief finds out at the first use.
+- The account number is random. It may be a real customer's.
+- The real service limits how fast it answers, and this one does not. How it
+  words a malformed request is a guess.
+- The persona's kernel is Ubuntu's generic one, where an EC2 image has an
+  `-aws` one.

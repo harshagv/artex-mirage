@@ -533,6 +533,30 @@ func TestKubernetes(t *testing.T) {
 	}
 }
 
+func TestCloudMetadata(t *testing.T) {
+	ids := func(o Observation) string { o.Service = "metadata"; return strings.Join(IDs(Map(o)), " ") }
+	for line, want := range map[string]string{
+		"PUT /latest/api/token":                                           "",
+		"GET /latest/meta-data/iam/security-credentials/x":                "T1552.005",
+		"GET /latest/user-data":                                           "T1552.005",
+		"GET /computeMetadata/v1/instance/service-accounts/default/token": "T1552.005",
+		"GET /metadata/identity/oauth2/token?api-version=2018-02-01":      "T1552.005",
+		"GET /latest/meta-data/network/interfaces/macs/":                  "T1016",
+		"GET /latest/meta-data/instance-id":                               "T1082",
+		"GET /latest/dynamic/instance-identity/document":                  "T1082",
+		"GET /": "", "GET /favicon.ico": "", "": "", "cat /etc/shadow": "",
+	} {
+		if got := ids(Observation{Kind: event.KindSessionInput, Command: line}); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+	for reason, want := range map[string]string{"metadata_proxy_request": "T1090", "metadata_token_required": "", "metadata_token_via_proxy": ""} {
+		if got := ids(Observation{Kind: event.KindRequestDenied, Reason: reason}); got != want {
+			t.Errorf("%s: %q, want %q", reason, got, want)
+		}
+	}
+}
+
 func TestDocker(t *testing.T) {
 	const d = "docker"
 	ids := func(o Observation) string { o.Service = d; return strings.Join(IDs(Map(o)), " ") }

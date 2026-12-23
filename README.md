@@ -6,7 +6,7 @@ nothing.
 
 Website: <https://artex-mirage.harshagv.me>
 
-**Status: P0 to P11 done, and Demos 1 to 5 have all run. P12 (web, cloud and container deception) is under way.** Ten emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire, a Kubernetes API and a Docker Engine API on the same fake host), the observation model, a hash-chained
+**Status: P0 to P11 done, and Demos 1 to 5 have all run. P12 (web, cloud and container deception) is under way.** Eleven emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire, a Kubernetes API, a Docker Engine API and a cloud metadata service on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -324,6 +324,19 @@ dropped. Each line typed is recorded. A client that needs a newer API (Docker
 29's does) refuses it, as it refuses any Docker 24; set
 `DOCKER_API_VERSION=1.43` to try it.
 
+### Adding the cloud metadata service
+
+```bash
+./bin/deceptiond -metadata-addr 0.0.0.0:8169 -state-dir ./.state
+```
+
+What Amazon EC2 answers at 169.254.169.254, at an address of yours: the
+instance's details, a boot script with passwords in it, and temporary keys for
+its role. The keys are made up and open nothing. Requests meant for Google,
+Azure and other clouds are recognised and get a 404. It refuses to listen on a
+real metadata service's address. `-metadata-require-token` answers as an
+instance that allows IMDSv2 only. See [docs/P12-CLOUD.md](docs/P12-CLOUD.md).
+
 ### Replicating to PostgreSQL
 
 ```bash
@@ -435,6 +448,7 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **SMB (P7g)** | Opt-in tripwire. Samba 4.15's negotiation (2.0.2 to 3.1.1, SPNEGO, 3.1.1 contexts), client fingerprint recorded, SMB1-only sweeps flagged, every session refused with its token unread. No credential capture |
 | **Kubernetes (P12a)** | Opt-in. The API server of a kubeadm 1.28.2 cluster, exposed or not. RBAC evaluated; secrets and a signed service account token planted for each installation; what an attacker creates is kept for their address alone and never runs; host escapes, exec, role bindings and token requests recorded |
 | **Docker (P12b)** | Opt-in. Docker Engine 24.0.7's API on a plaintext port. Containers, images, exec, attach, builds, copies, networks and volumes are answered as done and exist only as records, for the attacker's address alone. Host escapes, commands, typed lines, pulls and uploads recorded; planted passwords in the containers' environment; registry logins kept only as a hash. Nothing runs or is fetched |
+| **Cloud metadata (P12c)** | Opt-in. Amazon EC2's instance metadata service, with or without session tokens (IMDSv1 and v2). Role keys that rotate, an identity document and a boot script with planted passwords, all generated for each installation. Records what each request was after, on which cloud, and which key it was given. Never listens on a real service's address; requests for a proxy are recorded and never passed on |
 | **Auth** | Records every password and public key offered. Public keys are never accepted. Passwords accept on configured credentials or after N failures |
 | **Sessions** | `exec` and `shell`. Shell input is recorded line by line and answered from a fixed table |
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
@@ -629,7 +643,10 @@ internal/emulator/mysqlpot/ the MySQL emulator
 internal/emulator/smbpot/  the SMB tripwire
 internal/emulator/k8spot/  the Kubernetes API emulator
 internal/emulator/dockerpot/ the Docker Engine API emulator
-internal/emulator/netweb/  bounded net/http serving, for the Kubernetes and Docker emulators
+internal/emulator/imdspot/ the cloud metadata emulator
+internal/emulator/netweb/  bounded net/http serving, for the Kubernetes, Docker and metadata emulators
+internal/emulator/seed/    the per-installation key that ids and planted credentials derive from
+internal/cloudmeta/        reads which cloud a metadata request is for, and what it asks for
 internal/kubeapi/          reads a Kubernetes request's verb, resource and namespace
 internal/emulator/potnet/  what every TCP emulator after SSH shares: limits, ids, records
 internal/emulator/persona/ the one fake host every emulator presents

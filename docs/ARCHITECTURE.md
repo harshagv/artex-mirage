@@ -41,6 +41,7 @@ around it is listed after the diagram.
    SMB (opt-in) ───────▶│  internal/emulator/smbpot    │
    Kubernetes (opt-in) ▶│  internal/emulator/k8spot    │
    Docker (opt-in) ────▶│  internal/emulator/dockerpot │
+   Metadata (opt-in) ──▶│  internal/emulator/imdspot   │
                         │  (all but ssh run on potnet; │
                         │   all share one persona)     │
    (attacker, scanner,  │                              │
@@ -324,6 +325,9 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | The Docker emulator never runs, pulls, writes or dials anything | **Verified** — a test fails the build on any client, dial, listen, resolve, process or file API in the package (its identity file aside); driven with the real `docker` CLI, whose `run`, `exec`, `build` and `cp` all report success |
 | A registry password offered to the Docker emulator is not written down | **Verified** — a test searches every record for it; only its hash is kept |
 | The Docker API is indistinguishable from a real one | **NOT MEASURED** — written from the v24.0.7 source and checked with a real client, never compared with a real 24.0.7. Known differences are in `docs/P12-CLOUD.md` |
+| The metadata emulator never dials, runs or reads anything | **Verified** — a test fails the build on any client, dial, listen, resolve, process or file API in the package; a request that takes it for a proxy is answered from memory |
+| The metadata emulator cannot stand in for a real one | **Verified** — it refuses to listen on any link-local address, on the known addresses of real services that are not link-local, or on a name |
+| The metadata service is indistinguishable from EC2's | **NOT MEASURED** — written from AWS's documentation and its open-source mock, never compared with a real instance or tried with an AWS client. Known differences are in `docs/P12-CLOUD.md` |
 | Redis is indistinguishable from a real Redis | **NOT MEASURED** — EVAL never runs; strings only; per-session keyspace is visible to a scanner comparing connections |
 | SMTP is indistinguishable from a real Postfix | **NOT MEASURED** — written from Postfix 3.6's behaviour and Ubuntu's defaults; AUTH is offered (a deliberate change) |
 | HTTP is indistinguishable from a real Apache | **NOT MEASURED** — written from Apache 2.4.52's behaviour and Ubuntu's defaults; the default page is not Ubuntu's file and its size differs; no gzip; no TLS |
@@ -370,7 +374,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P10** | **Done.** `mirage-console`: the platform's own dashboard, read-only, served on loopback only, with server-rendered HTML, no script and a CSP that forbids any. It has all five views. Overview. Honeypot intelligence. ARTEX security testing: lab status held to the lab manifest, each lab run's checks, detection measured as the evidence requirements met, the runner's scope refusals, every log's integrity, and the release gate's agent permission, evidence integrity and scope test results, labelled unverified because the gate's files are not chained. Three-team management: task ownership read from the lifecycle the store enforces, each team's actions, and every ruling on a fix paired with that fix. Cross-system investigation: one timeline across scenarios, the honeypot, the teams, the observer and ARTEX's tasks, with unexplained traffic marked, plus one case per finding from evidence to fix. They are built from logs that verify as they are read. A log that does not verify takes everything off the page but the reason. A Host other than the loopback address is refused, which stops DNS rebinding. Attacker and agent values are escaped. Passwords are never shown. See `docs/P10-CONSOLE.md` |
 | **Demos 1–5** | All five have run, which is the plan's condition for calling the platform complete. See `docs/P8-ADVERSARIAL-PLAN.md` |
 | **P11** | LLM-driven agents for the three teams, each holding its role's credential. **Part one done:** `mirage-agent` runs a local model as research, qa or remediation with the role's read tools only, and keeps a hash-chained transcript. **Part two done:** research can run a honeypot scenario from the catalogue by ID, and a failed run is filed as a finding from its verified log, never from the model's text. **Part three done:** QA can check a finding by ID, and it moves by its scenario's runs, its fix's commit and the gate's report, never by the model's word. **Part four done:** remediation can read the emulators' source and write a proposed patch to a file outside the checkout. A person reviews, applies and commits it, or does not. See `docs/P11-TEAM-AGENTS.md` |
-| **P12** | Web, cloud and container deception (formerly P8), in five parts. **P12a done:** a Kubernetes API server. **P12b done:** a Docker Engine API. Next: cloud metadata, web decoys, then scenarios and the lab. See `docs/P12-CLOUD.md` |
+| **P12** | Web, cloud and container deception (formerly P8), in five parts. **P12a done:** a Kubernetes API server. **P12b done:** a Docker Engine API. **P12c done:** a cloud metadata service. Next: web decoys, then scenarios and the lab. See `docs/P12-CLOUD.md` |
 
 ## The capability model (P2)
 

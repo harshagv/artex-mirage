@@ -622,7 +622,7 @@ func (q *call) swarmInit() *apiError {
 	}
 	q.deny("docker_swarm_init", map[string]string{"advertise": b.AdvertiseAddr, "listen": b.ListenAddr})
 	if b.AdvertiseAddr == "" {
-		return errorf(400, "could not choose an IP address to advertise since this system has multiple addresses on different interfaces (10.0.2.15 on enp0s3 and 10.244.0.1 on cni0) - specify one with --advertise-addr")
+		return errorf(400, "could not choose an IP address to advertise since this system has multiple addresses on different interfaces (10.0.2.15 on ens5 and 10.244.0.1 on cni0) - specify one with --advertise-addr")
 	}
 	return errorf(500, "manager stopped: can't initialize raft node: rpc error: code = Unknown desc = could not connect to prospective new cluster member using its advertised address: rpc error: code = DeadlineExceeded desc = context deadline exceeded")
 }

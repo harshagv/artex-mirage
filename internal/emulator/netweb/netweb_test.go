@@ -137,6 +137,33 @@ func TestWhatIsNotARequestIsRecorded(t *testing.T) {
 	}
 }
 
+// An emulator of a server that is not Go's refuses in its own words.
+func TestRefusalsInAnothersWords(t *testing.T) {
+	own := Config{Refusal: func(status int) string { return "no " + strconv.Itoa(status) }}
+	for in, want := range map[string]string{
+		"nonsense\r\n\r\n":       "no 400",
+		"GET / HTTP/3.0\r\n\r\n": "no 505",
+	} {
+		conn, r, sink := serve(t, own, hello)
+		_, _ = io.WriteString(conn, in)
+		if b, _ := io.ReadAll(r); string(b) != want {
+			t.Errorf("%q: %q, want %q", in, b, want)
+		}
+		if reason, problem := sink.closed(t); reason != "bad_request" || problem["status"] != want[3:] {
+			t.Errorf("%q: %s %v", in, reason, problem)
+		}
+	}
+	// Go answers OPTIONS * before any handler. Another server's reaches it.
+	const options = "OPTIONS * HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+	for i, cfg := range []Config{{}, own} {
+		conn, r, _ := serve(t, cfg, hello)
+		_, _ = io.WriteString(conn, options)
+		if b, _ := io.ReadAll(r); strings.HasSuffix(string(b), "* 1") != (i == 1) {
+			t.Errorf("%d: %q", i, b)
+		}
+	}
+}
+
 func TestARequestThatNeverComes(t *testing.T) {
 	conn, r, sink := serve(t, Config{ReadHeaderTimeout: 50 * time.Millisecond}, hello)
 	_, _ = io.WriteString(conn, "GET / HT")

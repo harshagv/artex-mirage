@@ -29,6 +29,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/emulator/dockerpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/ftppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/httppot"
+	"github.com/harshagv/artex-mirage/internal/emulator/imdspot"
 	"github.com/harshagv/artex-mirage/internal/emulator/k8spot"
 	"github.com/harshagv/artex-mirage/internal/emulator/mysqlpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/redispot"
@@ -82,6 +83,8 @@ func run() error {
 		k8sAddr     = flag.String("kubernetes-addr", "", "listen address for the Kubernetes API emulator (empty disables it), e.g. 0.0.0.0:6443; its certificates, keys and planted credentials are generated once and kept in -state-dir")
 		k8sDeny     = flag.Bool("kubernetes-deny-anonymous", false, "the Kubernetes emulator does not bind system:anonymous to cluster-admin: an anonymous client gets what a stock kubeadm cluster gives it, and only a planted token gets in")
 		dockerAddr  = flag.String("docker-addr", "", "listen address for the Docker Engine API emulator (empty disables it), e.g. 0.0.0.0:2375; no container ever runs; its planted credentials are generated once and kept in -state-dir")
+		imdsAddr    = flag.String("metadata-addr", "", "listen address for the cloud metadata emulator, Amazon EC2's (empty disables it), e.g. 0.0.0.0:8169; never the link-local address of a real one, which is refused; its made-up keys are generated once and kept in -state-dir")
+		imdsToken   = flag.Bool("metadata-require-token", false, "the metadata emulator answers as an instance set to IMDSv2 only: every read needs a session token (by default none is needed, which is what a simple SSRF relies on)")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		evidenceDir = flag.String("evidence-dir", "", "directory for the evidence log alone (default: -state-dir); lets the log be shared, read only, without the host keys")
@@ -368,6 +371,26 @@ func run() error {
 			return err
 		}
 		emulators = append(emulators, engine)
+	}
+	if *imdsAddr != "" {
+		identity, err := imdspot.LoadOrCreateIdentity(filepath.Join(*stateDir, "metadata-identity.json"))
+		if err != nil {
+			return fmt.Errorf("metadata identity: %w", err)
+		}
+		imds, err := imdspot.New(imdspot.Config{
+			Addr:         *imdsAddr,
+			Hostname:     *hostname,
+			Identity:     identity,
+			RequireToken: *imdsToken,
+			Sink:         sinkAdapter{store},
+			Logger:       logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, imds)
+	} else if *imdsToken {
+		return errors.New("-metadata-require-token needs -metadata-addr")
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a
