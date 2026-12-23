@@ -6,7 +6,7 @@ nothing.
 
 Website: <https://artex-mirage.harshagv.me>
 
-**Status: P0 to P10 done, and Demos 1 to 5 have all run.** Eight emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB tripwire on the same fake host), the observation model, a hash-chained
+**Status: P0 to P11 done, and Demos 1 to 5 have all run.** Eight emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB tripwire on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -23,11 +23,11 @@ Around that: a scenario engine held to a scope, three isolated lab
 environments with ARTEX built from a pinned commit in one of them, an observer
 that reads ARTEX's own records, a correlation that holds every log to the
 others, and `mirage-console`, a read-only dashboard. The teams' AI agents
-(P11) have begun: `mirage-agent` lets a local model hold a team's role, read
+(P11) are built: `mirage-agent` lets a local model hold a team's role, read
 the findings and evidence, and write a report. As research it can also run
 scenarios against the emulators; a failed one is filed from its log, not from
 the model's words. As QA it can have a finding checked, and the evidence
-decides ([docs/P11-TEAM-AGENTS.md](docs/P11-TEAM-AGENTS.md)).
+decides. As remediation it can propose a patch, as a file for a person ([docs/P11-TEAM-AGENTS.md](docs/P11-TEAM-AGENTS.md)).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
 honest table of what is and is not yet proven,

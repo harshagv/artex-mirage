@@ -4,6 +4,7 @@
 //	run   -role R -mcp URL -evidence-mcp URL -token-file F -log OUT [-task T] [-llm URL] [-model M] [-turns N] [-calls N] [-timeout D]
 //	      [-scenarios DIR -scope S -evidence E -runs DIR]                    (research and qa)
 //	      [-commit-msg M -commit-files F] [-gate-report G]                   (qa, with -scenarios)
+//	      [-source REPO -patches DIR]                                        (remediation)
 //	show  -log F
 //
 // run holds the role's own credential and lets the model read findings and
@@ -19,6 +20,11 @@
 // which one. This program reruns the scenario the finding names, or reads
 // the fix's commit (make trace-commit) and the release gate's report (make
 // qa), and moves the finding by what they show.
+//
+// With -source and -patches the remediation agent can also read the
+// emulators' source in a checkout, and propose a fix. This program writes it
+// as a patch file outside that checkout. It applies, compiles and commits
+// nothing, and the finding does not move.
 //
 // The whole run goes into a new hash-chained transcript, and the model's
 // report is printed as what it is, a model's text. No verdict comes from it.
@@ -44,6 +50,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/agent"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/mcpclient"
+	"github.com/harshagv/artex-mirage/internal/proposal"
 	"github.com/harshagv/artex-mirage/internal/scenario"
 	"github.com/harshagv/artex-mirage/internal/scope"
 	"github.com/harshagv/artex-mirage/internal/teams"
@@ -79,6 +86,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		timeout                                              time.Duration
 		scenarios, scopeFile, evidenceLog, runs              string
 		commitMsg, commitFiles, gateReport                   string
+		source, patches                                      string
 	)
 	if args[0] == "run" {
 		fl.StringVar(&role, "role", "", "research, qa or remediation (required)")
@@ -95,6 +103,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fl.StringVar(&commitMsg, "commit-msg", "", "qa, to verify a fix: its commit message, from make trace-commit")
 		fl.StringVar(&commitFiles, "commit-files", "", "qa, with -commit-msg: the files the commit changes, from make trace-commit")
 		fl.StringVar(&gateReport, "gate-report", "", "qa, for regression testing: the release gate's JSON report on the fixed code")
+		fl.StringVar(&source, "source", "", "let the remediation agent read the emulators' source in this checkout and propose patches; needs -patches")
+		fl.StringVar(&patches, "patches", "", "with -source: an existing directory outside the checkout for the proposed patches")
 		fl.IntVar(&turns, "turns", agent.DefaultLimits.Turns, "answers to ask of the model")
 		fl.IntVar(&calls, "calls", agent.DefaultLimits.ToolCalls, "tool calls it may make")
 		fl.DurationVar(&timeout, "timeout", time.Duration(agent.DefaultLimits.Seconds)*time.Second, "time for the whole run")
@@ -124,7 +134,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return fail("%v", err)
 	}
 	if task == "" {
-		task = agent.DefaultTask(r, scenarios != "")
+		task = agent.DefaultTask(r, scenarios != "" || source != "")
 	}
 	// A limit of 0 means the default inside the package; here it was typed.
 	if turns < 1 || calls < 1 || timeout < time.Second {
@@ -167,6 +177,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if (commitMsg != "" || commitFiles != "" || gateReport != "") && (r != teams.RoleQA || scenarios == "") {
 		return fail("-commit-msg, -commit-files and -gate-report are for the qa agent, with -scenarios")
+	}
+	if source != "" || patches != "" {
+		if source == "" || patches == "" {
+			return fail("-source and -patches go together")
+		}
+		if r != teams.RoleRemediation {
+			return fail("only the remediation agent proposes patches")
+		}
+		desk, err := proposal.Open(source, patches)
+		if err != nil {
+			return fail("%v", err)
+		}
+		defer desk.Close()
+		tools = func() agent.Toolbox { return &agent.Remediation{MCP: *box, Desk: desk} }
 	}
 	lm, err := agent.NewOllama(llm, model)
 	if err != nil {

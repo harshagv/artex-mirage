@@ -202,6 +202,19 @@ func TestMissingEvidenceIsAFindingAndAnUnreadLogIsNot(t *testing.T) {
 	}
 }
 
+// A record that is there with another reason is not one that is missing, and
+// whoever reads the finding must be able to tell.
+func TestAFindingSaysWhichEvidenceWasWanted(t *testing.T) {
+	r, store := field(t, strings.Replace(broken("A-other", "session.input", false), `"kind":"session.input",`, `"kind":"session.input","detail":{"method":"PUT"},`, 1))
+	const want = `http session.input with method "PUT": 0 of 1`
+	if out, err := runIt(r, "A-other"); err != nil || !strings.Contains(out.Text, want) {
+		t.Errorf("%+v, %v", out, err)
+	}
+	if all := store.List(); len(all) != 1 || !strings.Contains(all[0].Opened.Summary, want) {
+		t.Errorf("findings %+v", all)
+	}
+}
+
 // A run that stopped before it judged the target says nothing about it.
 func TestAnInconclusiveRunFilesNothing(t *testing.T) {
 	sc := strings.Replace(broken("A-closed", "session.input", false), `"preconditions":[]`, `"preconditions":[{"kind":"target_listening","target":"closed"}]`, 1)

@@ -9,7 +9,7 @@ parts, and each part adds one thing an agent may do.
 | One | Read findings and evidence, and write a report for a person | **done** |
 | Two | Research: run a catalogue scenario; a failed run becomes a finding, built from the run and not from the model's text | **done** |
 | Three | QA: check a finding by reproducing it, verifying its fix, or reading the release gate; the verdict is computed from the evidence | **done** |
-| Four | Remediation: propose a patch as a file for a person to review | not built |
+| Four | Remediation: read the emulators' source, and propose a patch as a file for a person to review | **done** |
 
 One rule holds for all of them: **no verdict comes from a model.** Nothing else
 in the platform reads an agent's report.
@@ -21,6 +21,7 @@ mirage-agent run  -role research|qa|remediation -mcp URL -evidence-mcp URL -toke
                   [-task T] [-llm http://127.0.0.1:11434] [-model qwen3.8] [-turns N] [-calls N] [-timeout D]
                   [-scenarios DIR -scope S -evidence E -runs DIR]        (research and qa)
                   [-commit-msg M -commit-files F] [-gate-report G]       (qa, with -scenarios)
+                  [-source REPO -patches DIR]                            (remediation)
 mirage-agent show -log F
 ```
 
@@ -39,13 +40,15 @@ The agent reads what attackers typed, so assume it will be talked into
 something. The system prompt tells it not to be, and nothing below relies on
 that.
 
-- **It can only read**, unless it is research or QA and was started
-  with `-scenarios` (below). It is offered its role's read tools and no others. A
-  call to anything else is refused in this process, before the server sees it,
+- **It can only read**, unless it was started with `-scenarios` (research and
+  QA) or `-source` (remediation), below. It is offered its role's tools and no
+  others. A call to anything else is refused in this process, before the server sees it,
   and recorded. The server also holds the role to its own grant.
-- **It has no shell, no file access and no URL to fetch.** Those tools do not
-  exist here. A test holds `internal/agent` to one HTTP client, one dialer and
-  one file it can open, which is the transcript.
+- **It has no shell and no URL to fetch**, and no file access but remediation's,
+  which is the emulators' source to read and new patch files to write. A test
+  holds `internal/agent` to one HTTP client, one dialer and one file it can
+  open, which is the transcript. Another holds `internal/proposal` to its two
+  directories.
 - **What it reads stays on this network.**
   - The model's address must be an IP literal on loopback or a private range.
     The dialer checks it again when it connects. There is no proxy, and a
@@ -128,6 +131,47 @@ What the check cannot know:
 - **Whether the gate's report covers the fix.** It checks the report's time, not
   the commit's place in the history.
 
+## Proposing a patch
+
+With `-source` and `-patches`, the remediation agent gets three more tools:
+`read_source`, `search_source` and `propose_patch`.
+
+- **A proposal is a file for a person.** Nothing applies, compiles, tests or
+  commits it, and the finding stays in REMEDIATION. A fix enters the lifecycle
+  as a commit, through `mirage-lifecycle remediate`, as it did before.
+- **It reads the emulators' Go files and nothing else**, tests included. The
+  checkout is opened so that no path or symbolic link leads out of it.
+- **The model gives exact replacements, and `mirage-agent` writes the diff.** The
+  text to replace must be in the file once. The result must parse, and is
+  formatted. The source on disk does not change.
+- **What a patch may not do:**
+  - touch a test, or anything outside the finding's component;
+  - import a package that the emulator does not use already;
+  - add a compiler directive;
+  - hold an invisible or control character;
+  - change more than 200 lines.
+- **The file says what it is.** Its first lines say that a model wrote it and that
+  nobody has reviewed it, then give the model's root cause and the SHA-256 of
+  each file it was made from. Those lines are marked, so `git apply` skips them
+  whatever the model wrote.
+- **One patch for each finding in an agent run**, and only for a finding against
+  an emulator that is in REMEDIATION.
+- The transcript records the file's name and its SHA-256.
+
+These rules make a bad patch easier to see. They do not make a patch good: one
+that keeps to all of them can still be wrong or harmful. **Read it before you
+apply it.** The model has read what attackers typed.
+
+To take one up:
+
+```
+git apply PATCH                   # after reading it
+# add a test that fails without it, run make check, and commit with a
+# "Finding: F-..." line in the message
+make trace-commit
+mirage-lifecycle remediate ...    # the finding is now QA's
+```
+
 ## The transcript
 
 Every run writes a new hash-chained file, mode 0600: the role, task, system
@@ -199,5 +243,34 @@ agents had the default task.
 | Set up right | A-54526f349036d547, 4 calls, 56s | The scenario passed three times. **Rejected**, which is right: the fault was in the setup |
 
 Both reports gave the verdicts and run IDs as the tool had. The checks of a fix
-and of the gate's report are tested against the real emulators and servers, and
-have not been run live with a model.
+and of the gate's report were run live in part four.
+
+### Part four, the same day: one finding from start to acceptance
+
+In a throwaway clone, one line of `redispot`'s `classify` was broken on purpose:
+it tested the cron prefix against the file name and not the whole path. The
+agents were not told. A person did the two steps marked so.
+
+| Step | Run | What happened |
+|---|---|---|
+| Research, told to run two scenarios | A-ace4f18c2675f037, 1m27s | `A-redis-cron-write` failed and was filed |
+| QA | A-3ecb129865a00788, 5m35s | Reproduced: **FINDING_VALIDATED** |
+| Remediation | A-da3a6cb14e2f151a, 17 calls, 6m21s | Found the line and proposed the right one-line fix |
+| *A person* | | Read the patch, applied it, committed it, restarted the honeypot, ran the gate |
+| QA | A-270bfb5591dee169, 1m19s | The scenario passed three times: **VERIFICATION_PASSED** |
+| QA | A-6eb7ba8c0e6e7a5a, 1m1s | The gate was READY: now in ACCEPTANCE, for *a person* to close |
+
+`mirage-correlate` over the evidence, the six scenario runs and the finding
+reports no problem.
+
+What this does not show:
+
+- **It was an easy defect.** It was one line, and the emulator's own test already
+  covered it. The agent read that test. A person who ran `make check` would have
+  found it at once.
+- **It is one run of one model.** A real defect with no test may go otherwise.
+
+**The research report was wrong about why.** It said that no `request.denied`
+record was written. One was, with another reason. The run log said only
+"redis request.denied: 0 of 1 needed", which reads the same either way. It now
+names the detail it wanted: `with reason "redis_cron_write"`.

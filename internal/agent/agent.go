@@ -5,8 +5,9 @@
 // hands it: the tools its role's grant allows, that the server offers that
 // credential, and that this build lets an agent use. Those are the tools that
 // read, for research one that runs a scenario from a catalogue (research.go),
-// and for QA one that checks a finding (qa.go). Nothing it writes is a
-// verdict. Its report is a model's text, kept in a hash-chained transcript
+// for QA one that checks a finding (qa.go), and for remediation some that
+// read the emulators' source and write a patch file for a person
+// (remediation.go). Nothing it writes is a verdict. Its report is a model's text, kept in a hash-chained transcript
 // and labelled as such, and no other part of the platform reads it.
 //
 // The agent reads what attackers typed, so it is assumed to be talked into
@@ -91,7 +92,7 @@ type Toolbox interface {
 // Output is what a tool call came to.
 type Output struct {
 	Text string   // for the model
-	Made []string // what the call left behind, even if it then failed: run and finding IDs, and a finding's new status
+	Made []string // what the call left behind, even if it then failed: run and finding IDs, a finding's new status, and a patch file
 }
 
 // Refusal is a tool that ran and refused, or could not use its arguments.

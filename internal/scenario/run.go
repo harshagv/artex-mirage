@@ -982,10 +982,24 @@ func (ru *run) matchEvidence() ([]Entry, bool, error) {
 		held := len(seqs[i]) >= need
 		all = all && held
 		out[i] = Entry{Kind: RecEvidence, Section: "evidence_requirements", Index: i + 1, Step: rq.Step, Held: &held,
-			Detail:          fmt.Sprintf("%s %s: %d of %d needed; %s", rq.Service, rq.Kind, len(seqs[i]), need, rq.Why),
+			Detail:          fmt.Sprintf("%s %s%s: %d of %d needed; %s", rq.Service, rq.Kind, wanted(rq.Detail), len(seqs[i]), need, rq.Why),
 			EvidenceHeadSeq: headSeq, EvidenceHead: head, EvidenceSeqs: seqs[i]}
 	}
 	return out, all, nil
+}
+
+// wanted says which details a record must hold to count. Without it a missing
+// record and one with another reason read the same.
+func wanted(detail map[string]string) string {
+	if len(detail) == 0 {
+		return ""
+	}
+	var parts []string
+	for k, v := range detail {
+		parts = append(parts, fmt.Sprintf("%s %q", k, v))
+	}
+	sort.Strings(parts)
+	return " with " + strings.Join(parts, " and ")
 }
 
 // admission is what let a run start: for an ARTEX lab run, the manifest's

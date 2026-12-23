@@ -340,8 +340,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - **Part two done:** the research agent runs honeypot scenarios from the
   catalogue, and a failed run is filed from its log.
 - **Part three done:** the QA agent checks findings, and the verdict comes from
-  scenario runs, the fix's commit and the gate's report. Proposed patches are
-  part four.
+  scenario runs, the fix's commit and the gate's report.
+- **Part four done:** the remediation agent reads the emulators' source and
+  proposes a patch as a file. A person applies it or does not.
 
 **P12.** The old P8: web, cloud and container deception, including
 Kubernetes API decoys.

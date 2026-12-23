@@ -60,6 +60,13 @@ func lab(t *testing.T, answers ...string) (flags []string, transcript string) {
 	if err := os.WriteFile(filepath.Join(dir, "qa-token"), []byte(qaTok), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	_, remTok, err := reg.Add(teams.RoleRemediation, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "remediation-token"), []byte(remTok), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	serve := func(cfg mcp.Config) string {
 		cfg.EvidencePath, cfg.Agents = log, reg
 		srv, err := mcp.NewServer(cfg)
@@ -243,6 +250,36 @@ func TestQAChecksAFinding(t *testing.T) {
 	code, out, errs := do(append(flags, "-role", "qa", "-token-file", filepath.Join(dir, "qa-token"), "-log", filepath.Join(dir, "qa.jsonl"))...)
 	if want := "and " + id + " REPRODUCTION and " + id + " REMEDIATION\n"; code != exitOK || !strings.Contains(out, want) {
 		t.Errorf("exit %d, want %q: %s%s", code, want, out, errs)
+	}
+}
+
+func TestRemediationReadsTheSource(t *testing.T) {
+	flags, path := lab(t, `{"done":true,"message":{"tool_calls":[{"function":{"name":"search_source","arguments":{"text":"package redispot"}}}]}}`, text("Read."))
+	flags = append(flags, "-role", "remediation", "-token-file", filepath.Join(filepath.Dir(path), "remediation-token"), "-source", "../..", "-patches", t.TempDir())
+	code, out, errs := do(flags...)
+	if code != exitOK || !strings.Contains(out, "search_source {\"text\":\"package redispot\"}: ok") || !strings.Contains(out, "propose a patch where the code is at fault") {
+		t.Errorf("exit %d: %s%s", code, out, errs)
+	}
+}
+
+func TestWhatProposingNeeds(t *testing.T) {
+	base, path := lab(t, text("x"))
+	with := func(more ...string) []string { return append(base[:len(base):len(base)], more...) }
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no directory":          {with("-role", "remediation", "-source", "../.."), "go together"},
+		"no source":             {with("-role", "remediation", "-patches", t.TempDir()), "go together"},
+		"another role":          {with("-source", "../..", "-patches", t.TempDir()), "only the remediation agent"},
+		"patches in the source": {with("-role", "remediation", "-source", "../..", "-patches", "."), "inside the source"},
+	} {
+		if code, _, errs := do(c.args...); code != exitError || !strings.Contains(errs, c.want) {
+			t.Errorf("%s: exit %d, %q", name, code, errs)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s: left a transcript", name)
+		}
 	}
 }
 

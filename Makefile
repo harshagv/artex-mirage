@@ -89,6 +89,7 @@ fuzz:
 	$(GO) test ./internal/agentauth/ -run XXX -fuzz '^FuzzLookupNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/capability/ -run XXX -fuzz '^FuzzMayWriteNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/testintegrity/ -run XXX -fuzz '^FuzzSnapshotNeverPanics$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/proposal/ -run XXX -fuzz '^FuzzADiffAppliesBack$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/coverage/ -run XXX -fuzz '^FuzzParseNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/readiness/ -run XXX -fuzz '^FuzzParseEventsNeverPanics$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/probe/ -run XXX -fuzz '^FuzzNormaliseNeverPanics$$' -fuzztime $(FUZZTIME)
