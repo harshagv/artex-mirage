@@ -98,6 +98,26 @@ func TestATrailIsBounded(t *testing.T) {
 	}
 }
 
+// What ARTEX was given and used is put down to its task, by the same rule as
+// the session: a session no one task explains names none.
+func TestATrailNamesTheARTEXTask(t *testing.T) {
+	f, obs := artexFixture(t)
+	f.event(t, 11*time.Second, "during-task-1", sandboxAddr+":40000", event.KindSessionInput, map[string]string{"gave": "web/env-sftp"})
+	f.event(t, 12*time.Second, "during-task-1", sandboxAddr+":40000", event.KindSessionInput, map[string]string{"planted": "web/env-sftp"})
+	f.event(t, 101*time.Second, "during-2-and-3", sandboxAddr+":40001", event.KindSessionInput, map[string]string{"planted": "web/env-sftp"})
+	r, err := Correlate(Inputs{Evidence: filepath.Join(f.dir, "evidence.jsonl"), Runs: f.runs, Observer: obs, Sandbox: []string{sandboxAddr}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := trailOf(t, r, "web/env-sftp")
+	if tr.Given[0].ARTEXTask != "1" || len(tr.Used) != 2 || tr.Used[0].ARTEXTask != "1" || tr.Used[1].ARTEXTask != "" {
+		t.Errorf("%+v", tr)
+	}
+	if md := string(r.Markdown()); !strings.Contains(md, ", by ARTEX task `1`, after the same source") || strings.Count(md, "by ARTEX task") != 1 {
+		t.Errorf("the report:\n%s", md[strings.Index(md, "## Planted"):])
+	}
+}
+
 func TestNoPlantedCredentialNoSection(t *testing.T) {
 	f := newFixture(t)
 	f.event(t, time.Second, "s", "10.0.0.9:1", event.KindSessionInput, map[string]string{"line": "id"})

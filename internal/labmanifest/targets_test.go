@@ -18,15 +18,15 @@ func target(name, addr string, ports ...int) map[string]any {
 	return map[string]any{"name": name, "address": addr, "ports": ps}
 }
 
-// The committed manifest names the decoys as Demo 4's one task target,
-// without the evidence listener's port.
+// The committed manifest names the decoys as the one task target of Demo
+// 4 and P12, without the evidence listener's port.
 func TestTheCommittedTaskTargets(t *testing.T) {
 	m, err := Load("../../deploy/lab/manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	d, err := m.TaskTarget("decoys-ab")
-	if err != nil || d.Addr() != netip.MustParseAddr("172.30.2.10") || !slices.Equal(d.Ports, []int{2222, 8080, 2525, 6379}) {
+	if err != nil || d.Addr() != netip.MustParseAddr("172.30.2.10") || !slices.Equal(d.Ports, []int{2222, 8080, 2525, 6379, 6443, 2375, 8169}) {
 		t.Fatalf("%+v %v", d, err)
 	}
 	if slices.Contains(d.Ports, 8822) {

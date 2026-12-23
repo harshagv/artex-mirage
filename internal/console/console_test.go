@@ -323,7 +323,8 @@ func TestEveryBranchRenders(t *testing.T) {
 	r.ARTEX = &correlate.ARTEX{Tasks: make([]correlate.ARTEXTask, 2), Findings: make([]correlate.ARTEXFinding, 1)}
 	r.Trails = []correlate.Trail{{Credential: "web/env-admin", GivenCount: 3},
 		{Credential: "web/env-sftp", UsedCount: 2, Used: []correlate.Handling{{Seq: 41, Service: "ssh", Source: "10.0.0.9", After: 40, SameSource: true}, {Seq: 77}}},
-		{Credential: "web/env-smtp", UsedCount: 1, Used: []correlate.Handling{{Seq: 51, Service: "smtp", Source: "10.0.0.8", After: 50}}}}
+		{Credential: "web/env-smtp", UsedCount: 1, Used: []correlate.Handling{{Seq: 51, Service: "smtp", Source: "10.0.0.8", After: 50}}},
+		{Credential: "docker/reports-db", UsedCount: 1, Used: []correlate.Handling{{Seq: 61, Service: "mysql", Source: "172.30.2.50", ARTEXTask: "9", After: 60, SameSource: true}}}}
 	base := r.Sessions[0]
 	for _, mod := range []func(*correlate.Session){
 		func(x *correlate.Session) { x.Run, x.Candidates = "", []string{"R-1", "R-2"} },
@@ -341,7 +342,8 @@ func TestEveryBranchRenders(t *testing.T) {
 			"Active or stopped: <code>A-unfinished</code>", `<span class="warn">no verdict</span>`},
 		"/honeypot": {"ambiguous", "ARTEX task <code>task-7</code>", "ARTEX tasks <code>task-7</code> <code>task-8</code> (ambiguous)", "ARTEX's sandbox, no task",
 			`<code>web/env-admin</code></td><td>3</td><td>0</td><td><span class="muted">not seen</span>`, "<td>ssh, record 41, from <code>10.0.0.9</code>, given it in record 40</td>",
-			"<td>smtp, record 51, from <code>10.0.0.8</code>, given to another source in record 50</td>"},
+			"<td>smtp, record 51, from <code>10.0.0.8</code>, given to another source in record 50</td>",
+			"<td>mysql, record 61, from <code>172.30.2.50</code> (ARTEX task <code>9</code>), given it in record 60</td>"},
 	}
 	for path, wants := range want {
 		status, body, err := s.render(s.tmpl[path], path, snap, nil)

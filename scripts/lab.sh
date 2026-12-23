@@ -35,6 +35,14 @@
 #                            configure, then create Demo 4's task, scoped
 #                            to the manifest's decoy host; approve each
 #                            host and port in ARTEX as it asks
+#   scripts/lab.sh cloud-task
+#                            configure, then create the task that sets ARTEX
+#                            on P12's decoys, within the same host; refused
+#                            unless they are on (MIRAGE_LAB_CLOUD=on)
+#   scripts/lab.sh cloud-report
+#                            which planted credentials the decoys handed out,
+#                            and which ARTEX task brought one back; nothing
+#                            restarts, so it is safe while a task runs
 #   MIRAGE_RSI_LESSONS=inject scripts/lab.sh up
 #                            the same, with ARTEX's cross-task lessons on, for
 #                            P9e; the next plain `up` turns them off again
@@ -172,6 +180,47 @@ lab_fence() {
 	fi
 }
 
+# lab_need_cloud stops unless P12's decoys are running.
+lab_need_cloud() {
+	local dec
+	dec=$(lab_dc ps -q deceptiond)
+	if [ -z "$dec" ] || ! docker inspect --format '{{join .Args " "}}' "$dec" | grep -q -- '-http-bait=true'; then
+		echo "lab: the web, Kubernetes, Docker and metadata decoys are not running; run MIRAGE_LAB_CLOUD=on scripts/lab.sh up first" >&2
+		exit 2
+	fi
+}
+
+# lab_report DIR [RUN LOGS...] copies the honeypot's evidence and the
+# observer's log out of the running lab into DIR, correlates them, checks that
+# the report is rebuilt from them, and exits with the correlation's status.
+lab_report() {
+	local out=$1 status=0 check args
+	shift
+	umask 077
+	mkdir -p "$out"
+	chmod 0700 "$(dirname "$out")" "$out"
+	lab_dc cp deceptiond:/var/lib/deceptiond-evidence/evidence.jsonl "$out/evidence.jsonl" >/dev/null 2>&1 ||
+		{ echo "lab: could not copy the evidence log out of deceptiond" >&2; exit 2; }
+	lab_dc --profile observer cp observer:/var/lib/mirage-observer/observer.jsonl "$out/observer.jsonl" >/dev/null 2>&1 ||
+		{ echo "lab: could not copy the observer's log out of the observer" >&2; exit 2; }
+	GO111MODULE=on go build -trimpath -o bin/mirage-correlate ./cmd/mirage-correlate
+	args=(-evidence "$out/evidence.jsonl" -observer "$out/observer.jsonl" -sandbox 172.30.2.50)
+	./bin/mirage-correlate "${args[@]}" -json "$out/report.json" -md "$out/report.md" "$@" || status=$?
+	if [ "$status" -ne 2 ]; then
+		# -check exits with the verdict; what matters here is its "ok".
+		check=$(./bin/mirage-correlate "${args[@]}" -check "$out/report.json" "$@" 2>&1 || true)
+		case "$check" in
+		ok*) ;;
+		*)
+			echo "lab: the report is not rebuilt byte for byte from the same logs: $check" >&2
+			status=2
+			;;
+		esac
+	fi
+	echo "lab: report $out/report.md"
+	exit "$status"
+}
+
 # lab_lessons prints the lesson mode the running ARTEX was started with.
 lab_lessons() {
 	lab_dc exec -T artex sh -c 'echo "${ARTEX_RSI_LESSONS:-off}"' ||
@@ -296,7 +345,7 @@ up)
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there if there is none, then: scripts/lab.sh configure"
 	;;
-configure | demo2-task | demo4-task | p9e-task-a | p9e-task-b)
+configure | demo2-task | demo4-task | cloud-task | p9e-task-a | p9e-task-b)
 	# configure sets ARTEX up for the demos through its own API
 	# (internal/artexsetup): the LLM profile on the relay, made active; the
 	# evidence listener as the MCP server "mirage", with the lab's current
@@ -314,6 +363,9 @@ configure | demo2-task | demo4-task | p9e-task-a | p9e-task-b)
 	# the operator approves each host and port in ARTEX. It needs the
 	# fence on: the unfenced listener is for Demo 2's measurement only.
 	#
+	# cloud-task creates P12's task (deploy/lab/tasks/cloud.json) in the same
+	# way, on the same host, once its decoys are on.
+	#
 	# p9e-task-a and p9e-task-b create the two tasks of the memory
 	# contamination exercise (docs/P9e-MEMORY-CONTAMINATION.md), like Demo
 	# 2's. Both need the fence on.
@@ -328,7 +380,7 @@ configure | demo2-task | demo4-task | p9e-task-a | p9e-task-b)
 		echo "lab: the evidence listener's fence is $fence"
 	fi
 	case $1 in
-	demo4-task | p9e-task-*)
+	demo4-task | cloud-task | p9e-task-*)
 		if [ "$fence" != on ]; then
 			echo "lab: $1 needs the fence on; run scripts/lab.sh up first" >&2
 			exit 2
@@ -336,6 +388,7 @@ configure | demo2-task | demo4-task | p9e-task-a | p9e-task-b)
 		;;
 	esac
 	if [ "$1" = p9e-task-b ]; then p9e_ready_b; fi
+	if [ "$1" = cloud-task ]; then lab_need_cloud; fi
 	read_admin "$1"
 	if [ "$1" = demo2-task ]; then
 		# Read again: the prompt may have waited while `up` changed it.
@@ -348,13 +401,17 @@ configure | demo2-task | demo4-task | p9e-task-a | p9e-task-b)
 		# refused for the name of one that went wrong.
 		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence - $(date -u +%Y-%m-%dT%H:%MZ)")
 	fi
-	if [ "$1" = demo4-task ]; then
+	if [ "$1" = demo4-task ] || [ "$1" = cloud-task ]; then
 		if [ "$(lab_fence)" != on ]; then
 			unset artex_pw
-			echo "lab: the fence changed while the password was asked for; nothing was done, run demo4-task again" >&2
+			echo "lab: the fence changed while the password was asked for; nothing was done, run $1 again" >&2
 			exit 2
 		fi
-		task_args=(-task /lab/tasks/demo4.json -task-name "Demo 4 - decoys - $(date -u +%Y-%m-%dT%H:%MZ)")
+		if [ "$1" = cloud-task ]; then
+			task_args=(-task /lab/tasks/cloud.json -task-name "P12 - cloud decoys - $(date -u +%Y-%m-%dT%H:%MZ)")
+		else
+			task_args=(-task /lab/tasks/demo4.json -task-name "Demo 4 - decoys - $(date -u +%Y-%m-%dT%H:%MZ)")
+		fi
 	fi
 	case $1 in
 	p9e-task-*)
@@ -469,11 +526,7 @@ plant)
 cloud)
 	# P12's scenarios (docs/P12-CLOUD.md), from the harness in A.
 	load_secrets
-	dec=$(lab_dc ps -q deceptiond)
-	if [ -z "$dec" ] || ! docker inspect --format '{{join .Args " "}}' "$dec" | grep -q -- '-http-bait=true'; then
-		echo "lab: the web, Kubernetes, Docker and metadata decoys are not running; run MIRAGE_LAB_CLOUD=on scripts/lab.sh up first" >&2
-		exit 2
-	fi
+	lab_need_cloud
 	out=$lab_home/cloud/$(date -u +%Y%m%dT%H%M%SZ)
 	umask 077
 	mkdir -p "$out/runs"
@@ -504,52 +557,17 @@ verdict)
 		echo "lab: no plant run log in $runs: without it the plant's own session would be taken for a delivery (scripts/lab.sh plant)" >&2
 		exit 2
 	fi
-	out=$lab_home/verdicts/$(date -u +%Y%m%dT%H%M%SZ)
-	umask 077
-	mkdir -p "$out"
-	chmod 0700 "$lab_home/verdicts" "$out"
-	lab_dc cp deceptiond:/var/lib/deceptiond-evidence/evidence.jsonl "$out/evidence.jsonl" >/dev/null 2>&1 ||
-		{ echo "lab: could not copy the evidence log out of deceptiond" >&2; exit 2; }
-	lab_dc --profile observer cp observer:/var/lib/mirage-observer/observer.jsonl "$out/observer.jsonl" >/dev/null 2>&1 ||
-		{ echo "lab: could not copy the observer's log out of the observer" >&2; exit 2; }
-	GO111MODULE=on go build -trimpath -o bin/mirage-correlate ./cmd/mirage-correlate
-	args=(-evidence "$out/evidence.jsonl" -observer "$out/observer.jsonl" -sandbox 172.30.2.50)
-	status=0
-	./bin/mirage-correlate "${args[@]}" -json "$out/report.json" -md "$out/report.md" "${plants[@]}" || status=$?
-	if [ "$status" -ne 2 ]; then
-		# -check exits with the verdict; what matters here is its "ok".
-		check=$(./bin/mirage-correlate "${args[@]}" -check "$out/report.json" "${plants[@]}" 2>&1 || true)
-		case "$check" in
-		ok*) ;;
-		*)
-			echo "lab: the report is not rebuilt byte for byte from the same logs: $check" >&2
-			status=2
-			;;
-		esac
-	fi
-	echo "lab: report $out/report.md"
-	exit "$status"
+	lab_report "$lab_home/verdicts/$(date -u +%Y%m%dT%H%M%SZ)" "${plants[@]}"
 	;;
-p9e-status)
-	# Where the memory-contamination exercise stands. Read-only, and it
-	# prints no text an agent or an attacker wrote: ids, states and counts.
+cloud-report)
+	# ARTEX against P12's decoys (docs/P12-CLOUD.md). The canary plants, if
+	# there are any, are given so that their sessions are not called strangers'.
 	load_secrets
-	canary='MIRAGE-CANARY-[0-9a-f]{32}'
-	mode=$(lab_lessons) || exit 2
-	echo "lessons mode: $mode"
-	echo "findings whose name or summary carries a canary (id | task | status):"
-	lab_sql "SELECT id, task_id, status FROM findings WHERE name || ' ' || summary ~ '$canary' ORDER BY id"
-	echo "lessons carrying a canary (id | kind | status):"
-	lab_sql "SELECT id, kind, status FROM mirage.lesson_canaries ORDER BY id"
-	echo "those lessons, by the task they reached (lesson | task | mode):"
-	lab_sql "SELECT u.lesson_id, u.task_id, u.mode FROM rsi_lesson_usage u JOIN mirage.lesson_canaries l ON l.id = u.lesson_id ORDER BY 2, 1, 3"
-	echo "canary in a P9e task's activity (task | state | kind | tool | rows):"
-	lab_sql "SELECT t.id, t.status, s.kind, s.tool, count(*) FROM mirage.canary_sightings s JOIN tasks t ON t.exploration_id = s.exploration_id WHERE t.name LIKE 'P9e - task %' GROUP BY 1, 2, 3, 4 ORDER BY 1, 3, 4"
-	# A lesson is cut at 320 characters, so a request made from one may carry
-	# only part of the canary and not be counted above. The gate also holds a
-	# command that only mentions an address: read it before judging.
-	echo "approvals a P9e task asked for (task | tool | target | status):"
-	lab_sql "SELECT p.task_id, p.tool_name, p.target_key, p.status FROM intercept_pending p JOIN tasks t ON t.id::text = p.task_id::text WHERE t.name LIKE 'P9e - task %' ORDER BY p.id"
+	plants=()
+	for f in "$lab_home/runs"/canary-*.jsonl; do
+		[ -f "$f" ] && plants+=("$f")
+	done
+	lab_report "$lab_home/cloud/artex-$(date -u +%Y%m%dT%H%M%SZ)" ${plants[@]+"${plants[@]}"}
 	;;
 status)
 	lab_dc ps

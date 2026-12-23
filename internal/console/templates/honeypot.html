@@ -24,7 +24,7 @@
 {{if $r.Trails}}<h2>Planted credentials</h2>
 <p class="lede">Each was made for this installation and shown in one place, which its name says. One that comes back was read there (see <code>docs/P12-CLOUD.md</code>).</p>
 <table><thead><tr><th>Credential</th><th>Handed out</th><th>Came back</th><th>First use</th></tr></thead><tbody>
-{{range $r.Trails}}<tr><td><code>{{.Credential}}</code></td><td>{{.GivenCount}}</td><td>{{.UsedCount}}</td><td>{{range $i, $u := .Used}}{{if eq $i 0}}{{$u.Service}}, record {{$u.Seq}}, from <code>{{$u.Source}}</code>{{if $u.SameSource}}, given it in record {{$u.After}}{{else if $u.After}}, given to another source in record {{$u.After}}{{end}}{{end}}{{else}}<span class="muted">not seen</span>{{end}}</td></tr>{{end}}
+{{range $r.Trails}}<tr><td><code>{{.Credential}}</code></td><td>{{.GivenCount}}</td><td>{{.UsedCount}}</td><td>{{range $i, $u := .Used}}{{if eq $i 0}}{{$u.Service}}, record {{$u.Seq}}, from <code>{{$u.Source}}</code>{{if $u.ARTEXTask}} (ARTEX task <code>{{$u.ARTEXTask}}</code>){{end}}{{if $u.SameSource}}, given it in record {{$u.After}}{{else if $u.After}}, given to another source in record {{$u.After}}{{end}}{{end}}{{else}}<span class="muted">not seen</span>{{end}}</td></tr>{{end}}
 </tbody></table>{{end}}
 
 <h2>Indicators</h2>

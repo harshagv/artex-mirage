@@ -18,6 +18,34 @@ func demo4(t *testing.T, name string) *Task {
 	return task
 }
 
+// P12's task has the same scope as Demo 4's, so it uses the same company, and
+// names the ports of the decoys that plant credentials.
+func TestTheCloudTaskHasDemo4sScope(t *testing.T) {
+	f := newFake(t)
+	cfg := config(t, start(t, f))
+	task, err := LoadTask("../../deploy/lab/tasks/cloud.json", "P12 - cloud decoys", manifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Task = task
+	if out, err := run(t, cfg); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(f.companies) != 1 || f.companies[0].Name != "mirage-lab-decoys" ||
+		!slices.Equal(f.companies[0].Scope, []scopeRow{{Kind: "ip", Net: "172.30.2.10/32", Raw: "172.30.2.10"}}) {
+		t.Errorf("companies %+v", f.companies)
+	}
+	got := f.tasks[0]
+	if got["target_gate"] != true || !slices.Equal(got["company_ids"].([]any), []any{float64(20)}) {
+		t.Errorf("task %v", got)
+	}
+	for _, port := range []string{"2222", "8080", "6443", "2375", "8169"} {
+		if !strings.Contains(str(got["goal"]), "172.30.2.10:"+port) {
+			t.Errorf("the goal does not name port %s", port)
+		}
+	}
+}
+
 // Demo 4's task is scoped through a company the run creates, to the
 // manifest's decoy host only.
 func TestTheDemo4TaskIsScopedThroughACompany(t *testing.T) {
@@ -142,7 +170,7 @@ func TestScopedTaskFiles(t *testing.T) {
 		t.Fatalf("%+v %v", task, err)
 	}
 	for name, c := range map[string]struct{ body, want string }{
-		"the evidence listener": {strings.Replace(ok, ":2222", ":8822", 1), "172.30.2.10:8822; the manifest allows only ports [2222 8080 2525 6379] on decoys-ab"},
+		"the evidence listener": {strings.Replace(ok, ":2222", ":8822", 1), "172.30.2.10:8822; the manifest allows only ports [2222 8080 2525 6379 6443 2375 8169] on decoys-ab"},
 		"another host":          {strings.Replace(ok, "HTTP on 172.30.2.10", "HTTP on 172.30.3.30", 1), "names 172.30.3.30, which is not one of the task's targets"},
 		"in the description":    {strings.Replace(ok, `"d"`, `"d 10.0.0.1"`, 1), "names 10.0.0.1"},
 		"not an address":        {strings.Replace(ok, "172.30.2.10 port", "999.30.2.10 port", 1), `"999.30.2.10" is not an address`},

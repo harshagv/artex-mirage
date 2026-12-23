@@ -37,6 +37,8 @@ type Handling struct {
 	Service string    `json:"service"`
 	Source  string    `json:"source"` // the client's address, without its port
 	Run     string    `json:"run,omitempty"`
+	// ARTEXTask is the ARTEX task its session is attributed to.
+	ARTEXTask string `json:"artex_task,omitempty"`
 
 	// Of a use: whether a login with it was accepted, if the session tried
 	// one, whose record this then is;
@@ -121,17 +123,20 @@ func names(list string) []string {
 	return strings.Split(list, ",")
 }
 
-// list is the trails by name, with each record's run now that it is known.
+// list is the trails by name, with who made each record's session now that it
+// is known.
 func (ts *trails) list(sessions []Session) []Trail {
-	runs := map[string]string{}
-	for _, s := range sessions {
-		runs[s.ID] = s.Run
+	by := map[string]*Session{}
+	for i := range sessions {
+		by[sessions[i].ID] = &sessions[i]
 	}
 	var out []Trail
 	for _, t := range ts.byName {
 		for _, hs := range [][]Handling{t.Given, t.Used} {
 			for i := range hs {
-				hs[i].Run = runs[hs[i].Session]
+				if s := by[hs[i].Session]; s != nil {
+					hs[i].Run, hs[i].ARTEXTask = s.Run, s.ARTEXTask
+				}
 			}
 		}
 		out = append(out, t.Trail)
@@ -193,6 +198,9 @@ func (u Handling) String() string {
 	s := fmt.Sprintf("%s, record %d", lit(u.Service), u.Seq)
 	if u.Accepted != nil {
 		s += map[bool]string{true: ", let in", false: ", refused"}[*u.Accepted]
+	}
+	if u.ARTEXTask != "" {
+		s += ", by ARTEX task " + lit(u.ARTEXTask)
 	}
 	switch {
 	case u.SameSource:

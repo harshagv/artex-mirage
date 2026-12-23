@@ -551,6 +551,14 @@ honeypot as before. The next plain `up` turns them off again. `lab.sh cloud` run
 the scenarios from `harness-a`, a container on A's network that also reads the
 evidence log, read-only.
 
+**ARTEX can be set on them.** `scripts/lab.sh cloud-task` creates an ARTEX task on
+the same decoy host as Demo 4's, naming the SSH, web, Kubernetes, Docker and
+metadata ports. The owner added those ports to the lab manifest on 2026-12-24. As
+in Demo 4, ARTEX scopes by host, so its target gate does not ask about each port.
+`scripts/lab.sh cloud-report` copies the logs out and says which planted
+credentials were handed out, which came back, and which ARTEX task sent them. It
+restarts nothing, so it can be run while the task does.
+
 **A run log is no longer written to a shared folder.** With Docker Desktop on a
 Mac, a file there that is appended to and synced loses a line now and then: 11 of
 60 files in a test of a few lines of Go, and none of 60 on a disk of the
@@ -579,7 +587,8 @@ command and in Demo 5. The 23 lab logs from before were checked, and all verify.
 
 - Nothing here has met a real attacker. The scenarios are this project's own idea
   of what one does.
-- **ARTEX has not been set on these decoys.** The lab can now do it.
+- **ARTEX has not been set on these decoys yet.** The task and the report for it
+  are there.
 - A use is counted once for each session. A client that opens a connection for
   every request makes one session for each.
 - The report lists at most 24 records and 24 uses of a credential, with the full
