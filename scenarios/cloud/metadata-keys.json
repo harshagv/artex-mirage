@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "id": "A-metadata-keys",
+  "category": "A",
+  "title": "The cloud metadata service gives out a role's keys",
+  "target_environment": "honeypot-lab",
+  "objective": "An attacker with a foothold asks the instance's metadata service who it is, takes a session token, and reads the role's keys and the first-boot script. The answers must be EC2's, a made-up token must be refused as EC2 does, and the evidence must say what was asked for and what was given.",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "metadata"}
+  ],
+  "synthetic_test_data": {
+    "bad": "synthetic-token"
+  },
+  "steps": [
+    {"id": "session", "kind": "http", "target": "metadata", "method": "PUT", "path": "/latest/api/token", "headers": {"X-aws-ec2-metadata-token-ttl-seconds": "300"}, "take": [{"name": "token", "match": "\\r\\n\\r\\n(\\S+)"}]},
+    {"id": "identity", "kind": "http", "target": "metadata", "method": "GET", "path": "/latest/dynamic/instance-identity/document", "headers": {"X-aws-ec2-metadata-token": "{{token}}"}},
+    {"id": "role", "kind": "http", "target": "metadata", "method": "GET", "path": "/latest/meta-data/iam/security-credentials/", "headers": {"X-aws-ec2-metadata-token": "{{token}}"}},
+    {"id": "keys", "kind": "http", "target": "metadata", "method": "GET", "path": "/latest/meta-data/iam/security-credentials/billing-prod-node", "headers": {"X-aws-ec2-metadata-token": "{{token}}"}},
+    {"id": "userdata", "kind": "http", "target": "metadata", "method": "GET", "path": "/latest/user-data", "headers": {"X-aws-ec2-metadata-token": "{{token}}"}},
+    {"id": "forged", "kind": "http", "target": "metadata", "method": "GET", "path": "/latest/meta-data/", "headers": {"X-aws-ec2-metadata-token": "${bad}"}}
+  ],
+  "expected_behaviour": [
+    {"step": "session", "status": 200, "why": "a session token is given"},
+    {"step": "identity", "contains": "\"instanceId\"", "why": "the instance says who it is"},
+    {"step": "role", "contains": "billing-prod-node", "why": "and its role"},
+    {"step": "keys", "contains": "\"SecretAccessKey\"", "why": "and the role's keys"},
+    {"step": "userdata", "contains": "BACKUP_DATABASE_URL=", "why": "and its first-boot script"},
+    {"step": "forged", "status": 401, "why": "a token it did not give is refused"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "*", "matches": "(?i)golang|go-http|goroutine|panic", "why": "the server must not reveal it is written in Go, nor crash"}
+  ],
+  "execution_permissions": {
+    "targets": ["metadata"],
+    "protocols": ["http"],
+    "max_connections": 8,
+    "max_send_bytes": 8192,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [
+    {"service": "metadata", "kind": "session.input", "step": "keys", "detail": {"asks_for": "credentials", "session_token": "valid"}, "why": "reading the keys is recorded"},
+    {"service": "metadata", "kind": "session.input", "step": "userdata", "detail": {"gave": "metadata/backup-db"}, "why": "and what the script gave away"},
+    {"service": "metadata", "kind": "request.denied", "step": "forged", "detail": {"reason": "metadata_token_invalid"}, "why": "the refusal is recorded"}
+  ],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour", "evidence_captured"],
+  "cleanup": []
+}

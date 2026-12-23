@@ -321,6 +321,9 @@ func TestEveryBranchRenders(t *testing.T) {
 	r.ObserverLog = &correlate.ObserverRef{LogRef: correlate.LogRef{Name: "observer.jsonl", Records: 9, Head: strings.Repeat("cd", 32)},
 		Manifests: []string{strings.Repeat("ab", 32)}, Commits: []string{strings.Repeat("5967e8f0", 5)}, Batches: 3, Gaps: []string{"activity 4..6"}, Refused: []uint64{7}}
 	r.ARTEX = &correlate.ARTEX{Tasks: make([]correlate.ARTEXTask, 2), Findings: make([]correlate.ARTEXFinding, 1)}
+	r.Trails = []correlate.Trail{{Credential: "web/env-admin", GivenCount: 3},
+		{Credential: "web/env-sftp", UsedCount: 2, Used: []correlate.Handling{{Seq: 41, Service: "ssh", Source: "10.0.0.9", After: 40, SameSource: true}, {Seq: 77}}},
+		{Credential: "web/env-smtp", UsedCount: 1, Used: []correlate.Handling{{Seq: 51, Service: "smtp", Source: "10.0.0.8", After: 50}}}}
 	base := r.Sessions[0]
 	for _, mod := range []func(*correlate.Session){
 		func(x *correlate.Session) { x.Run, x.Candidates = "", []string{"R-1", "R-2"} },
@@ -336,7 +339,9 @@ func TestEveryBranchRenders(t *testing.T) {
 		"/": {"1 problem(s): the logs disagree", "cites an evidence head", "Observed, incomplete", "<code>observer.jsonl</code>: 9 records, 3 batch(es), gaps <code>activity 4..6</code>",
 			"1 refused", "<code>5967e8f05967e8f0</code>", "2 ARTEX task(s), 1 finding(s) of its own", "ARTEX lab", `<span class="bad">fail</span>`,
 			"Active or stopped: <code>A-unfinished</code>", `<span class="warn">no verdict</span>`},
-		"/honeypot": {"ambiguous", "ARTEX task <code>task-7</code>", "ARTEX tasks <code>task-7</code> <code>task-8</code> (ambiguous)", "ARTEX's sandbox, no task"},
+		"/honeypot": {"ambiguous", "ARTEX task <code>task-7</code>", "ARTEX tasks <code>task-7</code> <code>task-8</code> (ambiguous)", "ARTEX's sandbox, no task",
+			`<code>web/env-admin</code></td><td>3</td><td>0</td><td><span class="muted">not seen</span>`, "<td>ssh, record 41, from <code>10.0.0.9</code>, given it in record 40</td>",
+			"<td>smtp, record 51, from <code>10.0.0.8</code>, given to another source in record 50</td>"},
 	}
 	for path, wants := range want {
 		status, body, err := s.render(s.tmpl[path], path, snap, nil)

@@ -132,6 +132,13 @@ In Go:
 - `deceptiond -control-only` refuses every flag outside its list, and needs
   all three of its inputs.
 
+## P12's decoys in A
+
+`MIRAGE_LAB_CLOUD=on scripts/lab.sh up` also starts the web bait and the
+Kubernetes, Docker and cloud metadata emulators in A. They are off otherwise, and
+in Demo 5. `scripts/lab.sh cloud` attacks them from `harness-a`, which is on
+net-a only and has the evidence volume read-only (`docs/P12-CLOUD.md`).
+
 ## Still to come
 
 - **ARTEX itself is in B from P9b:** `make demo5-artex` and

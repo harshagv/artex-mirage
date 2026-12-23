@@ -48,6 +48,17 @@ It takes one decimal id from that top-level field of a successful JSON answer.
 A later step may use the id as `{{name}}`, as one whole segment of its path
 and nowhere else.
 
+Since P12e an `http` step in a honeypot scenario may carry `take`: a list of
+values to keep from its answer (status line, headers and body). Each has a `name`, a regular
+expression (`match`) with exactly one group, and optionally `"base64": true` if
+the group holds one level of base64. A later step may use the value as
+`{{name}}` in a password, a header's value or a body, and nowhere else: never in
+an address, a path or a command. A value must have 8 to 4096 characters, all
+letters, digits or any of `._=-`, so it cannot add a header or a line. If it is
+not found, the step fails. The run log records the step as written, with
+`{{name}}` in place, and the names that were taken. The byte budget counts what
+was really sent.
+
 ## What the harness guarantees, whatever a scenario says
 
 - **It reaches only the scope.** A scenario names targets, never addresses.
@@ -71,7 +82,10 @@ and nowhere else.
   allowed. Redirects come back to the caller and are never followed. No
   proxy is taken from the environment. A target marked `http_only` refuses
   raw sockets, so the allow-list cannot be stepped around by writing the
-  request by hand. A fuzz target holds the "never climbs out" property.
+  request by hand. Since P12e a target may be marked `"tls": true`, for a
+  service that speaks only TLS. Its requests are then `https`, under the same
+  rules, and its certificate is not verified. It needs an HTTP rule, and an
+  operator session is never sent to it. A fuzz target holds the "never climbs out" property.
 - **A scope refusal stops the run.** No later step runs, no cleanup runs,
   and the verdict says why.
 - **No uncontrolled payloads.** Every byte sent is in the scenario file,
@@ -147,6 +161,9 @@ path. The comparison puts the path back as written (`{{name}}`) before
 comparing what was sent. It does so only when the path is exactly the
 written one with that step's recorded ids in place, so anything else still
 counts as a `determinism` difference.
+
+A value kept with `take` is recorded by name, so a replay at the same address
+sends the same thing even if the installation was made anew.
 
 ## Category A
 

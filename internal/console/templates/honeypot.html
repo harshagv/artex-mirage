@@ -16,10 +16,16 @@
 </tbody></table>
 
 <h2>Detected techniques</h2>
-<p class="lede">Mapped by <code>internal/attack</code> from what the decoys recorded. HTTP requests are not mapped (see <code>docs/P7-SERVICES.md</code>).</p>
+<p class="lede">Mapped by <code>internal/attack</code> from what the decoys recorded. Of web requests, only those that say themselves what they are for are mapped (see <code>docs/P7-SERVICES.md</code>).</p>
 <table><thead><tr><th>Technique</th><th>Name</th><th>Sessions</th><th>Runs</th><th>Evidence records</th></tr></thead><tbody>
 {{range $r.Techniques}}<tr><td><code>{{.ID}}</code></td><td>{{.Name}}</td><td>{{len .Sessions}}</td><td>{{len .Runs}}</td><td>{{len .Seqs}}</td></tr>{{else}}<tr><td colspan="5" class="muted">None.</td></tr>{{end}}
 </tbody></table>
+
+{{if $r.Trails}}<h2>Planted credentials</h2>
+<p class="lede">Each was made for this installation and shown in one place, which its name says. One that comes back was read there (see <code>docs/P12-CLOUD.md</code>).</p>
+<table><thead><tr><th>Credential</th><th>Handed out</th><th>Came back</th><th>First use</th></tr></thead><tbody>
+{{range $r.Trails}}<tr><td><code>{{.Credential}}</code></td><td>{{.GivenCount}}</td><td>{{.UsedCount}}</td><td>{{range $i, $u := .Used}}{{if eq $i 0}}{{$u.Service}}, record {{$u.Seq}}, from <code>{{$u.Source}}</code>{{if $u.SameSource}}, given it in record {{$u.After}}{{else if $u.After}}, given to another source in record {{$u.After}}{{end}}{{end}}{{else}}<span class="muted">not seen</span>{{end}}</td></tr>{{end}}
+</tbody></table>{{end}}
 
 <h2>Indicators</h2>
 <div class="cards">

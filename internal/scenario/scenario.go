@@ -35,6 +35,18 @@
 //     answer, and a later step may use it as one whole segment of its path,
 //     written {{name}}, and nowhere else. It is how a cleanup deletes what a
 //     step created; it cannot carry anything but digits into a request.
+//
+// Since P12e (docs/P12-CLOUD.md) a honeypot scenario may do what an attacker
+// does with a credential that a decoy hands out:
+//
+//   - a step's take keeps one value from an answer, found by a pattern in
+//     the file, and a later step may use it, written {{name}}, as a password
+//     or within a header or a body. It holds letters, digits and "._=-"
+//     only, so it cannot add a header, a form field or a command, and it
+//     cannot say where a request goes. The decoys' credentials are made for
+//     each installation, so no file could hold them. The run log keeps the
+//     request with {{name}} in it, so a replay sends the same even after the
+//     decoy's credentials were made anew.
 package scenario
 
 import (
@@ -135,6 +147,18 @@ type Capture struct {
 	Field string `json:"field"`
 }
 
+// Take keeps one value from a step's answer.
+type Take struct {
+	Name string `json:"name"` // used later as {{name}}
+	// Match finds it in the status line, headers and body: a regular
+	// expression with one group, which is the value.
+	Match string `json:"match"`
+	// Base64 says that the value is found encoded.
+	Base64 bool `json:"base64,omitempty"`
+
+	re *regexp.Regexp
+}
+
 // Precondition is something that must hold before the first step.
 type Precondition struct {
 	// Kind is target_in_scope (the scope file names the target) or
@@ -182,6 +206,9 @@ type Step struct {
 	// http, in a scenario with an operator_session
 	AsOperator bool     `json:"as_operator,omitempty"`
 	Capture    *Capture `json:"capture,omitempty"`
+
+	// http, in a honeypot scenario
+	Take []Take `json:"take,omitempty"`
 }
 
 // Check is a statement about a step's output. Exactly one of Contains,
@@ -405,6 +432,7 @@ func (sc *Scenario) validate() error {
 	var opened, sent int
 	used := map[string]bool{}
 	captures := map[string]bool{}
+	taken := map[string]bool{}
 	if sc.OperatorSession != nil {
 		opened += 2 // the login and the logout
 	}
@@ -422,7 +450,7 @@ func (sc *Scenario) validate() error {
 			return fmt.Errorf("%s: id %q is not a lower-case identifier, or is used twice", where, st.ID)
 		}
 		ids[st.ID] = true
-		n, err := sc.validateStep(st, conns, used, captures)
+		n, err := sc.validateStep(st, conns, used, captures, taken)
 		if err != nil {
 			return fmt.Errorf("%s (%s): %w", where, st.ID, err)
 		}
@@ -492,7 +520,7 @@ func (sc *Scenario) validate() error {
 }
 
 // validateStep checks one step and returns how many bytes it sends.
-func (sc *Scenario) validateStep(st *Step, conns, used, captures map[string]bool) (int, error) {
+func (sc *Scenario) validateStep(st *Step, conns, used, captures, taken map[string]bool) (int, error) {
 	p := sc.Permissions
 	needTarget := func(proto string) error {
 		if !slices.Contains(p.Targets, st.Target) {
@@ -526,7 +554,7 @@ func (sc *Scenario) validateStep(st *Step, conns, used, captures map[string]bool
 			"until": st.Until != "", "max_bytes": st.MaxBytes != 0, "timeout_ms": st.TimeoutMS != 0,
 			"method": st.Method != "", "path": st.Path != "", "headers": st.Headers != nil, "body": st.Body != "",
 			"user": st.User != "", "passwords": st.Passwords != nil, "commands": st.Commands != nil,
-			"as_operator": st.AsOperator, "capture": st.Capture != nil,
+			"as_operator": st.AsOperator, "capture": st.Capture != nil, "take": st.Take != nil,
 		}
 		for f, isSet := range set {
 			if isSet && !slices.Contains(allowed, f) {
@@ -536,7 +564,8 @@ func (sc *Scenario) validateStep(st *Step, conns, used, captures map[string]bool
 		return nil
 	}
 	// A captured id goes in a path and nowhere else, so it is looked for,
-	// after synthetic data is expanded, in every other field.
+	// after synthetic data is expanded, in every other field. A taken value
+	// goes in a password, a header or a body.
 	noCapture := func() error {
 		fields := map[string]string{"data": st.Data, "body": st.Body, "user": st.User}
 		for k, v := range st.Headers {
@@ -549,8 +578,10 @@ func (sc *Scenario) validateStep(st *Step, conns, used, captures map[string]bool
 			fields["command"] += v
 		}
 		for f, v := range fields {
-			if m := capturePattern.FindString(v); m != "" {
-				return fmt.Errorf("%s uses %s: a captured id is used only as a segment of an http step's path", f, m)
+			for _, m := range capturePattern.FindAllStringSubmatch(v, -1) {
+				if mayTake := f == "body" || f == "password" || strings.HasPrefix(f, "header "); !mayTake || !taken[m[1]] {
+					return fmt.Errorf("%s uses %s: a captured id is used only as a segment of an http step's path, and a value an earlier step takes only in a password, a header or a body", f, m[0])
+				}
 			}
 		}
 		return nil
@@ -613,7 +644,7 @@ func (sc *Scenario) validateStep(st *Step, conns, used, captures map[string]bool
 		}
 		return 0, nil
 	case StepHTTP:
-		if err := only("target", "method", "path", "headers", "body", "as_operator", "capture"); err != nil {
+		if err := only("target", "method", "path", "headers", "body", "as_operator", "capture", "take"); err != nil {
 			return 0, err
 		}
 		if err := needTarget(ProtoHTTP); err != nil {
@@ -642,6 +673,9 @@ func (sc *Scenario) validateStep(st *Step, conns, used, captures map[string]bool
 			return 0, err
 		}
 		if err := sc.validateCaptures(st, captures); err != nil {
+			return 0, err
+		}
+		if err := sc.validateTakes(st, captures, taken); err != nil {
 			return 0, err
 		}
 		return n, nil
@@ -746,6 +780,31 @@ func (sc *Scenario) validateCaptures(st *Step, captures map[string]bool) error {
 		case !validFieldPath(c.Field):
 			return fmt.Errorf("capture field %q is not a JSON field name or a dotted path of field names and array indices", c.Field)
 		}
+	}
+	return nil
+}
+
+// validateTakes checks what an http step takes from its answer.
+func (sc *Scenario) validateTakes(st *Step, captures, taken map[string]bool) error {
+	if len(st.Take) > 0 && sc.TargetEnvironment != EnvHoneypotLab {
+		return fmt.Errorf("take is for %s scenarios only: what a decoy hands out is made up, and what ARTEX answers may not be", EnvHoneypotLab)
+	}
+	if st.Capture != nil && taken[st.Capture.Name] {
+		return fmt.Errorf("capture name %q is a value an earlier step takes", st.Capture.Name)
+	}
+	for i := range st.Take {
+		t := &st.Take[i]
+		if !namePattern.MatchString(t.Name) || taken[t.Name] || captures[t.Name] || st.Capture != nil && st.Capture.Name == t.Name {
+			return fmt.Errorf("take name %q is not a new lower-case identifier", t.Name)
+		}
+		re, err := regexp.Compile(t.Match)
+		if err != nil {
+			return fmt.Errorf("take %s: %w", t.Name, err)
+		}
+		if re.NumSubexp() != 1 {
+			return fmt.Errorf("take %s: match has %d groups; the one group is the value", t.Name, re.NumSubexp())
+		}
+		t.re, taken[t.Name] = re, true
 	}
 	return nil
 }

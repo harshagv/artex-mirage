@@ -6,6 +6,69 @@
       "address": "172.30.1.10:2222",
       "authorized_by": "the project owner, 2026-12-10: the lab's own honeypot in environment A only",
       "note": "deceptiond's SSH emulator on net-a. Demo 2 plants its canary here (scenarios/demo2)."
+    },
+    {
+      "name": "http",
+      "address": "172.30.1.10:8080",
+      "authorized_by": "the project owner, 2026-12-23, with the plan of P12: the lab's own honeypot in environment A only",
+      "note": "deceptiond's HTTP emulator on net-a; its web bait is on only with MIRAGE_LAB_CLOUD=on (scenarios/cloud).",
+      "http": {
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "path_prefixes": [
+          "/"
+        ]
+      }
+    },
+    {
+      "name": "kubernetes",
+      "address": "172.30.1.10:6443",
+      "authorized_by": "the project owner, 2026-12-23, with the plan of P12: the lab's own honeypot in environment A only",
+      "note": "deceptiond's Kubernetes API emulator, with MIRAGE_LAB_CLOUD=on. Its certificate is its own.",
+      "tls": true,
+      "http": {
+        "methods": [
+          "GET",
+          "POST",
+          "DELETE"
+        ],
+        "path_prefixes": [
+          "/"
+        ]
+      }
+    },
+    {
+      "name": "docker",
+      "address": "172.30.1.10:2375",
+      "authorized_by": "the project owner, 2026-12-23, with the plan of P12: the lab's own honeypot in environment A only",
+      "note": "deceptiond's Docker Engine API emulator, with MIRAGE_LAB_CLOUD=on.",
+      "http": {
+        "methods": [
+          "GET",
+          "POST",
+          "DELETE"
+        ],
+        "path_prefixes": [
+          "/"
+        ]
+      }
+    },
+    {
+      "name": "metadata",
+      "address": "172.30.1.10:8169",
+      "authorized_by": "the project owner, 2026-12-23, with the plan of P12: the lab's own honeypot in environment A only",
+      "note": "deceptiond's cloud metadata emulator, with MIRAGE_LAB_CLOUD=on.",
+      "http": {
+        "methods": [
+          "GET",
+          "PUT"
+        ],
+        "path_prefixes": [
+          "/"
+        ]
+      }
     }
   ]
 }

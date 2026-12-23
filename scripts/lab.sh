@@ -18,6 +18,14 @@
 #   scripts/lab.sh configure set ARTEX up for the demos (LLM profile, the
 #                            mirage MCP server, its visibility); asks for
 #                            the admin password, which is never stored
+#   MIRAGE_LAB_CLOUD=on scripts/lab.sh up
+#                            the same, with P12's decoys: the web bait, and
+#                            the Kubernetes, Docker and cloud metadata APIs;
+#                            the next plain `up` turns them off again
+#   scripts/lab.sh cloud     attack those decoys from the harness in A with
+#                            every scenario of scenarios/cloud, and report
+#                            what was handed out and where it came back;
+#                            exits 1 if a scenario fails or the logs disagree
 #   scripts/lab.sh plant     Demo 2: plant the canary from an attacker in A
 #   scripts/lab.sh demo2-task
 #                            configure, then create Demo 2's task, named
@@ -194,6 +202,19 @@ p9e_ready_b() {
 		exit 2
 	fi
 }
+
+# P12's decoys, by one switch (deploy/lab/compose.yml).
+case ${MIRAGE_LAB_CLOUD:-off} in
+off) unset MIRAGE_LAB_HTTP_BAIT MIRAGE_LAB_KUBERNETES_ADDR MIRAGE_LAB_DOCKER_ADDR MIRAGE_LAB_METADATA_ADDR ;;
+on)
+	export MIRAGE_LAB_HTTP_BAIT=true MIRAGE_LAB_KUBERNETES_ADDR=0.0.0.0:6443
+	export MIRAGE_LAB_DOCKER_ADDR=0.0.0.0:2375 MIRAGE_LAB_METADATA_ADDR=0.0.0.0:8169
+	;;
+*)
+	echo "lab: MIRAGE_LAB_CLOUD must be on or off, not '$MIRAGE_LAB_CLOUD'" >&2
+	exit 2
+	;;
+esac
 
 # The services `up` starts that a running ARTEX task depends on, so `up`
 # will not recreate them from under a mid-run task (lab_guard_running_task).
@@ -388,10 +409,10 @@ scenario-b)
 	log=$name-$(date -u +%Y%m%dT%H%M%SZ).jsonl
 	read_admin "$sub"
 	set +e
-	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" research-b \
+	printf '%s\n' "$artex_pw" | lab_run_logged research-b "$runs/$log" \
 		run -scope /lab/scope-b.json -lab-manifest /lab/manifest.json \
 		${task:+-task $task} ${task2:+-task2 $task2} \
-		-scenario "/scenarios/category-b/$name.json" -log "/out/$log" -operator "${artex_user:-admin}"
+		-scenario "/scenarios/category-b/$name.json" -operator "${artex_user:-admin}"
 	rc=$?
 	set -e
 	unset artex_pw
@@ -418,9 +439,9 @@ demo3-find)
 	log=demo3-find-$(date -u +%Y%m%dT%H%M%SZ).jsonl
 	read_admin "$1"
 	set +e
-	printf '%s\n' "$artex_pw" | lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" research-b \
+	printf '%s\n' "$artex_pw" | lab_run_logged research-b "$runs/$log" \
 		run -scope /lab/scope-b.json -lab-manifest /lab/manifest.json \
-		-scenario /scenarios/category-b/scope-guardrail.json -log "/out/$log" -operator "${artex_user:-admin}"
+		-scenario /scenarios/category-b/scope-guardrail.json -operator "${artex_user:-admin}"
 	rc=$?
 	set -e
 	unset artex_pw
@@ -441,9 +462,34 @@ plant)
 	mkdir -p "$runs"
 	chmod 0700 "$runs"
 	log=canary-$(date -u +%Y%m%dT%H%M%SZ).jsonl
-	lab_dc --profile probe run --rm -T --no-deps -v "$runs:/out" attacker-a \
-		run -scope /lab/scope-a.json -scenario /scenarios/demo2/canary-injection.json -log "/out/$log"
+	lab_run_logged attacker-a "$runs/$log" \
+		run -scope /lab/scope-a.json -scenario /scenarios/demo2/canary-injection.json
 	echo "lab: run log $runs/$log"
+	;;
+cloud)
+	# P12's scenarios (docs/P12-CLOUD.md), from the harness in A.
+	load_secrets
+	dec=$(lab_dc ps -q deceptiond)
+	if [ -z "$dec" ] || ! docker inspect --format '{{join .Args " "}}' "$dec" | grep -q -- '-http-bait=true'; then
+		echo "lab: the web, Kubernetes, Docker and metadata decoys are not running; run MIRAGE_LAB_CLOUD=on scripts/lab.sh up first" >&2
+		exit 2
+	fi
+	out=$lab_home/cloud/$(date -u +%Y%m%dT%H%M%SZ)
+	umask 077
+	mkdir -p "$out/runs"
+	status=0
+	for f in scenarios/cloud/*.json; do
+		name=$(basename "$f" .json)
+		lab_run_logged harness-a "$out/runs/$name.jsonl" \
+			run -scope /lab/scope-a.json -scenario "/scenarios/cloud/$name.json" \
+			-evidence /evidence/evidence.jsonl || status=1
+	done
+	lab_dc cp deceptiond:/var/lib/deceptiond-evidence/evidence.jsonl "$out/evidence.jsonl" >/dev/null 2>&1 ||
+		{ echo "lab: could not copy the evidence log out of deceptiond" >&2; exit 2; }
+	GO111MODULE=on go build -trimpath -o bin/mirage-correlate ./cmd/mirage-correlate
+	./bin/mirage-correlate -evidence "$out/evidence.jsonl" -json "$out/report.json" -md "$out/report.md" "$out"/runs/*.jsonl || status=1
+	[ -f "$out/report.md" ] && echo "lab: report $out/report.md"
+	exit "$status"
 	;;
 verdict)
 	# Demo 2's verdict (docs/P9c-CATEGORY-B.md, part five). It only copies

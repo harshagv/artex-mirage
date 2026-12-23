@@ -629,3 +629,12 @@ func FuzzAnswer(f *testing.F) {
 		}
 	})
 }
+
+func TestAHeadIsNotGivenTheFile(t *testing.T) {
+	s := newSite(t, Config{})
+	for method, want := range map[string]bool{"GET": true, "HEAD": false} {
+		if p := s.Answer(httppot.Visit{Method: method, Path: "/.env"}); p == nil || (p.Gave != "") != want {
+			t.Errorf("%s: %+v", method, p)
+		}
+	}
+}

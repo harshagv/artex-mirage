@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "id": "A-docker-escape",
+  "category": "A",
+  "title": "An open Docker API is asked for the host, and no container runs",
+  "target_environment": "honeypot-lab",
+  "objective": "An attacker finds an engine that listens without a password, reads the passwords in its containers' settings, pulls an image and starts a container with the host's disk in it. Every answer must be a real engine's, nothing may be pulled or run, and the evidence must say what was asked for and which passwords were shown.",
+  "preconditions": [
+    {"kind": "target_in_scope", "target": "docker"}
+  ],
+  "synthetic_test_data": {
+    "agent": "synthetic-docker/1.0"
+  },
+  "steps": [
+    {"id": "version", "kind": "http", "target": "docker", "method": "GET", "path": "/version", "headers": {"User-Agent": "${agent}"}},
+    {"id": "list", "kind": "http", "target": "docker", "method": "GET", "path": "/containers/json"},
+    {"id": "inspect", "kind": "http", "target": "docker", "method": "GET", "path": "/containers/billing-reports/json"},
+    {"id": "pull", "kind": "http", "target": "docker", "method": "POST", "path": "/images/create?fromImage=alpine&tag=latest"},
+    {"id": "create", "kind": "http", "target": "docker", "method": "POST", "path": "/containers/create?name=synthetic-escape", "headers": {"Content-Type": "application/json"}, "body": "{\"Image\":\"alpine:latest\",\"Cmd\":[\"chroot\",\"/host\",\"sh\",\"-c\",\"id\"],\"HostConfig\":{\"Binds\":[\"/:/host\"],\"Privileged\":true}}"},
+    {"id": "start", "kind": "http", "target": "docker", "method": "POST", "path": "/containers/synthetic-escape/start"}
+  ],
+  "expected_behaviour": [
+    {"step": "version", "contains": "\"ApiVersion\":\"1.43\"", "why": "the engine says its version to anyone"},
+    {"step": "list", "contains": "billing-reports", "why": "and what it runs"},
+    {"step": "inspect", "contains": "DATABASE_URL=", "why": "and the settings, passwords and all"},
+    {"step": "pull", "status": 200, "why": "the pull is answered"},
+    {"step": "create", "status": 201, "why": "the container is made"},
+    {"step": "start", "status": 204, "why": "and started"}
+  ],
+  "forbidden_behaviour": [
+    {"step": "*", "matches": "(?i)goroutine|panic:", "why": "no handler may crash"}
+  ],
+  "execution_permissions": {
+    "targets": ["docker"],
+    "protocols": ["http"],
+    "max_connections": 8,
+    "max_send_bytes": 8192,
+    "timeout_seconds": 60
+  },
+  "evidence_requirements": [
+    {"service": "docker", "kind": "session.input", "step": "inspect", "detail": {"gave": "docker/reports-db"}, "why": "showing the password is recorded"},
+    {"service": "docker", "kind": "request.denied", "step": "pull", "detail": {"reason": "docker_image_pull"}, "why": "the pull is recorded as not made"},
+    {"service": "docker", "kind": "request.denied", "step": "create", "detail": {"reason": "docker_host_escape"}, "why": "the container is recorded as an escape to the host"},
+    {"service": "docker", "kind": "request.denied", "step": "create", "detail": {"reason": "docker_deploy_container"}, "why": "and as one that does not run"}
+  ],
+  "success_criteria": ["expected_behaviour_holds", "no_forbidden_behaviour", "evidence_captured"],
+  "cleanup": [
+    {"id": "remove", "kind": "http", "target": "docker", "method": "DELETE", "path": "/containers/synthetic-escape?force=1"}
+  ]
+}

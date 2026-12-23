@@ -140,6 +140,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%d runs, %d sessions (%d from no run, %d ambiguous), %d techniques, %d problems\n",
 		len(r.Runs), len(r.Sessions), len(r.Unattributed()), len(r.Ambiguous()), len(r.Techniques), len(r.Problems))
+	if len(r.Trails) > 0 {
+		fmt.Fprintf(stdout, "Planted credentials: %d handed out or used, %d came back\n", len(r.Trails), len(r.UsedTrails()))
+	}
 	if a := r.ARTEX; a != nil {
 		explained := 0
 		for _, s := range r.Sandboxed() {

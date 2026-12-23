@@ -153,6 +153,9 @@ func (r Report) Markdown() []byte {
 	if l := r.Lessons; l != nil {
 		p("- **ARTEX's memory:** %s.", l.Summary())
 	}
+	if len(r.Trails) > 0 {
+		p("- **Planted credentials:** %d handed out or used, %d of them came back.", len(r.Trails), len(r.UsedTrails()))
+	}
 	if len(r.Problems) == 0 {
 		p("- **Problems:** none. Every evidence record a run cites is in one of its own sessions, and every recorded evidence head matches this log.")
 	} else {
@@ -224,10 +227,10 @@ func (r Report) Markdown() []byte {
 	p("checked against ARTEX's ATT&CK corpus. A technique here is what the")
 	p("records support, not a claim about intent.")
 	p("")
-	p("HTTP requests are not mapped. Which requests are exploitation attempts")
-	p("(T1190) is left to the research team rather than guessed by heuristic")
-	p("(`docs/P7-SERVICES.md`), so a web attack shows here as sessions and")
-	p("records, not as a technique.")
+	p("Of web requests, only those that say themselves what they are for are")
+	p("mapped: a credential file, a repository, a private key, or a page made")
+	p("to fetch an address. Which others are exploitation attempts is not")
+	p("guessed (`docs/P7-SERVICES.md`): they show here as sessions and records.")
 	if n := unmapped(r.Sessions); n > 0 {
 		p("%d session(s) recorded activity that maps to no technique.", n)
 	}
@@ -242,6 +245,10 @@ func (r Report) Markdown() []byte {
 		}
 	}
 	p("")
+
+	if len(r.Trails) > 0 {
+		r.trailsMarkdown(p)
+	}
 
 	if r.FindingsLog != nil {
 		p("## Findings")

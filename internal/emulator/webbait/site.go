@@ -153,7 +153,10 @@ func (s *Site) static(v httppot.Visit, f file) *httppot.Page {
 	default:
 		return &httppot.Page{Status: 405}
 	}
-	p := &httppot.Page{Status: 200, Body: f.body, Type: f.kind, Compressible: strings.HasPrefix(f.kind, "text/html"), Gave: f.holds}
+	p := &httppot.Page{Status: 200, Body: f.body, Type: f.kind, Compressible: strings.HasPrefix(f.kind, "text/html")}
+	if v.Method == "GET" { // a HEAD is told of the file, not given it
+		p.Gave = f.holds
+	}
 	if !f.at.IsZero() {
 		p.Header = []string{
 			"Last-Modified: " + f.at.UTC().Format("Mon, 02 Jan 2006 15:04:05 GMT"),

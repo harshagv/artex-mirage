@@ -11,8 +11,10 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -22,6 +24,32 @@ import (
 // Key is the detail that names what was recognised, by where it was planted:
 // "web/env-admin", or several with commas between.
 const Key = "planted"
+
+// Gave is the detail that names the planted credentials an answer held: the
+// other end of the trail that Key ends.
+const Gave = "gave"
+
+// encoded is a run of base64 long enough to hold a credential.
+var encoded = regexp.MustCompile(`[A-Za-z0-9+/]{20,}={0,2}`)
+
+// Within names the credentials that a decoy's answer holds, as Gave has them:
+// as they are, or in base64, which is how Kubernetes shows a secret.
+func Within(secrets map[string]string, answer []byte) string {
+	texts := [][]byte{answer}
+	for _, run := range encoded.FindAll(answer, -1) {
+		if b, err := base64.StdEncoding.DecodeString(string(run)); err == nil {
+			texts = append(texts, b)
+		}
+	}
+	var names []string
+	for name, secret := range secrets {
+		if slices.ContainsFunc(texts, func(t []byte) bool { return bytes.Contains(t, []byte(secret)) }) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ",")
+}
 
 // Book is the credentials of one installation.
 type Book struct {

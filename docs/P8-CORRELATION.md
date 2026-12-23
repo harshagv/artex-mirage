@@ -240,6 +240,14 @@ needs the operator's ARTEX account and LLM provider. That is Demo 4.
 The deletion mutant was at first missed, because no fixture deleted a
 row. One now does.
 
+## P12e: planted credentials
+
+The report has a section, **Planted credentials**, when the evidence has any. For
+each one it cites the records that handed it out and the ones where it came back,
+and says whether the same source had been given it before. It rests on two
+details that the emulators record, `gave` and `planted`, and on nothing a model
+says. A report on evidence without them is what it was. See `docs/P12-CLOUD.md`.
+
 ## Not done, or not proven
 
 - **Demo 1 itself runs without ARTEX.** The request's Demo 1 ends with "ARTEX
@@ -256,6 +264,8 @@ row. One now does.
 - **Mapping gaps.** Reading a synthetic credentials file maps to Unix Shell
   and nothing more: `internal/attack` has no Unsecured Credentials
   technique. Adding one means checking its ID against ARTEX's corpus first,
-  as every other ID was. HTTP is not mapped, by the P7 decision above.
+  as every other ID was. **Closed in P12:** `internal/attack` now has
+  Unsecured Credentials, and HTTP requests that ask for well-known secrets, or
+  use a page to reach another host, are mapped (`docs/P12-CLOUD.md`).
 - **The demo runs on fixed loopback ports** (22322, 28380, 26679, 22825,
   movable with `DEMO1_*`). It refuses to start if any of them is in use.

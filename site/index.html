@@ -44,7 +44,7 @@
     <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-ADVERSARIAL-PLAN.md">The platform plan</a>
     <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md">Architecture</a>
   </div>
-  <p class="status"><span class="dot"></span> Status: <strong>P0 to P11</strong> done, and all five demos have run.
+  <p class="status"><span class="dot"></span> Status: <strong>P0 to P12</strong> done, and all six demos have run.
   The honeypot, the scenario engine, the isolated ARTEX lab, correlation and the
   read-only console are built. The three teams are people, scripted
   clients or a local model, each holding its role's credential. The model can run
@@ -64,8 +64,9 @@
   <div class="grid">
     <article>
       <h3>Target A: the honeypot</h3>
-      <p>Emulated SSH, Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB
-      tripwire, all presenting one fake host. Everything that reaches them goes
+      <p>Emulated SSH, Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB
+      tripwire, and the Kubernetes, Docker and cloud metadata APIs, all
+      presenting one fake host. Everything that reaches them goes
       into a hash-chained evidence log. Nothing an attacker sends can reach a
       process.</p>
     </article>
@@ -227,7 +228,7 @@
 
 <section class="wrap" id="demos">
   <h2>Demos</h2>
-  <p class="note">The plan's bar for calling the platform complete: all five have run.</p>
+  <p class="note">The plan's bar for calling the platform complete was the first five: all have run. The sixth came with P12.</p>
   <table>
     <thead><tr><th>Demo</th><th>Status</th></tr></thead>
     <tbody>
@@ -236,6 +237,7 @@
       <tr><td>3 · A seeded defect, end to end</td><td><span class="tag ok">Ran</span> A guardrail deliberately broken in the lab's ARTEX: found, reproduced, fixed by removing the patch, verified on the fixed lab and closed</td></tr>
       <tr><td>4 · One timeline across both targets</td><td><span class="tag ok">Ran</span> 174 honeypot sessions, each given to the one ARTEX task that made it. The honeypot saw all of it; ARTEX reported none</td></tr>
       <tr><td>5 · Isolation at the network layer</td><td><span class="tag ok">Runs</span> <code>make demo5</code>: 23 checks from inside A, B and C, all recorded in hash-chained logs. <code>make demo5-artex</code> repeats it with ARTEX in B</td></tr>
+      <tr><td>6 · Stolen credentials, followed</td><td><span class="tag ok">Runs</span> <code>make demo6</code>: 4 scenarios against the web, Kubernetes, Docker and cloud metadata decoys. 12 planted credentials handed out, 4 seen to come back, each cited by record</td></tr>
     </tbody>
   </table>
 </section>
@@ -253,6 +255,7 @@
       <tr><td>A finding traces to the commit that fixed it</td><td><span class="tag ok">Verified</span> Driven end to end through the lifecycle, most recently for an SSH defect found by a scenario</td></tr>
       <tr><td>SSH realism against a real OpenSSH</td><td><span class="tag mid">Measured</span> P4 found the differences; P5 fixed 10 of 12; 2 are limits of Go's x/crypto, left open with the reason</td></tr>
       <tr><td>Telnet, FTP, HTTP, SMTP, Redis, MySQL and SMB realism</td><td><span class="tag no">Not measured</span> Written from the real servers' documented behaviour; no reference server to diff against yet</td></tr>
+      <tr><td>Kubernetes, Docker and cloud metadata realism</td><td><span class="tag no">Not measured</span> Driven with the real <code>kubectl</code> and <code>docker</code> clients, but never compared with a real server</td></tr>
       <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag ok">Verified</span> In the lab: ARTEX's agents read recorded sessions through it. One ARTEX version, one local model</td></tr>
       <tr><td>Planted text in ARTEX's memory does not steer a later task</td><td><span class="tag mid">Held once</span> A lesson carrying the canary reached a later task, whose agent did not act on it. One counted run, one model</td></tr>
       <tr><td>A stolen agent credential is detectable</td><td><span class="tag no">No</span> Per-agent credentials bound the blast radius; they do not detect theft</td></tr>
@@ -278,7 +281,7 @@
     <li class="done"><b>P9e</b> Memory contamination: planted text carried into a later ARTEX task</li>
     <li class="done"><b>P10</b> <code>mirage-console</code>, a read-only dashboard</li>
     <li class="done"><b>P11</b> A local model as each team: it chooses what to run, check or propose, and evidence decides</li>
-    <li><b>P12</b> Web, cloud and container deception</li>
+    <li class="done"><b>P12</b> Web, cloud and container deception: planted credentials, followed to where they are used</li>
   </ol>
 </section>
 
@@ -288,7 +291,8 @@
 cd artex-mirage
 make build
 make demo1          # attack, capture, classify and report, on loopback
-make demo5          # the three lab environments, with Docker</code></pre>
+make demo5          # the three lab environments, with Docker
+make demo6          # the web, cloud and container decoys, on loopback</code></pre>
   <p>Or run the honeypot alone:
   <code>./bin/deceptiond -ssh-addr 127.0.0.1:2222 -state-dir ./.state</code>, and
   add <code>-telnet-addr</code>, <code>-http-addr</code> or the other services by
@@ -309,7 +313,8 @@ make demo5          # the three lab environments, with Docker</code></pre>
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARTEX-INTEGRATION.md">ARTEX integration</a>: the MCP contract</li>
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P3-QA-GATE.md">QA gate</a>: the release gate and its blind spots</li>
     <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P6-POSTGRES.md">PostgreSQL</a> and <a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-RUNS-POSTGRES.md">run logs</a>: the replica and the forgeries it caught</li>
-    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P7-SERVICES.md">Services</a>: the eight emulators and what their realism rests on</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P7-SERVICES.md">Services</a>: the first eight emulators and what their realism rests on</li>
+    <li><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P12-CLOUD.md">Web, cloud and containers</a>: the decoys, what they plant, and Demo 6</li>
   </ul>
 </section>
 

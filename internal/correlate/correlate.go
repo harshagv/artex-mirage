@@ -218,6 +218,8 @@ type Report struct {
 	// Lessons is ARTEX's cross-task memory where it holds a canary (P9e);
 	// present with the observer log, when a lesson holds one or was shown.
 	Lessons *LessonReport `json:"lessons,omitempty"`
+	// Trails are the planted credentials that were handed out or came back.
+	Trails []Trail `json:"trails,omitempty"`
 }
 
 // Attributed, Unattributed and Ambiguous partition the sessions.
@@ -292,11 +294,13 @@ func Correlate(in Inputs) (Report, error) {
 	// The evidence log, verified record by record as it is read.
 	ev := newSessions()
 	canaries := newCanaryEvidence()
+	paths := newTrails()
 	hashes := map[uint64]string{}
 	n, head, err := evidence.ReadVerified(in.Evidence, func(rec evidence.Record) error {
 		hashes[rec.Seq] = rec.Hash
 		ev.add(rec)
 		canaries.add(rec)
+		paths.add(rec)
 		return nil
 	})
 	if err != nil {
@@ -316,6 +320,7 @@ func Correlate(in Inputs) (Report, error) {
 	}
 	ev.classify(sessions)
 	attributeTechniques(sessions, runs)
+	r.Trails = paths.list(sessions)
 
 	// seq -> session, for checking what runs cite.
 	owner := map[uint64]*Session{}

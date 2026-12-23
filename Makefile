@@ -29,7 +29,7 @@ QA_OUT  ?= .qa
 # or operator agent, or human:<name>.
 QA_AGENTS ?=
 
-.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit demo1 demo5 demo5-artex
+.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit demo1 demo5 demo5-artex demo6
 
 ## fmt, vet and test: the pre-commit gate
 check: fmt vet test
@@ -201,6 +201,12 @@ verify-docker:
 ## against the real deceptiond on loopback (scripts/demo1.sh).
 demo1: build
 	scripts/demo1.sh $(DEMO1_DIR)
+
+## Demo 6: the web, Kubernetes, Docker and cloud metadata decoys, attacked by
+## the scenarios of scenarios/cloud, and what they handed out followed to where
+## it came back (scripts/demo6.sh).
+demo6: build
+	scripts/demo6.sh $(DEMO6_DIR)
 
 ## Demo 5: the three lab environments (deploy/lab/compose.yml) and what each
 ## can and cannot reach, recorded from inside each (scripts/demo5.sh).

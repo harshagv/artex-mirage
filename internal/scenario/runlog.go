@@ -69,6 +69,9 @@ type Entry struct {
 	// The id a step captured, and the ids a step's path used.
 	Captured map[string]string `json:"captured,omitempty"`
 	Uses     map[string]string `json:"uses,omitempty"`
+	// The names of the values a step took. Each is in Received, and is
+	// {{name}} in the Sent of a step that used it.
+	Took []string `json:"took,omitempty"`
 
 	// check, evidence, verdict
 	Section string `json:"section,omitempty"` // expected_behaviour, forbidden_behaviour, evidence_requirements

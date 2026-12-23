@@ -77,6 +77,31 @@ lab_ensure_host_ollama() {
 
 lab_dc() { docker compose -p "$LAB_PROJECT" $LAB_FILES "$@"; }
 
+# lab_run_logged SERVICE LOG ARGS...: one run of mirage-scenario in SERVICE,
+# with its run log at LOG on this machine. The container writes the log to a
+# volume of its own, and it is copied out afterwards. It is not written to a
+# shared folder: with Docker Desktop on a Mac, a file there that is appended
+# to and synced loses a line now and then (11 of 60 files, 2026-12-23), and a
+# run log that lost one does not verify. Standard input goes to the run.
+# Options for `docker compose run` go in LAB_RUN_OPTS (an array).
+lab_run_logged() {
+	local service=$1 log=$2 name rc=0
+	shift 2
+	name=$LAB_PROJECT-run-$(openssl rand -hex 6)
+	# An interrupt stops the run, not this shell: what the log holds by then
+	# is still copied out, and the container removed.
+	trap : INT
+	lab_dc --profile probe run --name "$name" -T --no-deps -v /out ${LAB_RUN_OPTS[@]+"${LAB_RUN_OPTS[@]}"} "$service" \
+		"$@" -log "/out/$(basename "$log")" || rc=$?
+	if ! docker cp "$name:/out/$(basename "$log")" "$log" >/dev/null 2>&1 && [ "$rc" -le 1 ]; then
+		echo "lab: the run ended, but its log could not be copied out of the container" >&2
+		rc=2
+	fi
+	docker rm -f -v "$name" >/dev/null 2>&1 || true
+	trap - INT
+	return "$rc"
+}
+
 lab_require_artex_images() {
 	local img missing=
 	for img in $ARTEX_IMAGES; do

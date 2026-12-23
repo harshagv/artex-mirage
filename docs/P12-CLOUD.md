@@ -10,7 +10,7 @@ leak their credentials. The owner approved the plan on 2026-12-23.
 | **P12b** | A Docker Engine API left open | **done** |
 | **P12c** | A cloud metadata service | **done** |
 | **P12d** | Web decoys whose credentials the other services recognise | **done** |
-| P12e | Scenarios, correlation, the lab, and the website | planned |
+| **P12e** | Attack scenarios, reports that follow a planted credential, the lab | **done** |
 
 The rules are P7's. Every service is off unless given a listen address,
 runs on `internal/emulator/potnet`'s limits, and shares one persona.
@@ -493,3 +493,94 @@ The first three are judged by the name asked for, with or without the bait.
 - A credential is not recognised if it was encoded, cut short or changed before
   it was sent. One planted by an emulator that no longer runs is not either.
 - The invoices are few and never change.
+
+## P12e: the attacks, and where the credentials went
+
+```bash
+make demo6                                # on loopback, against the real binary
+MIRAGE_LAB_CLOUD=on scripts/lab.sh up     # in the lab, with these decoys on
+scripts/lab.sh cloud                      # attack them from inside environment A
+```
+
+### The scenarios
+
+Four files in `scenarios/cloud/`. All are Category A: they run against the
+emulators only.
+
+| Scenario | What it does |
+|---|---|
+| `A-web-bait-chain` | Reads `/.env`, logs in to the site, has its page fetch the cloud's keys, gets a shell as `deploy` with a password from `/.env`, and tries one from the cloud's boot script |
+| `A-kubernetes-takeover` | Lists the secrets, comes back as the service account whose token was among them, then asks for a pod with the node's disk in it and for cluster-admin |
+| `A-docker-escape` | Reads the passwords in a container's settings, then pulls an image and starts a container with the host's disk in it |
+| `A-metadata-keys` | Takes the role's keys, the instance's identity and its boot script |
+
+What an attacker creates is kept for their address, so the Kubernetes and Docker
+scenarios remove what they made. Without that, a second run would fail.
+
+### Two additions to the scenario format
+
+- **`take`** lets a step keep a value from an answer and a later step send it,
+  since every installation has its own passwords. The run log has the value's
+  name in what was sent, not the value. The answer it came from is recorded in
+  full, as every answer is. The rules are in `docs/P8-SCENARIOS.md`.
+- **`"tls": true`** on a target in the scope file makes its requests `https`. The
+  certificate is not verified: the address in the scope is what identifies the
+  target.
+
+### Where a planted credential went
+
+The emulators now record `gave` on every service that shows a planted
+credential, next to `planted` for one that comes back. `mirage-correlate` joins
+the two in a section of its report, and the console shows the same table:
+
+| Credential | Handed out in records | Came back in |
+|---|---|---|
+| `web/env-sftp` | 3 | `ssh`, record 28, let in, after the same source was given it in record 3 |
+
+A credential that comes back from a source that was never given it was passed
+on, or read by the same person from another address. The report says which of
+the two cases a use is in. It does not say who it was.
+
+An older report, or one with no planted credentials in it, is unchanged byte for
+byte.
+
+### In the lab
+
+The decoys are off unless `MIRAGE_LAB_CLOUD=on`, so the ARTEX demos meet the same
+honeypot as before. The next plain `up` turns them off again. `lab.sh cloud` runs
+the scenarios from `harness-a`, a container on A's network that also reads the
+evidence log, read-only.
+
+**A run log is no longer written to a shared folder.** With Docker Desktop on a
+Mac, a file there that is appended to and synced loses a line now and then: 11 of
+60 files in a test of a few lines of Go, and none of 60 on a disk of the
+container's own. Two of the first four runs here lost a record, and the hash
+chain caught both. A log is now written to a volume and copied out, in every lab
+command and in Demo 5. The 23 lab logs from before were checked, and all verify.
+
+### Verified
+
+- **Demo 6** against the built binary: four scenarios pass, and again in a second
+  round. A replay of the longest sends the same requests and has the same verdict.
+  The report counts 12 credentials handed out and 4 that came back, and rebuilds
+  byte for byte.
+- **In the lab**, in a throwaway project with environment A alone: every scenario
+  passes in eight rounds, and the isolation checks from A still hold.
+- **`make demo5-artex`** passes with the new way of keeping run logs. It had been
+  failing since 2026-12-11 without being run: it attacked ARTEX before the
+  observer had started, which the correlation has reported as a problem since
+  then. The demo now starts the observer first.
+- **Planted bugs.** 65 were tried, and all are caught: seven of them by tests
+  added after they first survived. One of those led to a new rule: a name is
+  either a captured id's or a taken value's.
+- **Under `-race`**, repeated, and `make fuzz`'s parser of scenario files.
+
+### Not verified, and known differences
+
+- Nothing here has met a real attacker. The scenarios are this project's own idea
+  of what one does.
+- **ARTEX has not been set on these decoys.** The lab can now do it.
+- A use is counted once for each session. A client that opens a connection for
+  every request makes one session for each.
+- The report lists at most 24 records and 24 uses of a credential, with the full
+  counts beside them.

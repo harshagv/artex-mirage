@@ -209,8 +209,8 @@ the lifecycle (F-tLviWtDxlgLfCXd2), with scenario runs as QA's evidence.
 - **Category A scenarios against the local emulators:** SSH authentication,
   HTTP reconnaissance, simulated SQL injection, simulated command
   injection, malformed requests, fake credential discovery, Redis.
-  - Kubernetes API reconnaissance waits for the old P8, now P12 (web,
-    cloud and container decoys).
+  - Kubernetes API reconnaissance waited for the old P8, now P12, and is done
+    there (`scenarios/cloud/`).
 - Replay from the run log.
 
 **P8c. Correlation, over what exists.** Done: see
@@ -346,7 +346,8 @@ logs, and views that put a run's cited evidence beside the evidence table.
 
 **P12.** The old P8: web, cloud and container deception. The owner approved
 its plan on 2026-12-23. The Kubernetes, Docker API, cloud
-metadata and web decoys are done (`docs/P12-CLOUD.md`); scenarios follow.
+metadata and web decoys, their attack scenarios (Demo 6) and the lab are done
+(`docs/P12-CLOUD.md`).
 
 The project is not declared complete until Demos 1 to 5 run, as the request
 says.

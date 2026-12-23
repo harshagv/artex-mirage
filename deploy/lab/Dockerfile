@@ -17,9 +17,9 @@ RUN go build -trimpath -ldflags="-s -w" -o /out/deceptiond ./cmd/deceptiond \
 # empty named volume mounted on them takes that ownership (deploy/Dockerfile
 # explains the restart loop this prevents).
 RUN mkdir -p /out/state/deceptiond /out/state/evidence /out/state/control \
-    /out/state/observer /out/state/observer-spool /out/state/observer-collect \
+    /out/state/observer /out/state/observer-spool /out/state/observer-collect /out/state/runs \
  && chmod 0700 /out/state/deceptiond /out/state/evidence /out/state/control \
-    /out/state/observer /out/state/observer-spool /out/state/observer-collect
+    /out/state/observer /out/state/observer-spool /out/state/observer-collect /out/state/runs
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/deceptiond /out/mirage-netcheck /out/mirage-relay /out/mirage-scenario /out/mirage-observer /out/mirage-artex-setup /usr/local/bin/
@@ -29,4 +29,6 @@ COPY --from=build --chown=65532:65532 /out/state/control /var/lib/mirage-control
 COPY --from=build --chown=65532:65532 /out/state/observer /var/lib/mirage-observer
 COPY --from=build --chown=65532:65532 /out/state/observer-spool /var/lib/mirage-observer-spool
 COPY --from=build --chown=65532:65532 /out/state/observer-collect /var/lib/mirage-observer-collect
+# Where a scenario run writes its log (lab_run_logged in scripts/lab-common.sh).
+COPY --from=build --chown=65532:65532 /out/state/runs /out
 USER 65532:65532

@@ -1676,3 +1676,19 @@ func FuzzCommand(f *testing.F) {
 		ends(line)
 	})
 }
+
+func TestWhatIsGivenAwayIsRecorded(t *testing.T) {
+	c := start(t, Config{})
+	for path, want := range map[string]string{
+		"/containers/reports-db/json":      "docker/reports-db",
+		"/containers/billing-reports/json": "docker/reports-db,docker/reports-smtp-key",
+		"/containers/ci-runner/json":       "docker/ci-runner-token",
+		"/containers/json":                 "",
+	} {
+		n := len(c.sink.kind(event.KindSessionInput))
+		c.want(200, "GET", path, "")
+		if got, there := c.sink.wait(t, event.KindSessionInput, n+1)[n]["gave"]; got != want || there != (want != "") {
+			t.Errorf("%s gave %q, want %q", path, got, want)
+		}
+	}
+}

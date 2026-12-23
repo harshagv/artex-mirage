@@ -15,7 +15,6 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
-	"time"
 
 	"github.com/harshagv/artex-mirage/internal/emulator/httppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/redispot"
@@ -77,33 +76,15 @@ func Start(dir string) (*Lab, error) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &Lab{Dir: dir, Evidence: ev, cancel: cancel, done: make(chan struct{}, 4), store: store}
-	type named struct {
+	l := &Lab{Dir: dir, Evidence: ev, Addrs: map[string]string{}, cancel: cancel, done: make(chan struct{}, 4), store: store}
+	for _, e := range []struct {
 		name string
-		e    interface {
-			Serve(context.Context) error
-			Ready() <-chan struct{}
-		}
-		addr func() string
-	}
-	for _, e := range []named{
-		{"ssh", ssh, func() string { return ssh.Addr().String() }},
-		{"http", web, func() string { return web.Addr().String() }},
-		{"redis", red, func() string { return red.Addr().String() }},
-		{"smtp", mail, func() string { return mail.Addr().String() }},
-	} {
-		go func() { _ = e.e.Serve(ctx); l.done <- struct{}{} }()
-		l.n++
-		select {
-		case <-e.e.Ready():
-		case <-time.After(5 * time.Second):
+		e    listener
+	}{{"ssh", ssh}, {"http", web}, {"redis", red}, {"smtp", mail}} {
+		if err := l.listen(ctx, e.name, e.e); err != nil {
 			l.Close()
-			return nil, fmt.Errorf("the %s emulator did not start", e.name)
+			return nil, err
 		}
-		if l.Addrs == nil {
-			l.Addrs = map[string]string{}
-		}
-		l.Addrs[e.name] = e.addr()
 	}
 
 	l.Scope, err = scope.Parse([]byte(fmt.Sprintf(`{"version":1,"targets":[

@@ -434,10 +434,15 @@ func TestAPodIsRecordedAndNeverRuns(t *testing.T) {
 		t.Errorf("not there afterwards: %v", got)
 	}
 
-	// Time passes; it is never more than waiting for its image.
+	// Time passes; it is never more than waiting for its image. It is counted
+	// from the pod's own time, which has no fraction of a second.
+	created, err := time.Parse(time.RFC3339, r.obj.at("metadata").str("creationTimestamp"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for after, want := range map[time.Duration]string{time.Second: "Pending", 10 * time.Second: "ContainerCreating", time.Minute: "ImagePullBackOff", 20 * time.Hour: "ImagePullBackOff"} {
 		q := testCall(c.e, "127.0.0.1", "GET", "/api/v1/namespaces/prod/pods/node-shell", "", "")
-		q.now = time.Now().Add(after)
+		q.now = created.Add(after)
 		o := q.find(findResource("", "v1", "pods"), "prod", "node-shell")
 		if row := podRow(o, q.now); row[2] != want || row[1] != "0/1" {
 			t.Errorf("after %v: %v", after, row)
@@ -1131,4 +1136,39 @@ func FuzzDecodeProto(f *testing.F) {
 			}
 		}
 	})
+}
+
+// What an answer held is recorded by name, however it was asked for, so that
+// a credential can be followed from here to where it is used.
+func TestWhatIsGivenAwayIsRecorded(t *testing.T) {
+	c := start(t, Config{})
+	const all = "kubernetes/billing-db,kubernetes/ci-deployer-token,kubernetes/registry"
+	for path, want := range map[string]string{
+		"/api/v1/namespaces/prod/secrets":                               all,
+		"/api/v1/secrets":                                               all,
+		"/api/v1/namespaces/prod/secrets/billing-db-credentials":        "kubernetes/billing-db",
+		"/api/v1/namespaces/prod/secrets/registry-credentials":          "kubernetes/registry",
+		"/api/v1/namespaces/prod/secrets?watch=true&timeoutSeconds=1":   all,
+		"/api/v1/namespaces/prod/pods":                                  "",
+		"/api/v1/namespaces/prod/secrets?labelSelector=nothing%3Dthere": "",
+	} {
+		n := len(c.sink.kind(event.KindSessionInput))
+		c.want(200, c.do("GET", path, ""))
+		got := c.sink.wait(t, event.KindSessionInput, n+1)[n].Detail
+		if got["gave"] != want {
+			t.Errorf("%s gave %q, want %q", path, got["gave"], want)
+		}
+		if _, there := got["gave"]; there && want == "" {
+			t.Errorf("%s: an empty gave", path)
+		}
+	}
+	// kubectl's table has the secrets' names and not what is in them.
+	n := len(c.sink.kind(event.KindSessionInput))
+	c.want(200, c.do("GET", "/api/v1/namespaces/prod/secrets", "", "Accept", "application/json;as=Table;v=v1;g=meta.k8s.io"))
+	if got := c.sink.wait(t, event.KindSessionInput, n+1)[n].Detail["gave"]; got != "" {
+		t.Errorf("a table gave %q", got)
+	}
+	if first := c.sink.kind(event.KindSessionInput)[0].Detail; first["tls_version"] == "" {
+		t.Error("the first request has lost its TLS details")
+	}
 }

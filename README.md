@@ -6,7 +6,7 @@ nothing.
 
 Website: <https://artex-mirage.harshagv.me>
 
-**Status: P0 to P11 done, and Demos 1 to 5 have all run. P12 (web, cloud and container deception) is under way.** Eleven emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire, a Kubernetes API, a Docker Engine API and a cloud metadata service on the same fake host), the observation model, a hash-chained
+**Status: P0 to P12 done, and Demos 1 to 6 have all run.** Eleven emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire, a Kubernetes API, a Docker Engine API and a cloud metadata service on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -421,7 +421,8 @@ criteria and cleanup. The runner reaches only targets in the scope file,
 with an HTTP allow-list where one is set. It judges evidence only from its
 own connections, in a log whose chain verifies, and writes a hash-chained
 run log that can be replayed. Seven Category A scenarios are in
-`scenarios/category-a/`. The first run of `A-ssh-auth` found a real bug
+`scenarios/category-a/`, and four against the web, Kubernetes, Docker and cloud
+metadata decoys are in `scenarios/cloud/`. The first run of `A-ssh-auth` found a real bug
 (SSH applied `-accept-after` one guess early), which was fixed through the
 lifecycle with scenario runs as QA's evidence. See
 [docs/P8-SCENARIOS.md](docs/P8-SCENARIOS.md).
@@ -442,7 +443,9 @@ all held to the evidence log, and any disagreement is listed first.
 Attacker input is quoted, never rendered, and passwords are left out. The
 report is a pure function of the logs, so `-check` can rebuild it byte for
 byte. `make demo1` runs every Category A scenario against the real
-`deceptiond` on loopback and reports on it. See
+`deceptiond` on loopback and reports on it. `make demo6` does the same with
+the four scenarios of `scenarios/cloud/`, and its report follows each planted
+credential from the record that showed it to the one where it was used. See
 [docs/P8-CORRELATION.md](docs/P8-CORRELATION.md).
 
 ### If `go` commands fail with "modules disabled"
@@ -687,7 +690,9 @@ internal/scenario/         the scenario format, runner, run log and replay
 internal/correlate/        the correlation and its report
 internal/labtest/          the honeypot lab in one process, for tests
 scripts/demo1.sh           Demo 1 against the real deceptiond, on loopback
+scripts/demo6.sh           Demo 6: the web, cloud and container decoys, the same way
 scenarios/category-a/      the Category A scenarios, against the emulators
+scenarios/cloud/           the scenarios for the P12 decoys
 internal/probe/            the SSH probe battery, the differential, finding candidates
 internal/mcpclient/        a narrow MCP client for the platform's own tools
 internal/agent/            the team agent: its loop, limits, model client and transcript

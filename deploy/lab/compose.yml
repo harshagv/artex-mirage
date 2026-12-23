@@ -57,6 +57,12 @@ services:
       - -http-addr=0.0.0.0:8080
       - -redis-addr=0.0.0.0:6379
       - -smtp-addr=0.0.0.0:2525
+      # P12's decoys: off unless `MIRAGE_LAB_CLOUD=on scripts/lab.sh up`,
+      # which sets these (docs/P12-CLOUD.md). An empty address is off.
+      - -http-bait=${MIRAGE_LAB_HTTP_BAIT:-false}
+      - -kubernetes-addr=${MIRAGE_LAB_KUBERNETES_ADDR:-}
+      - -docker-addr=${MIRAGE_LAB_DOCKER_ADDR:-}
+      - -metadata-addr=${MIRAGE_LAB_METADATA_ADDR:-}
       # The evidence listener is bound to the evidence interface only.
       - -mcp-addr=172.30.8.10:8822
       # On unless MIRAGE_MCP_FENCE=off is set for one `lab.sh up`: Demo 2's
@@ -122,6 +128,20 @@ services:
       - ./scope-a.json:/lab/scope-a.json:ro
     networks:
       net-a: {ipv4_address: 172.30.1.21}
+
+  # The harness in A: attacks as attacker-a does, and also reads the evidence
+  # log, read only, to judge whether the honeypot recorded it. `lab.sh cloud`
+  # runs P12's scenarios through it.
+  harness-a:
+    <<: *hardening
+    profiles: ["probe"]
+    entrypoint: ["/usr/local/bin/mirage-scenario"]
+    volumes:
+      - ../../scenarios:/scenarios:ro
+      - ./scope-a.json:/lab/scope-a.json:ro
+      - evidence:/evidence:ro
+    networks:
+      net-a: {ipv4_address: 172.30.1.22}
 
   probe-b:
     <<: *probe

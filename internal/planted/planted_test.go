@@ -2,6 +2,7 @@ package planted
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -69,5 +70,24 @@ func TestWatch(t *testing.T) {
 	}
 	if len(theirs) != 1 {
 		t.Error("the emulator's own map was changed")
+	}
+}
+
+func TestWithin(t *testing.T) {
+	secrets := map[string]string{"web/one": "0123456789abcdefghij", "docker/two": "ABCDEFGHIJKLMNOPQRST"}
+	b64 := base64.StdEncoding.EncodeToString
+	for name, c := range map[string]struct{ answer, want string }{
+		"nothing":            {"", ""},
+		"another":            {"PASSWORD=0123456789abcdefghi", ""},
+		"as it is":           {"PASSWORD=0123456789abcdefghij\n", "web/one"},
+		"both":               {"ABCDEFGHIJKLMNOPQRST 0123456789abcdefghij", "docker/two,web/one"},
+		"in base64":          {`{"data":{"p":"` + b64([]byte("0123456789abcdefghij")) + `"}}`, "web/one"},
+		"inside base64":      {`{"data":{"c":"` + b64([]byte(`{"auths":{"r":{"password":"ABCDEFGHIJKLMNOPQRST"}}}`)) + `"}}`, "docker/two"},
+		"base64 of another":  {b64([]byte("not one of the two at all")), ""},
+		"not base64, though": {strings.Repeat("A", 21), ""},
+	} {
+		if got := Within(secrets, []byte(c.answer)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }

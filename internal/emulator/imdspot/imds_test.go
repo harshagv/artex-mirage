@@ -600,3 +600,22 @@ func FuzzAnswer(f *testing.F) {
 		}
 	})
 }
+
+func TestWhatIsGivenAwayIsRecorded(t *testing.T) {
+	g := start(t, Config{})
+	g.get("/latest/user-data")
+	if got := g.last(event.KindSessionInput)["gave"]; got != "metadata/backup-db,metadata/registry" {
+		t.Errorf("the first-boot script gave %q", got)
+	}
+	g.do("HEAD", "/latest/user-data")
+	if got, there := g.last(event.KindSessionInput)["gave"]; there {
+		t.Errorf("a HEAD, whose answer has no body, gave %q", got)
+	}
+	g.get("/latest/meta-data/mac")
+	if got, there := g.last(event.KindSessionInput)["gave"]; there {
+		t.Errorf("a network address gave %q", got)
+	}
+	if _, _, about := g.e.Read("/latest/user-data"); about["gave"] != "metadata/backup-db,metadata/registry" {
+		t.Errorf("by way of another decoy: %v", about)
+	}
+}

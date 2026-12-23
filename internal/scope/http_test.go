@@ -210,3 +210,38 @@ func FuzzHTTPRuleNeverClimbsOut(f *testing.F) {
 		}
 	})
 }
+
+// A honeypot's certificate is its own, so it is not checked; everything else
+// about the client is as it is without TLS.
+func TestATLSTargetIsReachedOverTLSOnly(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, r.Proto) }))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "https://")
+	const rule = `,"http":{"methods":["GET"],"path_prefixes":["/api/"]}`
+	d := httpScope(t, addr, `,"tls":true`+rule)
+	c, err := d.HTTPClient("api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Get(srv.URL + "/api/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "HTTP/1.1" {
+		t.Errorf("answered over %q", b)
+	}
+	for _, u := range []string{"http://" + addr + "/api/x", srv.URL + "/other", "https://127.0.0.1:1/api/x"} {
+		if _, err := c.Get(u); !errors.Is(err, ErrOutOfScope) {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+	plain, _ := httpScope(t, addr, rule).HTTPClient("api")
+	if _, err := plain.Get(srv.URL + "/api/x"); !errors.Is(err, ErrOutOfScope) {
+		t.Errorf("https to a target the scope does not say speaks it: %v", err)
+	}
+	if _, err := Parse([]byte(`{"version":1,"targets":[{"name":"x","address":"127.0.0.1:1","authorized_by":"t","tls":true}]}`)); err == nil || !strings.Contains(err.Error(), "no http rule") {
+		t.Errorf("tls with no http rule: %v", err)
+	}
+}

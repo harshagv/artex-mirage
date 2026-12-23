@@ -91,6 +91,28 @@ func TestProblemsExitNegativeAndPrint(t *testing.T) {
 	}
 }
 
+func TestPlantedCredentialsAreCounted(t *testing.T) {
+	dir, ev, runLog := logs(t, 1)
+	js := filepath.Join(dir, "r.json") // with a file to write, a summary is printed
+	if _, out, _ := call("-evidence", ev, "-json", js, runLog); !strings.Contains(out, "1 runs") || strings.Contains(out, "Planted") {
+		t.Errorf("with none in the evidence:\n%s", out)
+	}
+	s, err := evidence.Open(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 10, 1, 0, 1, 0, time.UTC)
+	for _, d := range []map[string]string{{"gave": "web/one,web/two"}, {"planted": "web/two"}} {
+		if _, err := s.Append(event.Event{At: at, Kind: event.KindSessionInput, Service: "http", SessionID: "s-1", RemoteAddr: "127.0.0.1:40001", Detail: d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if code, out, _ := call("-evidence", ev, "-json", js, runLog); code != exitOK || !strings.Contains(out, "\nPlanted credentials: 2 handed out or used, 1 came back\n") {
+		t.Errorf("%d\n%s", code, out)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	dir, ev, runLog := logs(t, 1)
 	before, _ := os.ReadFile(ev)
@@ -107,6 +129,8 @@ func TestRefusals(t *testing.T) {
 		"one file for both":          {"-evidence", ev, "-json", filepath.Join(dir, "z"), "-md", filepath.Join(dir, "z"), runLog},
 		"an unknown flag":            {"-evidence", ev, "-bogus"},
 		"a missing run log":          {"-evidence", ev, filepath.Join(dir, "missing.jsonl")},
+		"JSON where nothing can be":  {"-evidence", ev, "-json", filepath.Join(dir, "missing", "r.json"), runLog},
+		"and Markdown":               {"-evidence", ev, "-md", filepath.Join(dir, "missing", "r.md"), runLog},
 	} {
 		if code, _, _ := call(args...); code != exitError {
 			t.Errorf("%s: exit %d", name, code)

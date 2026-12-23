@@ -32,6 +32,7 @@ package scope
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +67,11 @@ type Target struct {
 	// HTTPOnly refuses raw connections: the target is reachable only
 	// through HTTPClient, within its rule.
 	HTTPOnly bool `json:"http_only,omitempty"`
+	// TLS says that the target's HTTP is HTTPS. Its certificate is not
+	// verified: a honeypot signs its own, and what says who the target is
+	// is its address here. So nothing secret may be sent to one, and an
+	// operator session is refused.
+	TLS bool `json:"tls,omitempty"`
 
 	addr netip.AddrPort
 }
@@ -243,6 +249,14 @@ func allowedBy(rules []*HTTPRule, method, escapedPath string) error {
 	return first
 }
 
+// Scheme is the scheme of the target's URLs.
+func (t Target) Scheme() string {
+	if t.TLS {
+		return "https"
+	}
+	return "http"
+}
+
 // AddrPort is the parsed address.
 func (t Target) AddrPort() netip.AddrPort { return t.addr }
 
@@ -325,6 +339,9 @@ func Parse(body []byte) (*Scope, error) {
 		}
 		if t.HTTPOnly && t.HTTP == nil {
 			return nil, fmt.Errorf("scope: target %q is http_only but has no http rule, so nothing could reach it", t.Name)
+		}
+		if t.TLS && t.HTTP == nil {
+			return nil, fmt.Errorf("scope: target %q says tls but has no http rule, which is all it applies to", t.Name)
 		}
 		if other, dup := s.byAddr[ap]; dup {
 			return nil, fmt.Errorf("scope: %s is listed as both %q and %q", ap, other, t.Name)
@@ -428,7 +445,8 @@ func (d *Dialer) Dial(ctx context.Context, name string) (net.Conn, error) {
 const maxHTTPResponseHeader = 64 << 10
 
 // HTTPClient returns a client for the named target that can reach nothing
-// else: every request must be plain http to the target's own address, with a
+// else: every request must be http to the target's own address, or https if
+// the scope says the target speaks TLS, with a
 // method and path its rule allows; redirects are returned, never followed;
 // no proxy from the environment is used; and the socket is made by the same
 // dialer as Dial, with the same check before connect(2).
@@ -455,12 +473,16 @@ func (d *Dialer) HTTPClient(name string) (*http.Client, error) {
 		ResponseHeaderTimeout:  d.timeout,
 		ForceAttemptHTTP2:      false,
 	}
+	if t.TLS {
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
+		tr.TLSHandshakeTimeout = d.timeout
+	}
 	rules := []*HTTPRule{t.HTTP}
 	for i := range t.HTTPAlso {
 		rules = append(rules, &t.HTTPAlso[i])
 	}
 	return &http.Client{
-		Transport: ruleTransport{rules: rules, host: want, name: name, next: tr},
+		Transport: ruleTransport{rules: rules, scheme: t.Scheme(), host: want, name: name, next: tr},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -469,15 +491,16 @@ func (d *Dialer) HTTPClient(name string) (*http.Client, error) {
 }
 
 type ruleTransport struct {
-	rules []*HTTPRule // the target's http rule, then its http_also
-	host  string
-	name  string
-	next  http.RoundTripper
+	rules  []*HTTPRule // the target's http rule, then its http_also
+	scheme string
+	host   string
+	name   string
+	next   http.RoundTripper
 }
 
 func (rt ruleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL == nil || req.URL.Scheme != "http" || req.URL.Host != rt.host || req.URL.User != nil {
-		return nil, fmt.Errorf("%w: a request for target %q must be http://%s, not %v", ErrOutOfScope, rt.name, rt.host, req.URL)
+	if req.URL == nil || req.URL.Scheme != rt.scheme || req.URL.Host != rt.host || req.URL.User != nil {
+		return nil, fmt.Errorf("%w: a request for target %q must be %s://%s, not %v", ErrOutOfScope, rt.name, rt.scheme, rt.host, req.URL)
 	}
 	// The first rule's refusal is the one reported: it is the target's
 	// own, and http_also only ever adds to it.

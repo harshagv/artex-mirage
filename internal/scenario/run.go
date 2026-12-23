@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -82,6 +84,16 @@ const (
 // sign and no leading zero.
 var idValue = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 
+// takenValue is what a take may keep: nothing that could end a header, a form
+// field or a JSON string.
+var takenValue = regexp.MustCompile(`^[A-Za-z0-9._=-]+$`)
+
+// A taken value's length: a credential's, not a word's.
+const (
+	minTaken = 8
+	maxTaken = 4096
+)
+
 // Result is a run's outcome. An inconclusive run did not pass, but it
 // stopped before judging the target, so it did not fail on the target's
 // account either.
@@ -119,6 +131,7 @@ type run struct {
 	token    string            // the operator session, while it is open
 	noLogin  bool              // the operator session did not open
 	captures map[string]string // captured ids, by name
+	taken    map[string]string // taken values, by name
 }
 
 // Run parses and runs the scenario file whose bytes are file, writing to
@@ -165,7 +178,7 @@ func (r *Runner) execute(ctx context.Context, sc *Scenario, file []byte, log *Lo
 		return Result{}, err
 	}
 	ru := &run{r: r, sc: sc, log: log, id: id, start: r.now(),
-		conns: map[string]net.Conn{}, outcomes: map[string]*outcome{}, captures: map[string]string{}}
+		conns: map[string]net.Conn{}, outcomes: map[string]*outcome{}, captures: map[string]string{}, taken: map[string]string{}}
 	defer ru.closeAll()
 
 	if err := ru.append(Entry{Kind: RecRunStart, ScenarioSHA256: Digest(file), ScenarioFile: file, ReplayOf: replayOf,
@@ -487,6 +500,60 @@ func descend(raw json.RawMessage, seg string) (json.RawMessage, error) {
 	return v, nil
 }
 
+// take keeps the values a step takes from its answer, and returns their
+// names.
+func (ru *run) take(takes []Take, answer []byte) ([]string, error) {
+	var names []string
+	for _, t := range takes {
+		m := t.re.FindSubmatch(answer)
+		if m == nil {
+			return names, fmt.Errorf("take %s: the answer has nothing that matches", t.Name)
+		}
+		v := string(m[1])
+		if t.Base64 {
+			b, err := base64.StdEncoding.DecodeString(v)
+			if err != nil {
+				return names, fmt.Errorf("take %s: the value is not base64", t.Name)
+			}
+			v = string(b)
+		}
+		if !takenValue.MatchString(v) || len(v) < minTaken || len(v) > maxTaken {
+			return names, fmt.Errorf("take %s: the value is not %d to %d letters, digits and ._=-", t.Name, minTaken, maxTaken)
+		}
+		ru.taken[t.Name] = v
+		names = append(names, t.Name)
+	}
+	return names, nil
+}
+
+// withTaken is the step with taken values in place: what is sent, where the
+// step itself is what is recorded.
+func (ru *run) withTaken(st Step) (Step, error) {
+	var missing string
+	fill := func(s string) string {
+		return capturePattern.ReplaceAllStringFunc(s, func(m string) string {
+			v, ok := ru.taken[m[2:len(m)-2]]
+			if !ok {
+				missing = m
+			}
+			return v
+		})
+	}
+	st.Body = fill(st.Body)
+	st.Passwords = slices.Clone(st.Passwords)
+	for i, p := range st.Passwords {
+		st.Passwords[i] = fill(p)
+	}
+	st.Headers = maps.Clone(st.Headers)
+	for k, v := range st.Headers {
+		st.Headers[k] = fill(v)
+	}
+	if missing != "" {
+		return st, fmt.Errorf("%s was not taken, so the step is not sent", missing)
+	}
+	return st, nil
+}
+
 func (ru *run) budget(conns, bytes int) error {
 	p := ru.sc.Permissions
 	if ru.opened+conns > p.MaxConnections {
@@ -608,19 +675,23 @@ func (ru *run) http(ctx context.Context, st Step, o *outcome, e *Entry) error {
 	if err != nil {
 		return err
 	}
-	n := len(st.Method) + len(path) + len(st.Body)
-	for k, v := range st.Headers {
+	filled, err := ru.withTaken(st)
+	if err != nil {
+		return err
+	}
+	n := len(st.Method) + len(path) + len(filled.Body)
+	for k, v := range filled.Headers {
 		n += len(k) + len(v)
 	}
 	if err := ru.budget(1, n); err != nil {
 		return err
 	}
-	newReq := func() (*http.Request, error) {
+	newReq := func(st Step) (*http.Request, error) {
 		var body io.Reader
 		if st.Body != "" {
 			body = strings.NewReader(st.Body)
 		}
-		req, err := http.NewRequestWithContext(ctx, st.Method, "http://"+t.AddrPort().String()+path, body)
+		req, err := http.NewRequestWithContext(ctx, st.Method, t.Scheme()+"://"+t.AddrPort().String()+path, body)
 		if err != nil {
 			return nil, err
 		}
@@ -634,14 +705,14 @@ func (ru *run) http(ctx context.Context, st Step, o *outcome, e *Entry) error {
 		}
 		return req, nil
 	}
-	req, err := newReq()
+	req, err := newReq(st)
 	if err != nil {
 		return err
 	}
-	if dump, derr := httputil.DumpRequestOut(req, true); derr == nil {
+	if dump, derr := httputil.DumpRequestOut(req, true); derr == nil { // with {{name}} as written
 		e.Sent = dump
 	}
-	if req, err = newReq(); err != nil {
+	if req, err = newReq(filled); err != nil {
 		return err
 	}
 	// The session goes on the request sent, after the one recorded.
@@ -670,8 +741,16 @@ func (ru *run) http(ctx context.Context, st Step, o *outcome, e *Entry) error {
 	_, rerr := io.Copy(&b, io.LimitReader(resp.Body, MaxReadBytes))
 	o.status = resp.StatusCode
 	o.output = []byte(ru.redact(b.String()))
-	if rerr != nil || st.Capture == nil {
+	if rerr != nil {
 		return rerr
+	}
+	if len(st.Take) > 0 {
+		if e.Took, err = ru.take(st.Take, b.Bytes()); err != nil {
+			return err
+		}
+	}
+	if st.Capture == nil {
+		return nil
 	}
 	v, err := ru.capture(st.Capture, resp.StatusCode, b.Bytes()[head:])
 	if err != nil {
@@ -714,6 +793,11 @@ func (ru *run) ssh(ctx context.Context, st Step, o *outcome, e *Entry) error {
 	if err := ru.permitted(st.Target, ProtoSSH); err != nil {
 		return err
 	}
+	e.Sent, _ = json.Marshal(sshSent{User: st.User, Passwords: st.Passwords, Commands: st.Commands})
+	st, err := ru.withTaken(st)
+	if err != nil {
+		return err
+	}
 	n := len(st.User)
 	for _, p := range st.Passwords {
 		n += len(p)
@@ -724,7 +808,6 @@ func (ru *run) ssh(ctx context.Context, st Step, o *outcome, e *Entry) error {
 	if err := ru.budget(1, n); err != nil {
 		return err
 	}
-	e.Sent, _ = json.Marshal(sshSent{User: st.User, Passwords: st.Passwords, Commands: st.Commands})
 
 	conn, err := ru.r.Dialer.Dial(ctx, st.Target)
 	if err != nil {

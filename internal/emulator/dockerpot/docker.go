@@ -35,6 +35,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/emulator/netweb"
 	"github.com/harshagv/artex-mirage/internal/emulator/potnet"
 	"github.com/harshagv/artex-mirage/internal/event"
+	"github.com/harshagv/artex-mirage/internal/planted"
 )
 
 // Service is the name in every record.
@@ -173,6 +174,7 @@ type call struct {
 	bodySum  string
 	bodySize int64
 	denied   []denial
+	gave     string // the planted credentials in the answer
 	recorded bool
 }
 
@@ -485,6 +487,9 @@ func (q *call) record() {
 			d["body"] = netweb.Clip(string(q.body), recordBody)
 		}
 	}
+	if q.gave != "" {
+		d[planted.Gave] = q.gave
+	}
 	q.put(event.KindSessionInput, d)
 	for _, x := range q.denied {
 		out := map[string]string{"reason": x.reason, "line": netweb.Line(q.r)}
@@ -512,6 +517,7 @@ func (q *call) json(status int, v any) *apiError {
 }
 
 func (q *call) bytes(status int, contentType string, b []byte) *apiError {
+	q.gave = planted.Within(q.e.cfg.Identity.Planted(), b)
 	q.record()
 	q.w.Header().Set("Content-Type", contentType)
 	q.w.WriteHeader(status)

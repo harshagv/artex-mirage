@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/emulator/potnet"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/kubeapi"
+	"github.com/harshagv/artex-mirage/internal/planted"
 )
 
 // Service is the name in every record.
@@ -107,6 +109,7 @@ type Emulator struct {
 	cfg     Config
 	cluster *cluster
 	store   *store
+	planted map[string]string
 	now     func() time.Time
 	*potnet.Server
 }
@@ -124,7 +127,11 @@ func New(cfg Config) (*Emulator, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Emulator{cfg: cfg, cluster: c, store: newStore(), now: time.Now}
+	secrets, err := cfg.Identity.Planted()
+	if err != nil {
+		return nil, err
+	}
+	e := &Emulator{cfg: cfg, cluster: c, store: newStore(), planted: secrets, now: time.Now}
 	e.Server, err = potnet.New(potnet.Config{
 		Service:            Service,
 		Addr:               cfg.Addr,
@@ -178,15 +185,27 @@ func (c *conn) serve(w http.ResponseWriter, r *http.Request, n int) {
 		a = q.answer(tooLarge)
 	}
 	q.classify(a)
-	var extra map[string]string
+	extra := map[string]string{planted.Gave: q.gives(a)}
 	if n == 1 {
-		extra = c.TLS
+		maps.Copy(extra, c.TLS)
 	}
 	q.record(a.status, extra)
 	for _, reason := range a.denied {
 		q.recordDenied(reason, a.detail)
 	}
 	q.send(w, a)
+}
+
+// gives names the planted credentials in an answer.
+func (q *call) gives(a *answer) string {
+	var b []byte
+	if a.obj != nil {
+		b = encode(a.obj, false, true)
+	}
+	for _, ev := range a.watch {
+		b = append(b, encode(ev, false, true)...)
+	}
+	return planted.Within(q.e.planted, b)
 }
 
 // answer is what the API server does once it knows who is asking.

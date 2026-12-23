@@ -32,6 +32,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/emulator/netweb"
 	"github.com/harshagv/artex-mirage/internal/emulator/potnet"
 	"github.com/harshagv/artex-mirage/internal/event"
+	"github.com/harshagv/artex-mirage/internal/planted"
 )
 
 // Service is the name in every record.
@@ -242,6 +243,9 @@ func (e *Emulator) answer(r *http.Request, now time.Time, d map[string]string) a
 		d["access_key_id"] = e.cfg.Identity.role(roleName, now).id
 	case instanceCreds:
 		d["access_key_id"] = e.cfg.Identity.role("instance", now).id
+	}
+	if gave := planted.Within(e.cfg.Identity.Planted(), []byte(text)); gave != "" && r.Method == http.MethodGet {
+		d[planted.Gave] = gave
 	}
 	return answer{status: 200, body: text}
 }
