@@ -26,7 +26,8 @@ others, and `mirage-console`, a read-only dashboard. The teams' AI agents
 (P11) have begun: `mirage-agent` lets a local model hold a team's role, read
 the findings and evidence, and write a report. As research it can also run
 scenarios against the emulators; a failed one is filed from its log, not from
-the model's words ([docs/P11-TEAM-AGENTS.md](docs/P11-TEAM-AGENTS.md)).
+the model's words. As QA it can have a finding checked, and the evidence
+decides ([docs/P11-TEAM-AGENTS.md](docs/P11-TEAM-AGENTS.md)).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the phase plan and an
 honest table of what is and is not yet proven,

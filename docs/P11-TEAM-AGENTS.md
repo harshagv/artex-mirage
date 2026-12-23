@@ -8,7 +8,7 @@ parts, and each part adds one thing an agent may do.
 |---|---|---|
 | One | Read findings and evidence, and write a report for a person | **done** |
 | Two | Research: run a catalogue scenario; a failed run becomes a finding, built from the run and not from the model's text | **done** |
-| Three | QA: start a reproduction, verification or regression run; the verdict is computed from its evidence | not built |
+| Three | QA: check a finding by reproducing it, verifying its fix, or reading the release gate; the verdict is computed from the evidence | **done** |
 | Four | Remediation: propose a patch as a file for a person to review | not built |
 
 One rule holds for all of them: **no verdict comes from a model.** Nothing else
@@ -19,7 +19,8 @@ in the platform reads an agent's report.
 ```
 mirage-agent run  -role research|qa|remediation -mcp URL -evidence-mcp URL -token-file F -log OUT
                   [-task T] [-llm http://127.0.0.1:11434] [-model qwen3.8] [-turns N] [-calls N] [-timeout D]
-                  [-scenarios DIR -scope S -evidence E -runs DIR]        (research only)
+                  [-scenarios DIR -scope S -evidence E -runs DIR]        (research and qa)
+                  [-commit-msg M -commit-files F] [-gate-report G]       (qa, with -scenarios)
 mirage-agent show -log F
 ```
 
@@ -38,8 +39,8 @@ The agent reads what attackers typed, so assume it will be talked into
 something. The system prompt tells it not to be, and nothing below relies on
 that.
 
-- **It can only read**, unless it is research and was started with
-  `-scenarios` (below). It is offered its role's read tools and no others. A
+- **It can only read**, unless it is research or QA and was started
+  with `-scenarios` (below). It is offered its role's read tools and no others. A
   call to anything else is refused in this process, before the server sees it,
   and recorded. The server also holds the role to its own grant.
 - **It has no shell, no file access and no URL to fetch.** Those tools do not
@@ -88,6 +89,44 @@ With `-scenarios`, the research agent gets one more tool, `run_scenario`.
 What a person should know: a failed scenario can mean the lab is set up wrong
 as well as that an emulator is. The first finding filed live was exactly that,
 on purpose. QA decides.
+
+## Checking findings
+
+With `-scenarios`, the QA agent gets one more tool, `check_finding`.
+
+- **The model chooses which finding, and nothing else.** It cannot set a
+  verdict or send a message about a finding.
+- **The finding's status decides the check:**
+
+| Status | What is done | What moves the finding |
+|---|---|---|
+| DISCOVERY, REPRODUCTION | Its scenario is run up to three times | One failure validates it. Three passes reject it |
+| VERIFICATION | The fix's commit is held to its record, and its scenario is run up to three times | All of it holds: passed. Anything else: failed |
+| REGRESSION_TESTING | The release gate's report is read | READY: accepted for the operator to close. NOT_READY: back to remediation |
+
+- **The rules are `mirage-lifecycle`'s**, which a person uses, from the same
+  code. The agent is stricter in one way: it wants three passes, because a
+  rejection is final and a fault that comes and goes passes now and then.
+- **The finding's title must name exactly one scenario in the catalogue.** One
+  mentioned in the summary may not show the defect, and its passing would
+  reject a real finding. A person checks the others, and every finding against
+  ARTEX.
+- **A person supplies what a scenario cannot show:** the fix's commit
+  (`make trace-commit`), and the gate's report (`make qa`), which must be newer
+  than the fix and for committed code. Without them the check is refused and
+  the finding stays.
+- **A run that judges nothing moves nothing:** inconclusive, cut off, or with
+  no evidence log to read.
+- **Each finding is checked once per status in an agent run.**
+
+What the check cannot know:
+
+- **Whether the honeypot is set up right.** Both live runs below are of the
+  same finding, and only the setup differs.
+- **Whether the running honeypot has the fix.** Restart it from the fixed code
+  first. An old one fails the fix, which sends it back and is not final.
+- **Whether the gate's report covers the fix.** It checks the report's time, not
+  the commit's place in the history.
 
 ## The transcript
 
@@ -147,3 +186,18 @@ reports no problem.
 Redis may be exposed without one. The tool now says that each line is something
 that should have been true and was not. The finding was right both times, because
 the model does not write it.
+
+### Part three, 2026-12-23
+
+The finding that part two filed, on two copies of its logs. One honeypot was
+set up as wrongly as before (`-redis-requirepass`), the other correctly. Both
+agents had the default task.
+
+| Honeypot | Run | What happened |
+|---|---|---|
+| Set up wrong | A-84aa72bd9592f062, 5 calls, 1m8s | The scenario failed again (R-5752acfbde1ff241). **FINDING_VALIDATED**, now in REMEDIATION |
+| Set up right | A-54526f349036d547, 4 calls, 56s | The scenario passed three times. **Rejected**, which is right: the fault was in the setup |
+
+Both reports gave the verdicts and run IDs as the tool had. The checks of a fix
+and of the gate's report are tested against the real emulators and servers, and
+have not been run live with a model.

@@ -4,10 +4,10 @@
 // The agent holds its role's own credential and can do only what the runner
 // hands it: the tools its role's grant allows, that the server offers that
 // credential, and that this build lets an agent use. Those are the tools that
-// read, and for research one that runs a scenario from a catalogue
-// (research.go). Nothing it writes is a verdict. Its report is a
-// model's text, kept in a hash-chained transcript and labelled as such, and
-// no other part of the platform reads it.
+// read, for research one that runs a scenario from a catalogue (research.go),
+// and for QA one that checks a finding (qa.go). Nothing it writes is a
+// verdict. Its report is a model's text, kept in a hash-chained transcript
+// and labelled as such, and no other part of the platform reads it.
 //
 // The agent reads what attackers typed, so it is assumed to be talked into
 // things. The system prompt asks it not to be; the safety does not rest on
@@ -91,7 +91,7 @@ type Toolbox interface {
 // Output is what a tool call came to.
 type Output struct {
 	Text string   // for the model
-	Made []string // IDs of the runs and findings the call made, even if it then failed
+	Made []string // what the call left behind, even if it then failed: run and finding IDs, and a finding's new status
 }
 
 // Refusal is a tool that ran and refused, or could not use its arguments.
@@ -186,7 +186,7 @@ const lastTurn = "You can call no more tools. Write your report now, from what y
 // run could not start or its transcript could not be written; a run that
 // started and failed says so in its Result.
 func (r *Runner) Run(ctx context.Context, task string, log *Log) (Result, error) {
-	if _, err := SystemPrompt(r.Role, false); err != nil {
+	if _, err := SystemPrompt(r.Role); err != nil {
 		return Result{}, err
 	}
 	if strings.TrimSpace(task) == "" {
@@ -210,7 +210,7 @@ func (r *Runner) Run(ctx context.Context, task string, log *Log) (Result, error)
 	for i, t := range tools {
 		names[i] = t.Name
 	}
-	system, err := SystemPrompt(r.Role, slices.Contains(names, ToolRunScenario))
+	system, err := SystemPrompt(r.Role, names...)
 	if err != nil {
 		return Result{}, err
 	}

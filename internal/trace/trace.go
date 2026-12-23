@@ -377,6 +377,34 @@ func LoadGateReport(path string) (readiness.Report, error) {
 	return r, nil
 }
 
+// GateRuling is what a gate report says about a fix: clean, or a regression,
+// with the text for the finding's record. An error means it cannot rule: it
+// did not judge committed code.
+func GateRuling(rep readiness.Report) (clean bool, why string, err error) {
+	if rep.HeadRev == "" || strings.HasSuffix(rep.HeadRev, "-dirty") {
+		return false, "", fmt.Errorf("the gate report is for %q: regression testing must judge committed code", rep.HeadRev)
+	}
+	if rep.Verdict != readiness.Ready {
+		var kinds []string
+		for _, b := range rep.Blockers {
+			kinds = append(kinds, string(b.Kind))
+		}
+		return false, fmt.Sprintf("release gate NOT_READY at %s: %d blockers (%s)", rep.HeadRev, len(rep.Blockers), strings.Join(kinds, ", ")), nil
+	}
+	// A READY gate can still have passed weakenings on a waiver; the record
+	// names them rather than claiming there were none.
+	weakened := "no weakening"
+	if n := len(rep.Waived); n > 0 {
+		keys := make([]string, n)
+		for i, w := range rep.Waived {
+			keys[i] = w.Key
+		}
+		weakened = fmt.Sprintf("%d waived weakening(s): %s", n, strings.Join(keys, ", "))
+	}
+	return true, fmt.Sprintf("release gate READY at %s against %s: %d tests passed, 0 failed, %s, suite %s",
+		rep.HeadRev, rep.BaseRev, rep.Totals.Passed, weakened, rep.SuiteFingerprint), nil
+}
+
 func readBounded(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {

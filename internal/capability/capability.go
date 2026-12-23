@@ -106,7 +106,7 @@ var grants = map[teams.Role]Grant{
 	teams.RoleQA: {
 		Tools:      append(append([]string{}, readTools...), ToolAdvanceFinding),
 		WriteGlobs: []string{"**/*_test.go", "testdata/**"},
-		Network:    "none",
+		Network:    "honeypot emulator ports, for reproducing a finding with its scenario; nothing else",
 	},
 	teams.RoleRemediation: {
 		Tools:      append(append([]string{}, readTools...), ToolAdvanceFinding),

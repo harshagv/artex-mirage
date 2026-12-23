@@ -302,7 +302,7 @@ func TestLimits(t *testing.T) {
 
 func TestWhoCanRunAsAnAgent(t *testing.T) {
 	for _, r := range []teams.Role{teams.RoleResearch, teams.RoleQA, teams.RoleRemediation} {
-		p, err := SystemPrompt(r, false)
+		p, err := SystemPrompt(r)
 		if err != nil || !strings.Contains(p, "UNTRUSTED") || !strings.Contains(p, string(r)) || DefaultTask(r, false) == "" {
 			t.Errorf("%s: %v", r, err)
 		}

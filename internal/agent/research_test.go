@@ -52,8 +52,8 @@ func field(t *testing.T, scenarios ...string) (*Research, *finding.Store) {
 	if len(scenarios) > 0 {
 		dir = write2(t, scenarios...)
 	}
-	r := &Research{MCP: MCP{Control: c, Evidence: e, Role: teams.RoleResearch}, Dir: t.TempDir(),
-		Runner: &scenario.Runner{Scope: lab.Scope, Dialer: scope.NewDialer(lab.Scope, 2*time.Second), EvidencePath: lab.Evidence, EvidenceWait: time.Second}}
+	r := &Research{MCP: MCP{Control: c, Evidence: e, Role: teams.RoleResearch}, Lab: Lab{Dir: t.TempDir(),
+		Runner: &scenario.Runner{Scope: lab.Scope, Dialer: scope.NewDialer(lab.Scope, 2*time.Second), EvidencePath: lab.Evidence, EvidenceWait: time.Second}}}
 	if err := r.LoadCatalogue(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -348,8 +348,8 @@ func TestOnlyResearchRunsScenarios(t *testing.T) {
 
 // The prompt says what the agent can do, and only when it can.
 func TestThePromptMatchesTheTools(t *testing.T) {
-	reads, _ := SystemPrompt(teams.RoleResearch, false)
-	runs, _ := SystemPrompt(teams.RoleResearch, true)
+	reads, _ := SystemPrompt(teams.RoleResearch)
+	runs, _ := SystemPrompt(teams.RoleResearch, "list_findings", ToolRunScenario)
 	if strings.Contains(reads, ToolRunScenario) || !strings.Contains(reads, "You can only read") {
 		t.Error("the reading prompt")
 	}

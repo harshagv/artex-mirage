@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/harshagv/artex-mirage/internal/capability"
 	"github.com/harshagv/artex-mirage/internal/finding"
@@ -30,53 +28,9 @@ const ToolRunScenario = "run_scenario"
 // decide whether there is a finding, and none of its words are in one.
 type Research struct {
 	MCP
-	Runner *scenario.Runner // with a scope and an evidence log
-	Dir    string           // an existing directory for the run logs
+	Lab
 
-	catalogue []entry
-	ran       map[string]string // scenario ID to what its run came to
-}
-
-type entry struct {
-	sc   *scenario.Scenario
-	file []byte
-}
-
-// LoadCatalogue reads every scenario in dir. All of them must be against the
-// honeypot: one against ARTEX needs the lab's manifest and its operator, who
-// is a person.
-func (r *Research) LoadCatalogue(dir string) error {
-	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
-	if err != nil {
-		return err
-	}
-	if len(files) == 0 {
-		return fmt.Errorf("no scenario in %s", dir)
-	}
-	r.catalogue = nil
-	for _, f := range files {
-		sc, b, err := scenario.Load(f)
-		if err != nil {
-			return fmt.Errorf("%s: %w", f, err)
-		}
-		if sc.TargetEnvironment != scenario.EnvHoneypotLab || sc.OperatorSession != nil {
-			return fmt.Errorf("%s: %s is not against the honeypot lab, and an agent runs nothing else", f, sc.ID)
-		}
-		if r.find(sc.ID) != nil {
-			return fmt.Errorf("%s: %s is in the catalogue twice", f, sc.ID)
-		}
-		r.catalogue = append(r.catalogue, entry{sc, b})
-	}
-	return nil
-}
-
-func (r *Research) find(id string) *entry {
-	for i := range r.catalogue {
-		if r.catalogue[i].sc.ID == id {
-			return &r.catalogue[i]
-		}
-	}
-	return nil
+	ran map[string]string // scenario ID to what its run came to
 }
 
 // Tools are the reads and run_scenario.
@@ -84,8 +38,8 @@ func (r *Research) Tools(ctx context.Context) ([]Tool, error) {
 	if r.Role != teams.RoleResearch {
 		return nil, fmt.Errorf("the %s role does not run scenarios here", r.Role)
 	}
-	if len(r.catalogue) == 0 || r.Runner == nil || r.Runner.EvidencePath == "" {
-		return nil, errors.New("running scenarios needs a catalogue, a scope and the evidence log")
+	if err := r.ready(); err != nil {
+		return nil, err
 	}
 	tools, err := r.MCP.Tools(ctx)
 	if err != nil {
@@ -134,36 +88,16 @@ func (r *Research) Call(ctx context.Context, name string, args json.RawMessage) 
 
 // run runs one scenario and files what it found.
 func (r *Research) run(ctx context.Context, e *entry) (Output, error) {
-	path := filepath.Join(r.Dir, fmt.Sprintf("%s-%s.jsonl", e.sc.ID, time.Now().UTC().Format("20060102T150405.000000000Z")))
-	log, err := scenario.Create(path)
-	if err != nil {
-		return Output{}, err
-	}
-	res, err := r.Runner.Run(ctx, e.file, log)
-	if cerr := log.Close(); err == nil {
-		err = cerr
-	}
 	out := Output{}
-	if res.RunID != "" {
-		out.Made = append(out.Made, res.RunID)
-	}
-	if err != nil {
-		return out, fmt.Errorf("scenario %s: %w", e.sc.ID, err)
-	}
-	// A run cut off by the agent's own time limit can miss evidence the
-	// target was about to write, and look like a failure of the target.
-	if ctx.Err() != nil {
-		return out, fmt.Errorf("scenario %s: %w", e.sc.ID, ctx.Err())
-	}
+	run, recs, err := r.once(ctx, e, &out)
 	if r.ran == nil {
 		r.ran = map[string]string{}
 	}
-	if res.Inconclusive {
-		r.ran[e.sc.ID] = "run " + res.RunID + " was inconclusive"
-		out.Text = fmt.Sprintf("run %s of %s was inconclusive: it stopped before it judged the target, so it shows nothing about it", res.RunID, e.sc.ID)
+	if errors.Is(err, errInconclusive) {
+		r.ran[e.sc.ID] = err.Error()
+		out.Text = err.Error()
 		return out, nil
 	}
-	run, err := trace.LoadScenarioRun(path)
 	if err != nil {
 		return out, err
 	}
@@ -173,15 +107,11 @@ func (r *Research) run(ctx context.Context, e *entry) (Output, error) {
 		return out, nil
 	}
 	r.ran[e.sc.ID] = "run " + run.RunID + " failed"
-	args, err := submission(e.sc, run, path)
-	if err != nil {
-		return out, err
-	}
-	id, filed, err := r.file(ctx, run, args)
+	id, filed, err := r.file(ctx, run, submission(e.sc, run, recs))
 	if err != nil {
 		return out, fmt.Errorf("run %s failed and its finding was not filed: %w", run.RunID, err)
 	}
-	out.Text = fmt.Sprintf("run %s of %s FAILED. Each line is something that should have been true of the target, and was not:\n- %s\n", run.RunID, run.ScenarioID, strings.Join(run.NotHeld, "\n- "))
+	out.Text = fmt.Sprintf("run %s of %s FAILED. %s\n", run.RunID, run.ScenarioID, notHeld(run))
 	if filed {
 		out.Made = append(out.Made, id)
 		out.Text += "Filed as finding " + id + ", for QA to reproduce."
@@ -235,11 +165,7 @@ var emulators = map[string]string{
 
 // submission is the finding a failed run makes. The title names the
 // scenario, so that QA's runs of it are evidence about the finding.
-func submission(sc *scenario.Scenario, run trace.ScenarioRun, path string) (map[string]any, error) {
-	recs, err := scenario.ReadLogFile(path)
-	if err != nil {
-		return nil, err
-	}
+func submission(sc *scenario.Scenario, run trace.ScenarioRun, recs []scenario.Record) map[string]any {
 	var services []string
 	var first, last uint64
 	blame := func(service string) {
@@ -250,10 +176,6 @@ func submission(sc *scenario.Scenario, run trace.ScenarioRun, path string) (map[
 	for _, rec := range recs {
 		e := rec.Entry
 		if e.Kind == scenario.RecEvidence {
-			// Not read is not the same as not there.
-			if e.EvidenceHeadSeq == 0 {
-				return nil, fmt.Errorf("run %s could not read the evidence log (%s), so its failure is no finding", run.RunID, e.Detail)
-			}
 			for _, s := range e.EvidenceSeqs {
 				if first == 0 || s < first {
 					first = s
@@ -292,7 +214,7 @@ func submission(sc *scenario.Scenario, run trace.ScenarioRun, path string) (map[
 	if first > 0 {
 		args["first_seq"], args["last_seq"] = first, last
 	}
-	return args, nil
+	return args
 }
 
 // targetsOf are the targets a step went to: its own, its connection's, or

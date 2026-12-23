@@ -338,8 +338,10 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - **Part one done:** `mirage-agent` runs a local model (Ollama) as one of the
   teams, reading only (`docs/P11-TEAM-AGENTS.md`).
 - **Part two done:** the research agent runs honeypot scenarios from the
-  catalogue, and a failed run is filed from its log. QA's runs and proposed
-  patches are parts three and four.
+  catalogue, and a failed run is filed from its log.
+- **Part three done:** the QA agent checks findings, and the verdict comes from
+  scenario runs, the fix's commit and the gate's report. Proposed patches are
+  part four.
 
 **P12.** The old P8: web, cloud and container deception, including
 Kubernetes API decoys.

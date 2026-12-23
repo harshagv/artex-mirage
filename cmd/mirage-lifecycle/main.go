@@ -234,8 +234,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if err = needs(len(findingIDs) > 0 && *gateReport != "", "-finding and -gate-report"); err == nil {
 			report, err = trace.LoadGateReport(*gateReport)
 		}
-		if err == nil && (report.HeadRev == "" || strings.HasSuffix(report.HeadRev, "-dirty")) {
-			err = fmt.Errorf("the gate report is for %q: regression testing must judge committed code", report.HeadRev)
+		if err == nil {
+			_, _, err = trace.GateRuling(report)
 		}
 	case "advance":
 		err = needs(len(findingIDs) > 0 && *message != "", "-finding and -message")
@@ -599,33 +599,18 @@ func (s session) verifyLab(ctx context.Context, f finding.Finding, c trace.Commi
 
 // regress is QA's regression run: the whole release gate, not just the fix.
 func (s session) regress(ctx context.Context, id string, rep readiness.Report) int {
-	if rep.Verdict == readiness.Ready {
-		// A READY gate can still have passed weakenings on a waiver; the
-		// record names them rather than claiming there were none.
-		weakened := "no weakening"
-		if n := len(rep.Waived); n > 0 {
-			keys := make([]string, n)
-			for i, w := range rep.Waived {
-				keys[i] = w.Key
-			}
-			weakened = fmt.Sprintf("%d waived weakening(s): %s", n, strings.Join(keys, ", "))
-		}
-		if _, err := s.advance(ctx, id, teams.MsgTestResult, fmt.Sprintf(
-			"release gate READY at %s against %s: %d tests passed, 0 failed, %s, suite %s",
-			rep.HeadRev, rep.BaseRev, rep.Totals.Passed, weakened, rep.SuiteFingerprint)); err != nil {
-			return s.errorf(id, err)
-		}
-		return exitOK
-	}
-	var kinds []string
-	for _, b := range rep.Blockers {
-		kinds = append(kinds, string(b.Kind))
-	}
-	if _, err := s.advance(ctx, id, teams.MsgRegressionDetected, fmt.Sprintf(
-		"release gate NOT_READY at %s: %d blockers (%s)", rep.HeadRev, len(rep.Blockers), strings.Join(kinds, ", "))); err != nil {
+	clean, why, err := trace.GateRuling(rep)
+	if err != nil {
 		return s.errorf(id, err)
 	}
-	return exitNegative
+	mt, code := teams.MsgTestResult, exitOK
+	if !clean {
+		mt, code = teams.MsgRegressionDetected, exitNegative
+	}
+	if _, err := s.advance(ctx, id, mt, why); err != nil {
+		return s.errorf(id, err)
+	}
+	return code
 }
 
 func (s session) errorf(id string, err error) int {

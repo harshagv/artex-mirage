@@ -141,7 +141,7 @@ whatever the default was, which is how permission systems rot.
 | Role | Tools (enforced) | Writes | Network (declared) |
 |---|---|---|---|
 | research | reads + `submit_finding` | `findings/**` | honeypot ports only |
-| qa | reads + `advance_finding` | `**/*_test.go`, `testdata/**` | none |
+| qa | reads + `advance_finding` | `**/*_test.go`, `testdata/**` | honeypot ports only |
 | remediation | reads + `advance_finding` | `**/*.go`, `docs/**` | none |
 | operator | reads + `advance_finding` | `**` | the operator's own |
 

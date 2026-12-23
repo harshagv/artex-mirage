@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/harshagv/artex-mirage/internal/agent"
 	"github.com/harshagv/artex-mirage/internal/agentauth"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
@@ -50,6 +51,13 @@ func lab(t *testing.T, answers ...string) (flags []string, transcript string) {
 	}
 	token := filepath.Join(dir, "token")
 	if err := os.WriteFile(token, []byte(tok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, qaTok, err := reg.Add(teams.RoleQA, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "qa-token"), []byte(qaTok), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	serve := func(cfg mcp.Config) string {
@@ -221,9 +229,51 @@ func TestResearchRunsAScenario(t *testing.T) {
 	}
 }
 
+func TestQAChecksAFinding(t *testing.T) {
+	answers := []string{`{"done":true,"message":{"tool_calls":[{"function":{"name":"run_scenario","arguments":{"scenario_id":"A-wants-404"}}}]}}`, text("It failed."), "", text("Checked.")}
+	flags, path := lab(t, answers...)
+	flags = withScenarios(t, flags, path)
+	_, out, errs := do(flags...)
+	id := regexp.MustCompile(`F-[A-Za-z0-9_-]+`).FindString(out)
+	if id == "" {
+		t.Fatalf("research filed nothing: %s%s", out, errs)
+	}
+	answers[2] = `{"done":true,"message":{"tool_calls":[{"function":{"name":"check_finding","arguments":{"finding_id":"` + id + `"}}}]}}`
+	dir := filepath.Dir(path)
+	code, out, errs := do(append(flags, "-role", "qa", "-token-file", filepath.Join(dir, "qa-token"), "-log", filepath.Join(dir, "qa.jsonl"))...)
+	if want := "and " + id + " REPRODUCTION and " + id + " REMEDIATION\n"; code != exitOK || !strings.Contains(out, want) {
+		t.Errorf("exit %d, want %q: %s%s", code, want, out, errs)
+	}
+}
+
+func TestLoadFix(t *testing.T) {
+	dir := t.TempDir()
+	file := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	id := strings.Repeat("d", 40)
+	msg, files := file("m", id+"\nfix: x\n\nbecause\n"), file("f", "a.go\n")
+	gate := file("g", `{"verdict":"READY","head_rev":"1234567"}`)
+	qa := &agent.QA{}
+	if err := loadFix(qa, "", "", ""); err != nil || qa.Commit != nil || qa.Gate != nil {
+		t.Errorf("nothing given: %+v, %v", qa, err)
+	}
+	if err := loadFix(qa, msg, files, gate); err != nil || qa.Commit == nil || qa.Commit.ID != id || qa.Gate == nil || qa.Gate.HeadRev != "1234567" {
+		t.Errorf("%+v, %v", qa, err)
+	}
+}
+
 func TestWhatRunningScenariosNeeds(t *testing.T) {
 	base, path := lab(t, text("x"))
 	flags := withScenarios(t, base, path)
+	dirty := filepath.Join(filepath.Dir(path), "dirty.json")
+	if err := os.WriteFile(dirty, []byte(`{"verdict":"READY","head_rev":"1234567-dirty"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	with := func(more ...string) []string { return append(flags[:len(flags):len(flags)], more...) }
 	for name, c := range map[string]struct {
 		args []string
@@ -231,7 +281,13 @@ func TestWhatRunningScenariosNeeds(t *testing.T) {
 	}{
 		"only a catalogue":   {append(base[:len(base):len(base)], "-scenarios", "x"), "go together"},
 		"no catalogue":       {with("-scenarios", ""), "go together"},
-		"another role":       {with("-role", "qa"), "only the research agent"},
+		"another role":       {with("-role", "remediation"), "only the research and qa agents"},
+		"a fix, to research": {with("-gate-report", path), "are for the qa agent"},
+		"half a commit":      {with("-role", "qa", "-commit-msg", path), "go together"},
+		"no commit":          {with("-role", "qa", "-commit-msg", path, "-commit-files", path), "no such file"},
+		"no gate report":     {with("-role", "qa", "-gate-report", path), "no such file"},
+		"a dirty gate":       {with("-role", "qa", "-gate-report", dirty), "must judge committed code"},
+		"a fix, no scenario": {append(base[:len(base):len(base)], "-role", "qa", "-gate-report", dirty), "with -scenarios"},
 		"no scope file":      {with("-scope", path), "scope"},
 		"no runs directory":  {with("-runs", filepath.Join(filepath.Dir(path), "token")), "not a directory"},
 		"no evidence log":    {with("-evidence", path), "-evidence"},

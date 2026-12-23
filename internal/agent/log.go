@@ -61,7 +61,8 @@ type Entry struct {
 	Outcome      string `json:"outcome,omitempty"`
 	ResultBytes  int    `json:"result_bytes,omitempty"`
 	ResultSHA256 string `json:"result_sha256,omitempty"`
-	// Made are the scenario run and the finding the call left behind.
+	// Made is what the call left behind: scenario runs, a finding filed, and
+	// a finding's new status.
 	Made []string `json:"made,omitempty"`
 
 	// agent.end

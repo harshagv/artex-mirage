@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/harshagv/artex-mirage/internal/finding"
+	"github.com/harshagv/artex-mirage/internal/readiness"
 	"github.com/harshagv/artex-mirage/internal/teams"
+	"github.com/harshagv/artex-mirage/internal/testintegrity"
 )
 
 var commitID = strings.Repeat("a", 40)
@@ -193,5 +195,26 @@ func TestLoadGateReport(t *testing.T) {
 	big := writeRun(t, strings.Repeat(" ", maxInput+1))
 	if _, err := LoadGateReport(big); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("err = %v; want a size refusal", err)
+	}
+}
+
+func TestGateRuling(t *testing.T) {
+	rep := readiness.Report{Verdict: readiness.Ready, HeadRev: "1234567", BaseRev: "89abcde", SuiteFingerprint: "ff", Totals: readiness.Totals{Passed: 400}}
+	if clean, why, err := GateRuling(rep); err != nil || !clean || why != "release gate READY at 1234567 against 89abcde: 400 tests passed, 0 failed, no weakening, suite ff" {
+		t.Errorf("READY: %v, %q, %v", clean, why, err)
+	}
+	rep.Waived = []testintegrity.Weakening{{Key: "k1"}, {Key: "k2"}}
+	if clean, why, err := GateRuling(rep); err != nil || !clean || !strings.Contains(why, "2 waived weakening(s): k1, k2") {
+		t.Errorf("waived: %v, %q, %v", clean, why, err)
+	}
+	rep.Verdict, rep.Blockers = readiness.NotReady, []readiness.Blocker{{Kind: "test_failed"}, {Kind: "coverage"}}
+	if clean, why, err := GateRuling(rep); err != nil || clean || why != "release gate NOT_READY at 1234567: 2 blockers (test_failed, coverage)" {
+		t.Errorf("NOT_READY: %v, %q, %v", clean, why, err)
+	}
+	for _, rev := range []string{"", "1234567-dirty"} {
+		rep.HeadRev = rev
+		if clean, _, err := GateRuling(rep); err == nil || clean {
+			t.Errorf("%q was ruled on", rev)
+		}
 	}
 }
