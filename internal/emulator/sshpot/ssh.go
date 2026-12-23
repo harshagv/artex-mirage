@@ -239,14 +239,16 @@ func (e *Emulator) Serve(ctx context.Context) error {
 		default:
 			// At capacity. Record it and drop: silently accepting beyond the
 			// limit is how an emulator becomes a resource problem for its host.
+			// Closed first: see handle.
+			remote := addrString(conn.RemoteAddr())
+			_ = conn.Close()
 			e.record(event.Event{
 				At:         time.Now().UTC(),
 				Kind:       event.KindRequestDenied,
 				Service:    "ssh",
-				RemoteAddr: addrString(conn.RemoteAddr()),
+				RemoteAddr: remote,
 				Detail:     map[string]string{"reason": "max_concurrent_reached"},
 			})
-			_ = conn.Close()
 			continue
 		}
 
@@ -277,6 +279,11 @@ func (e *Emulator) handle(ctx context.Context, nc net.Conn) {
 	// see ident.go for why.
 	line, err := exchangeIdent(nc, e.cfg.ServerVersion)
 	if err != nil {
+		// Closed before it is recorded. The record waits for the disk, and
+		// for every other record ahead of it, and OpenSSH has nothing like
+		// that to wait for: the client could time the gap between the
+		// refusal and the close (docs/P4-RESEARCH.md).
+		_ = nc.Close()
 		// phase stays "handshake": ATT&CK mapping keys on it, and this is the
 		// first step of the handshake. stage says which step.
 		detail := map[string]string{"phase": "handshake", "stage": "identification", "error": err.Error()}

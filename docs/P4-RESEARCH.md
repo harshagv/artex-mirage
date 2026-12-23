@@ -182,17 +182,45 @@ upgrade quietly changes how the emulator looks on the wire, it fails, and
 someone has to decide whether the change is wanted. After the unstable
 property was marked, it passed 10 runs out of 10 without `-race` and 10 out of 10 with it.
 
-## Seen, and not yet a finding
+## The time to close: measured by hand, 2026-12-23
 
 The battery records *whether* the emulator closes a connection, not how soon.
-On 2026-12-23 GitHub's runner showed that the time can be seen: the emulator
-sends its refusal, writes the evidence record to disk, and only then closes. On
-a Mac the gap was about 4 ms with one client and about 50 ms with twelve at
-once. An SSH server that writes no such record has no reason to wait. It has not
-been compared with a real OpenSSH, so it is not filed; a finding needs that.
+GitHub's runner showed that the time can be seen: the emulator sent its refusal,
+wrote the evidence record to disk, and only then closed. So it was measured
+against this Mac's own `sshd` (its `ssh` says OpenSSH 10.6p1), both on loopback,
+240 connections each. This is the median time from the refusal line to the close:
 
-The command's tests used a 200 ms window, and failed there when the disk took
-longer than that. They now use the command's default, 1.5 s.
+| Clients at once | OpenSSH | Emulator before | Emulator now |
+|---|---|---|---|
+| 1 | 0.9 ms | 3.8 ms | under 0.01 ms |
+| 12 | 1.3 ms | 47.8 ms | under 0.01 ms |
+
+The growth was the giveaway. OpenSSH's time hardly moves with load. The
+emulator's did, because each record waits for the ones ahead of it.
+
+**Fixed for SSH's refusals, and for connections over the cap on every service:**
+the connection is closed first and recorded after. Tests stall the evidence log
+on purpose and require the client to see the close anyway.
+
+What this leaves:
+
+- **It is now quicker than OpenSSH**, by about 1 ms. A client on the same machine
+  can still tell. Over a network that is much harder to see than 47 ms.
+- **A client that reconnects at once can now outrun the disk.** Each unwritten
+  record holds one of the 64 connection slots, so in a burst of 240 a few were
+  dropped with no greeting. Each drop is recorded. The cap stays: without it a
+  flood would fill memory.
+- **The other services still wait for the disk, and it is not fixed.** They
+  record a connection before they greet it. FTP, SMTP and MySQL greeted one
+  client in about 4 ms and each of twelve in about 76 ms. No real server of those
+  was measured beside them. The cause is the evidence log's one flush for each
+  record.
+
+This was not filed through the lifecycle: QA reproduces a finding from a probe or
+scenario run, and neither measures time.
+
+The command's tests had used a 200 ms window, and failed on GitHub when the disk
+took longer than that. They now use the command's default, 1.5 s.
 
 ## Mistakes made, and how they were caught
 

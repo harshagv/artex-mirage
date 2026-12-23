@@ -150,12 +150,14 @@ func (s *Server) Serve(ctx context.Context) error {
 		select {
 		case s.sem <- struct{}{}:
 		default:
+			// Closed first, so that the client does not wait for the disk.
+			remote := addrString(conn.RemoteAddr())
+			_ = conn.Close()
 			s.record(event.Event{
 				At: time.Now().UTC(), Kind: event.KindRequestDenied, Service: s.cfg.Service,
-				RemoteAddr: addrString(conn.RemoteAddr()),
+				RemoteAddr: remote,
 				Detail:     map[string]string{"reason": "max_concurrent_reached"},
 			})
-			_ = conn.Close()
 			continue
 		}
 		s.wg.Add(1)
