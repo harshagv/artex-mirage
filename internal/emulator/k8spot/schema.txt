@@ -1,0 +1,122 @@
+# Field numbers of the protobuf messages a client may send, taken from the
+# generated.proto files Kubernetes 1.28.2 publishes (Apache-2.0). One message on a line:
+# its name (with its API group's first word, unless core or meta), then
+# number=jsonName:type. "-" is a message whose fields belong to its parent.
+#
+# Types: s string, b bytes, ? bool, i integer, q quantity, o int-or-string,
+# or another message. [] is repeated, {} is a map from string.
+#
+# Left out, and reported as unread when sent: status, times, affinity,
+# probes, lifecycle hooks, and volume sources no scenario has needed.
+Pod 1=metadata:ObjectMeta 2=spec:PodSpec
+ServiceAccount 1=metadata:ObjectMeta 2=secrets:[]ObjectReference 3=imagePullSecrets:[]LocalObjectReference 4=automountServiceAccountToken:?
+Secret 1=metadata:ObjectMeta 2=data:{}b 3=type:s 4=stringData:{}s 5=immutable:?
+ConfigMap 1=metadata:ObjectMeta 2=data:{}s 3=binaryData:{}b 4=immutable:?
+Namespace 1=metadata:ObjectMeta 2=spec:NamespaceSpec
+Service 1=metadata:ObjectMeta 2=spec:ServiceSpec
+apps.Deployment 1=metadata:ObjectMeta 2=spec:apps.DeploymentSpec
+apps.DaemonSet 1=metadata:ObjectMeta 2=spec:apps.DaemonSetSpec
+apps.ReplicaSet 1=metadata:ObjectMeta 2=spec:apps.ReplicaSetSpec
+apps.StatefulSet 1=metadata:ObjectMeta 2=spec:apps.StatefulSetSpec
+batch.Job 1=metadata:ObjectMeta 2=spec:batch.JobSpec
+batch.CronJob 1=metadata:ObjectMeta 2=spec:batch.CronJobSpec
+rbac.Role 1=metadata:ObjectMeta 2=rules:[]rbac.PolicyRule
+rbac.RoleBinding 1=metadata:ObjectMeta 2=subjects:[]rbac.Subject 3=roleRef:rbac.RoleRef
+rbac.ClusterRole 1=metadata:ObjectMeta 2=rules:[]rbac.PolicyRule 3=aggregationRule:rbac.AggregationRule
+rbac.ClusterRoleBinding 1=metadata:ObjectMeta 2=subjects:[]rbac.Subject 3=roleRef:rbac.RoleRef
+authorization.SelfSubjectAccessReview 1=metadata:ObjectMeta 2=spec:authorization.SelfSubjectAccessReviewSpec
+authorization.SelfSubjectRulesReview 1=metadata:ObjectMeta 2=spec:authorization.SelfSubjectRulesReviewSpec
+authorization.SubjectAccessReview 1=metadata:ObjectMeta 2=spec:authorization.SubjectAccessReviewSpec
+authorization.LocalSubjectAccessReview 1=metadata:ObjectMeta 2=spec:authorization.SubjectAccessReviewSpec
+authentication.TokenRequest 1=metadata:ObjectMeta 2=spec:authentication.TokenRequestSpec
+authentication.TokenReview 1=metadata:ObjectMeta 2=spec:authentication.TokenReviewSpec
+authentication.SelfSubjectReview 1=metadata:ObjectMeta
+autoscaling.Scale 1=metadata:ObjectMeta 2=spec:autoscaling.ScaleSpec
+ObjectMeta 1=name:s 2=generateName:s 3=namespace:s 4=selfLink:s 5=uid:s 6=resourceVersion:s 7=generation:i 10=deletionGracePeriodSeconds:i 11=labels:{}s 12=annotations:{}s 13=ownerReferences:[]OwnerReference 14=finalizers:[]s
+PodSpec 1=volumes:[]Volume 2=containers:[]Container 3=restartPolicy:s 4=terminationGracePeriodSeconds:i 5=activeDeadlineSeconds:i 6=dnsPolicy:s 7=nodeSelector:{}s 8=serviceAccountName:s 9=serviceAccount:s 10=nodeName:s 11=hostNetwork:? 12=hostPID:? 13=hostIPC:? 14=securityContext:PodSecurityContext 15=imagePullSecrets:[]LocalObjectReference 16=hostname:s 17=subdomain:s 19=schedulerName:s 20=initContainers:[]Container 21=automountServiceAccountToken:? 22=tolerations:[]Toleration 23=hostAliases:[]HostAlias 24=priorityClassName:s 25=priority:i 27=shareProcessNamespace:? 29=runtimeClassName:s 30=enableServiceLinks:? 31=preemptionPolicy:s 32=overhead:{}q 34=ephemeralContainers:[]EphemeralContainer 35=setHostnameAsFQDN:? 37=hostUsers:?
+ObjectReference 1=kind:s 2=namespace:s 3=name:s 4=uid:s 5=apiVersion:s 6=resourceVersion:s 7=fieldPath:s
+LocalObjectReference 1=name:s
+NamespaceSpec 1=finalizers:[]s
+ServiceSpec 1=ports:[]ServicePort 2=selector:{}s 3=clusterIP:s 4=type:s 5=externalIPs:[]s 7=sessionAffinity:s 8=loadBalancerIP:s 9=loadBalancerSourceRanges:[]s 10=externalName:s 11=externalTrafficPolicy:s 12=healthCheckNodePort:i 13=publishNotReadyAddresses:? 14=sessionAffinityConfig:SessionAffinityConfig 17=ipFamilyPolicy:s 18=clusterIPs:[]s 19=ipFamilies:[]s 20=allocateLoadBalancerNodePorts:? 21=loadBalancerClass:s 22=internalTrafficPolicy:s
+apps.DeploymentSpec 1=replicas:i 2=selector:LabelSelector 3=template:PodTemplateSpec 4=strategy:apps.DeploymentStrategy 5=minReadySeconds:i 6=revisionHistoryLimit:i 7=paused:? 9=progressDeadlineSeconds:i
+apps.DaemonSetSpec 1=selector:LabelSelector 2=template:PodTemplateSpec 3=updateStrategy:apps.DaemonSetUpdateStrategy 4=minReadySeconds:i 6=revisionHistoryLimit:i
+apps.ReplicaSetSpec 1=replicas:i 2=selector:LabelSelector 3=template:PodTemplateSpec 4=minReadySeconds:i
+apps.StatefulSetSpec 1=replicas:i 2=selector:LabelSelector 3=template:PodTemplateSpec 4=volumeClaimTemplates:[]PersistentVolumeClaim 5=serviceName:s 6=podManagementPolicy:s 7=updateStrategy:apps.StatefulSetUpdateStrategy 8=revisionHistoryLimit:i 9=minReadySeconds:i 10=persistentVolumeClaimRetentionPolicy:apps.StatefulSetPersistentVolumeClaimRetentionPolicy 11=ordinals:apps.StatefulSetOrdinals
+batch.JobSpec 1=parallelism:i 2=completions:i 3=activeDeadlineSeconds:i 4=selector:LabelSelector 5=manualSelector:? 6=template:PodTemplateSpec 7=backoffLimit:i 8=ttlSecondsAfterFinished:i 9=completionMode:s 10=suspend:? 12=backoffLimitPerIndex:i 13=maxFailedIndexes:i 14=podReplacementPolicy:s
+batch.CronJobSpec 1=schedule:s 2=startingDeadlineSeconds:i 3=concurrencyPolicy:s 4=suspend:? 5=jobTemplate:batch.JobTemplateSpec 6=successfulJobsHistoryLimit:i 7=failedJobsHistoryLimit:i 8=timeZone:s
+rbac.PolicyRule 1=verbs:[]s 2=apiGroups:[]s 3=resources:[]s 4=resourceNames:[]s 5=nonResourceURLs:[]s
+rbac.Subject 1=kind:s 2=apiGroup:s 3=name:s 4=namespace:s
+rbac.RoleRef 1=apiGroup:s 2=kind:s 3=name:s
+rbac.AggregationRule 1=clusterRoleSelectors:[]LabelSelector
+authorization.SelfSubjectAccessReviewSpec 1=resourceAttributes:authorization.ResourceAttributes 2=nonResourceAttributes:authorization.NonResourceAttributes
+authorization.SelfSubjectRulesReviewSpec 1=namespace:s
+authorization.SubjectAccessReviewSpec 1=resourceAttributes:authorization.ResourceAttributes 2=nonResourceAttributes:authorization.NonResourceAttributes 3=user:s 4=groups:[]s 5=extra:{}authorization.ExtraValue 6=uid:s
+authentication.TokenRequestSpec 1=audiences:[]s 3=boundObjectRef:authentication.BoundObjectReference 4=expirationSeconds:i
+authentication.TokenReviewSpec 1=token:s 2=audiences:[]s
+autoscaling.ScaleSpec 1=replicas:i
+OwnerReference 1=kind:s 3=name:s 4=uid:s 5=apiVersion:s 6=controller:? 7=blockOwnerDeletion:?
+Volume 1=name:s 2=-:VolumeSource
+Container 1=name:s 2=image:s 3=command:[]s 4=args:[]s 5=workingDir:s 6=ports:[]ContainerPort 7=env:[]EnvVar 8=resources:ResourceRequirements 9=volumeMounts:[]VolumeMount 13=terminationMessagePath:s 14=imagePullPolicy:s 15=securityContext:SecurityContext 16=stdin:? 17=stdinOnce:? 18=tty:? 19=envFrom:[]EnvFromSource 20=terminationMessagePolicy:s 21=volumeDevices:[]VolumeDevice 23=resizePolicy:[]ContainerResizePolicy 24=restartPolicy:s
+PodSecurityContext 1=seLinuxOptions:SELinuxOptions 2=runAsUser:i 3=runAsNonRoot:? 4=supplementalGroups:[]i 5=fsGroup:i 6=runAsGroup:i 7=sysctls:[]Sysctl 8=windowsOptions:WindowsSecurityContextOptions 9=fsGroupChangePolicy:s 10=seccompProfile:SeccompProfile
+Toleration 1=key:s 2=operator:s 3=value:s 4=effect:s 5=tolerationSeconds:i
+HostAlias 1=ip:s 2=hostnames:[]s
+EphemeralContainer 1=-:EphemeralContainerCommon 2=targetContainerName:s
+ServicePort 1=name:s 2=protocol:s 3=port:i 4=targetPort:o 5=nodePort:i 6=appProtocol:s
+SessionAffinityConfig 1=clientIP:ClientIPConfig
+LabelSelector 1=matchLabels:{}s 2=matchExpressions:[]LabelSelectorRequirement
+PodTemplateSpec 1=metadata:ObjectMeta 2=spec:PodSpec
+apps.DeploymentStrategy 1=type:s 2=rollingUpdate:apps.RollingUpdateDeployment
+apps.DaemonSetUpdateStrategy 1=type:s 2=rollingUpdate:apps.RollingUpdateDaemonSet
+PersistentVolumeClaim 1=metadata:ObjectMeta 2=spec:PersistentVolumeClaimSpec
+apps.StatefulSetUpdateStrategy 1=type:s 2=rollingUpdate:apps.RollingUpdateStatefulSetStrategy
+apps.StatefulSetPersistentVolumeClaimRetentionPolicy 1=whenDeleted:s 2=whenScaled:s
+apps.StatefulSetOrdinals 1=start:i
+batch.JobTemplateSpec 1=metadata:ObjectMeta 2=spec:batch.JobSpec
+authorization.ResourceAttributes 1=namespace:s 2=verb:s 3=group:s 4=version:s 5=resource:s 6=subresource:s 7=name:s
+authorization.NonResourceAttributes 1=path:s 2=verb:s
+authorization.ExtraValue 1=items:[]s
+authentication.BoundObjectReference 1=kind:s 2=apiVersion:s 3=name:s 4=uid:s
+VolumeSource 1=hostPath:HostPathVolumeSource 2=emptyDir:EmptyDirVolumeSource 6=secret:SecretVolumeSource 10=persistentVolumeClaim:PersistentVolumeClaimVolumeSource 19=configMap:ConfigMapVolumeSource 26=projected:ProjectedVolumeSource
+ContainerPort 1=name:s 2=hostPort:i 3=containerPort:i 4=protocol:s 5=hostIP:s
+EnvVar 1=name:s 2=value:s 3=valueFrom:EnvVarSource
+ResourceRequirements 1=limits:{}q 2=requests:{}q 3=claims:[]ResourceClaim
+VolumeMount 1=name:s 2=readOnly:? 3=mountPath:s 4=subPath:s 5=mountPropagation:s 6=subPathExpr:s
+SecurityContext 1=capabilities:Capabilities 2=privileged:? 3=seLinuxOptions:SELinuxOptions 4=runAsUser:i 5=runAsNonRoot:? 6=readOnlyRootFilesystem:? 7=allowPrivilegeEscalation:? 8=runAsGroup:i 9=procMount:s 10=windowsOptions:WindowsSecurityContextOptions 11=seccompProfile:SeccompProfile
+EnvFromSource 1=prefix:s 2=configMapRef:ConfigMapEnvSource 3=secretRef:SecretEnvSource
+VolumeDevice 1=name:s 2=devicePath:s
+ContainerResizePolicy 1=resourceName:s 2=restartPolicy:s
+SELinuxOptions 1=user:s 2=role:s 3=type:s 4=level:s
+Sysctl 1=name:s 2=value:s
+WindowsSecurityContextOptions 1=gmsaCredentialSpecName:s 2=gmsaCredentialSpec:s 3=runAsUserName:s 4=hostProcess:?
+SeccompProfile 1=type:s 2=localhostProfile:s
+EphemeralContainerCommon 1=name:s 2=image:s 3=command:[]s 4=args:[]s 5=workingDir:s 6=ports:[]ContainerPort 7=env:[]EnvVar 8=resources:ResourceRequirements 9=volumeMounts:[]VolumeMount 13=terminationMessagePath:s 14=imagePullPolicy:s 15=securityContext:SecurityContext 16=stdin:? 17=stdinOnce:? 18=tty:? 19=envFrom:[]EnvFromSource 20=terminationMessagePolicy:s 21=volumeDevices:[]VolumeDevice 23=resizePolicy:[]ContainerResizePolicy 24=restartPolicy:s
+ClientIPConfig 1=timeoutSeconds:i
+LabelSelectorRequirement 1=key:s 2=operator:s 3=values:[]s
+apps.RollingUpdateDeployment 1=maxUnavailable:o 2=maxSurge:o
+apps.RollingUpdateDaemonSet 1=maxUnavailable:o 2=maxSurge:o
+PersistentVolumeClaimSpec 1=accessModes:[]s 2=resources:ResourceRequirements 3=volumeName:s 4=selector:LabelSelector 5=storageClassName:s 6=volumeMode:s 7=dataSource:TypedLocalObjectReference 8=dataSourceRef:TypedObjectReference
+apps.RollingUpdateStatefulSetStrategy 1=partition:i 2=maxUnavailable:o
+HostPathVolumeSource 1=path:s 2=type:s
+EmptyDirVolumeSource 1=medium:s 2=sizeLimit:q
+SecretVolumeSource 1=secretName:s 2=items:[]KeyToPath 3=defaultMode:i 4=optional:?
+PersistentVolumeClaimVolumeSource 1=claimName:s 2=readOnly:?
+ConfigMapVolumeSource 1=-:LocalObjectReference 2=items:[]KeyToPath 3=defaultMode:i 4=optional:?
+ProjectedVolumeSource 1=sources:[]VolumeProjection 2=defaultMode:i
+EnvVarSource 1=fieldRef:ObjectFieldSelector 2=resourceFieldRef:ResourceFieldSelector 3=configMapKeyRef:ConfigMapKeySelector 4=secretKeyRef:SecretKeySelector
+ResourceClaim 1=name:s
+Capabilities 1=add:[]s 2=drop:[]s
+ConfigMapEnvSource 1=-:LocalObjectReference 2=optional:?
+SecretEnvSource 1=-:LocalObjectReference 2=optional:?
+TypedLocalObjectReference 1=apiGroup:s 2=kind:s 3=name:s
+TypedObjectReference 1=apiGroup:s 2=kind:s 3=name:s 4=namespace:s
+KeyToPath 1=key:s 2=path:s 3=mode:i
+VolumeProjection 1=secret:SecretProjection 2=downwardAPI:DownwardAPIProjection 3=configMap:ConfigMapProjection 4=serviceAccountToken:ServiceAccountTokenProjection
+ObjectFieldSelector 1=apiVersion:s 2=fieldPath:s
+ResourceFieldSelector 1=containerName:s 2=resource:s 3=divisor:q
+ConfigMapKeySelector 1=-:LocalObjectReference 2=key:s 3=optional:?
+SecretKeySelector 1=-:LocalObjectReference 2=key:s 3=optional:?
+SecretProjection 1=-:LocalObjectReference 2=items:[]KeyToPath 4=optional:?
+DownwardAPIProjection 1=items:[]DownwardAPIVolumeFile
+ConfigMapProjection 1=-:LocalObjectReference 2=items:[]KeyToPath 4=optional:?
+ServiceAccountTokenProjection 1=audience:s 2=expirationSeconds:i 3=path:s
+DownwardAPIVolumeFile 1=path:s 2=fieldRef:ObjectFieldSelector 3=resourceFieldRef:ResourceFieldSelector 4=mode:i

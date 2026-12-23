@@ -161,6 +161,7 @@ func (r *Research) file(ctx context.Context, run trace.ScenarioRun, args map[str
 var emulators = map[string]string{
 	"ssh": "sshpot", "telnet": "telnetpot", "ftp": "ftppot", "http": "httppot",
 	"smtp": "smtppot", "redis": "redispot", "mysql": "mysqlpot", "smb": "smbpot",
+	"kubernetes": "k8spot",
 }
 
 // submission is the finding a failed run makes. The title names the

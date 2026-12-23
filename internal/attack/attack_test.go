@@ -492,3 +492,43 @@ func TestRedisAttemptsMapToWhatTheyWouldHaveDone(t *testing.T) {
 		t.Errorf("a mysql connection mapped to %v", IDs(got))
 	}
 }
+
+func TestKubernetes(t *testing.T) {
+	const k = "kubernetes"
+	for line, want := range map[string]string{
+		"GET /version":                          "",
+		"GET /healthz":                          "",
+		"GET /api":                              "T1613",
+		"GET /apis/apps/v1":                     "T1613",
+		"GET /api/v1/pods":                      "T1613",
+		"GET /api/v1/namespaces/prod/pods?x=y":  "T1613",
+		"GET /api/v1/secrets":                   "T1552.007",
+		"GET /api/v1/namespaces/prod/secrets/x": "T1552.007",
+		"GET /apis/rbac.authorization.k8s.io/v1/clusterrolebindings":        "T1069",
+		"POST /apis/authorization.k8s.io/v1/selfsubjectrulesreviews":        "T1069",
+		"POST /api/v1/namespaces/prod/pods":                                 "", // its request.denied record says
+		"GET /api/v1/namespaces/prod/pods/x/exec?command=cat%20/etc/shadow": "",
+		"cat /etc/shadow": "",
+	} {
+		if got := strings.Join(IDs(Map(Observation{Kind: event.KindSessionInput, Service: k, Command: line})), " "); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+	for reason, want := range map[string]string{
+		"k8s_deploy_container": "T1610", "k8s_host_escape": "T1611", "k8s_job": "T1053.007", "k8s_exec": "T1609",
+		"k8s_rbac_write": "T1098.006", "k8s_token_request": "T1528", "k8s_proxy_not_dialed": "T1090",
+		"k8s_port_forward": "T1090 T1572", "k8s_write": "", "k8s_delete": "",
+	} {
+		if got := strings.Join(IDs(Map(Observation{Kind: event.KindRequestDenied, Service: k, Reason: reason})), " "); got != want {
+			t.Errorf("%s: %q, want %q", reason, got, want)
+		}
+	}
+	for _, accepted := range []bool{true, false} {
+		if got := IDs(Map(Observation{Kind: event.KindAuthAttempt, Service: k, Method: "token", Accepted: accepted})); !slices.Equal(got, []string{"T1550.001"}) {
+			t.Errorf("a token (accepted %v): %v", accepted, got)
+		}
+	}
+	if got := Map(Observation{Kind: event.KindSessionOpen, Service: k}); got != nil {
+		t.Errorf("a connection: %v", got)
+	}
+}

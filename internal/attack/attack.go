@@ -31,6 +31,7 @@ import (
 	"strings"
 
 	"github.com/harshagv/artex-mirage/internal/event"
+	"github.com/harshagv/artex-mirage/internal/kubeapi"
 )
 
 // Technique is one ATT&CK technique as this service refers to it.
@@ -73,6 +74,18 @@ var (
 	ExploitPublic     = Technique{"T1190", "Exploit Public-Facing Application"}
 	DataFromLocal     = Technique{"T1005", "Data from Local System"}
 
+	// The Kubernetes API.
+	ContainerDiscovery = Technique{"T1613", "Container and Resource Discovery"}
+	PermissionGroups   = Technique{"T1069", "Permission Groups Discovery"}
+	ContainerAPICreds  = Technique{"T1552.007", "Container API"}
+	StealToken         = Technique{"T1528", "Steal Application Access Token"}
+	UseToken           = Technique{"T1550.001", "Application Access Token"}
+	DeployContainer    = Technique{"T1610", "Deploy Container"}
+	ContainerJob       = Technique{"T1053.007", "Container Orchestration Job"}
+	ContainerExec      = Technique{"T1609", "Container Administration Command"}
+	EscapeToHost       = Technique{"T1611", "Escape to Host"}
+	ClusterRoles       = Technique{"T1098.006", "Additional Container Cluster Roles"}
+
 	// All is every technique this package can emit, for the corpus check.
 	All = []Technique{
 		PasswordGuessing, PasswordSpraying, ValidAccounts, RemoteServicesSSH,
@@ -81,6 +94,9 @@ var (
 		ProtocolTunneling, Proxy, ActiveScanning, ClearHistory,
 		AccountDiscovery, Cron, SSHAuthorizedKeys, WebShell, SharedModules,
 		ExploitPublic, DataFromLocal,
+		ContainerDiscovery, PermissionGroups, ContainerAPICreds, StealToken,
+		UseToken, DeployContainer, ContainerJob, ContainerExec, EscapeToHost,
+		ClusterRoles,
 	}
 )
 
@@ -125,7 +141,7 @@ var catTargets = map[string][]Technique{
 type Observation struct {
 	Kind event.Kind
 
-	// Service is the emulator that observed it: ssh, telnet, ... Empty means
+	// Service is the emulator that observed it: ssh, kubernetes, ... Empty means
 	// ssh. Every observation before P7 came from the SSH emulator, and
 	// ARTEX's map_attack callers do not send the field, so an absent service
 	// keeps the meaning it always had.
@@ -160,6 +176,9 @@ func Map(o Observation) []Technique {
 	switch o.Kind {
 	case event.KindAuthAttempt:
 		switch {
+		case o.Method == "token":
+			// A bearer token instead of a login, whether or not it worked.
+			out = append(out, UseToken)
 		case o.Accepted:
 			out = append(append(out, ValidAccounts), remote...)
 		case o.Method == "password":
@@ -179,6 +198,10 @@ func Map(o Observation) []Technique {
 		}
 
 	case event.KindSessionExec, event.KindSessionInput:
+		if o.Service == "kubernetes" {
+			out = append(out, kubernetesRead(o.Command)...)
+			break
+		}
 		if !shellService(o.Service) {
 			// An FTP command is not a shell command, however it is spelled.
 			break
@@ -220,6 +243,23 @@ func Map(o Observation) []Technique {
 			out = append(out, DataFromLocal)
 		case o.Reason == "redis_module_load":
 			out = append(out, SharedModules)
+		// Kubernetes: what a request would have changed or run.
+		case o.Reason == "k8s_deploy_container":
+			out = append(out, DeployContainer)
+		case o.Reason == "k8s_job":
+			out = append(out, ContainerJob)
+		case o.Reason == "k8s_host_escape":
+			// A pod that asks for the host: privileged, its PID namespace,
+			// its disk, or a capability that amounts to one of those.
+			out = append(out, EscapeToHost)
+		case o.Reason == "k8s_exec":
+			out = append(out, ContainerExec)
+		case o.Reason == "k8s_rbac_write":
+			out = append(out, ClusterRoles)
+		case o.Reason == "k8s_token_request":
+			out = append(out, StealToken)
+		case o.Reason == "k8s_proxy_not_dialed":
+			out = append(out, Proxy)
 		case o.Reason == "redis_replicaof_not_dialed":
 			// The rogue-master technique: replicate from the attacker to
 			// receive a module file, then MODULE LOAD it.
@@ -240,6 +280,35 @@ func Map(o Observation) []Technique {
 	}
 
 	return dedupe(out)
+}
+
+// kubernetesRead is what reading the Kubernetes API is an attempt at. A
+// write is judged by its request.denied record instead.
+func kubernetesRead(line string) []Technique {
+	r, ok := kubeapi.ParseLine(line)
+	if !ok {
+		return nil
+	}
+	if !r.IsResource {
+		if r.Path == "/api" || r.Path == "/apis" || strings.HasPrefix(r.Path, "/api/") || strings.HasPrefix(r.Path, "/apis/") {
+			return []Technique{ContainerDiscovery}
+		}
+		return nil // /version and /healthz: any client, and any monitor
+	}
+	switch r.Resource {
+	case "selfsubjectrulesreviews", "selfsubjectaccessreviews", "selfsubjectreviews", "subjectaccessreviews", "localsubjectaccessreviews":
+		return []Technique{PermissionGroups}
+	}
+	if r.Verb != "get" && r.Verb != "list" && r.Verb != "watch" || r.Subresource != "" {
+		return nil
+	}
+	switch r.Resource {
+	case "secrets":
+		return []Technique{ContainerAPICreds}
+	case "roles", "rolebindings", "clusterroles", "clusterrolebindings":
+		return []Technique{PermissionGroups}
+	}
+	return []Technique{ContainerDiscovery}
 }
 
 // remoteService is the Remote Services technique for an interactive login

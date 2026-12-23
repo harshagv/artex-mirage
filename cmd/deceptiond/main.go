@@ -28,6 +28,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/capability"
 	"github.com/harshagv/artex-mirage/internal/emulator/ftppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/httppot"
+	"github.com/harshagv/artex-mirage/internal/emulator/k8spot"
 	"github.com/harshagv/artex-mirage/internal/emulator/mysqlpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/redispot"
 	"github.com/harshagv/artex-mirage/internal/emulator/smbpot"
@@ -77,6 +78,8 @@ func run() error {
 		mysqlAddr   = flag.String("mysql-addr", "", "listen address for the MySQL emulator (empty disables it), e.g. 0.0.0.0:3306; its TLS certificates and RSA key are generated once and kept in -state-dir")
 		mysqlAccept = flag.Bool("mysql-accept-logins", false, "let every MySQL login in once its password is recorded, and answer queries from a canned read-only catalogue; nothing is executed (by default every login is denied)")
 		smbAddr     = flag.String("smb-addr", "", "listen address for the SMB tripwire (empty disables it), e.g. 0.0.0.0:445; it negotiates as Samba 4.15 and refuses every session")
+		k8sAddr     = flag.String("kubernetes-addr", "", "listen address for the Kubernetes API emulator (empty disables it), e.g. 0.0.0.0:6443; its certificates, keys and planted credentials are generated once and kept in -state-dir")
+		k8sDeny     = flag.Bool("kubernetes-deny-anonymous", false, "the Kubernetes emulator does not bind system:anonymous to cluster-admin: an anonymous client gets what a stock kubeadm cluster gives it, and only a planted token gets in")
 		ftpPasvPort = flag.String("ftp-pasv-ports", "", "FTP passive port range, e.g. 30000-30009, so a firewall can publish exactly those (empty: any ephemeral port)")
 		stateDir    = flag.String("state-dir", "/var/lib/deceptiond", "directory for the evidence log and host keys")
 		evidenceDir = flag.String("evidence-dir", "", "directory for the evidence log alone (default: -state-dir); lets the log be shared, read only, without the host keys")
@@ -326,6 +329,26 @@ func run() error {
 			return err
 		}
 		emulators = append(emulators, share)
+	}
+	if *k8sAddr != "" {
+		identity, err := k8spot.LoadOrCreateIdentity(filepath.Join(*stateDir, "kubernetes-identity.pem"), *hostname)
+		if err != nil {
+			return fmt.Errorf("kubernetes identity: %w", err)
+		}
+		api, err := k8spot.New(k8spot.Config{
+			Addr:          *k8sAddr,
+			Hostname:      *hostname,
+			Identity:      identity,
+			DenyAnonymous: *k8sDeny,
+			Sink:          sinkAdapter{store},
+			Logger:        logger,
+		})
+		if err != nil {
+			return err
+		}
+		emulators = append(emulators, api)
+	} else if *k8sDeny {
+		return errors.New("-kubernetes-deny-anonymous needs -kubernetes-addr")
 	}
 
 	// Built before anything listens, so a misconfigured MCP server is a

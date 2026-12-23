@@ -39,6 +39,7 @@ around it is listed after the diagram.
    Redis (opt-in) ─────▶│  internal/emulator/redispot  │
    MySQL (opt-in) ─────▶│  internal/emulator/mysqlpot  │
    SMB (opt-in) ───────▶│  internal/emulator/smbpot    │
+   Kubernetes (opt-in) ▶│  internal/emulator/k8spot    │
                         │  (all but ssh run on potnet; │
                         │   all share one persona)     │
    (attacker, scanner,  │                              │
@@ -316,6 +317,9 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | MySQL is indistinguishable from a real MySQL | **NOT MEASURED** — written from the protocol documentation; a catalogue, not a database |
 | The SMB tripwire never grants a session or reads a token | **Verified** — every SESSION_SETUP is ACCESS_DENIED; a marker in the token never reaches a record; no dial/listen/resolve/process API; mutation-checked; driven with macOS `smbutil` |
 | SMB is indistinguishable from a real Samba | **NOT MEASURED** — a real Samba would let a session through or map it to guest |
+| The Kubernetes emulator never runs, pulls or dials anything | **Verified** — a test fails the build on any client, dial, listen, resolve, process or file API in the package; driven with the real `kubectl`, whose `exec`, `port-forward` and `cp` all fail as designed |
+| A planted Kubernetes token is recognised when it is used | **Verified** — by its signature, across a restart and with anonymous access denied; an altered or foreign one is refused. The token itself never reaches a record |
+| The Kubernetes API is indistinguishable from a real one | **NOT MEASURED** — written from the v1.28.2 source and checked with a real client, never compared with a real server. Known differences are in `docs/P12-CLOUD.md` |
 | Redis is indistinguishable from a real Redis | **NOT MEASURED** — EVAL never runs; strings only; per-session keyspace is visible to a scanner comparing connections |
 | SMTP is indistinguishable from a real Postfix | **NOT MEASURED** — written from Postfix 3.6's behaviour and Ubuntu's defaults; AUTH is offered (a deliberate change) |
 | HTTP is indistinguishable from a real Apache | **NOT MEASURED** — written from Apache 2.4.52's behaviour and Ubuntu's defaults; the default page is not Ubuntu's file and its size differs; no gzip; no TLS |
@@ -362,7 +366,7 @@ Honest status, so nobody reads a passing test suite as more than it is:
 | **P10** | **Done.** `mirage-console`: the platform's own dashboard, read-only, served on loopback only, with server-rendered HTML, no script and a CSP that forbids any. It has all five views. Overview. Honeypot intelligence. ARTEX security testing: lab status held to the lab manifest, each lab run's checks, detection measured as the evidence requirements met, the runner's scope refusals, every log's integrity, and the release gate's agent permission, evidence integrity and scope test results, labelled unverified because the gate's files are not chained. Three-team management: task ownership read from the lifecycle the store enforces, each team's actions, and every ruling on a fix paired with that fix. Cross-system investigation: one timeline across scenarios, the honeypot, the teams, the observer and ARTEX's tasks, with unexplained traffic marked, plus one case per finding from evidence to fix. They are built from logs that verify as they are read. A log that does not verify takes everything off the page but the reason. A Host other than the loopback address is refused, which stops DNS rebinding. Attacker and agent values are escaped. Passwords are never shown. See `docs/P10-CONSOLE.md` |
 | **Demos 1–5** | All five have run, which is the plan's condition for calling the platform complete. See `docs/P8-ADVERSARIAL-PLAN.md` |
 | **P11** | LLM-driven agents for the three teams, each holding its role's credential. **Part one done:** `mirage-agent` runs a local model as research, qa or remediation with the role's read tools only, and keeps a hash-chained transcript. **Part two done:** research can run a honeypot scenario from the catalogue by ID, and a failed run is filed as a finding from its verified log, never from the model's text. **Part three done:** QA can check a finding by ID, and it moves by its scenario's runs, its fix's commit and the gate's report, never by the model's word. **Part four done:** remediation can read the emulators' source and write a proposed patch to a file outside the checkout. A person reviews, applies and commits it, or does not. See `docs/P11-TEAM-AGENTS.md` |
-| **P12** | Web, cloud and container deception (formerly P8) |
+| **P12** | Web, cloud and container deception (formerly P8), in five parts. **P12a done:** a Kubernetes API server. Next: Docker, cloud metadata, web decoys, then scenarios and the lab. See `docs/P12-CLOUD.md` |
 
 ## The capability model (P2)
 

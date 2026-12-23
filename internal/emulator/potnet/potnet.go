@@ -175,6 +175,7 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 		ID:      s.nextID(),
 		Remote:  addrString(conn.RemoteAddr()),
 		Service: s.cfg.Service,
+		raw:     conn,
 		conn:    conn,
 		srv:     s,
 	}
@@ -186,7 +187,7 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 	_ = conn.SetDeadline(sess.deadline)
 	// Cancelling Serve ends live sessions promptly instead of at their
 	// deadline.
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	stop := context.AfterFunc(ctx, sess.Expire)
 	defer stop()
 
 	sess.Record(event.KindSessionOpen, nil)
@@ -200,7 +201,7 @@ func (s *Server) serve(ctx context.Context, conn net.Conn) {
 		_ = conn.Close()
 		detail := map[string]string{
 			"duration_ms": strconv.FormatInt(time.Since(start).Milliseconds(), 10),
-			"bytes_in":    strconv.FormatInt(sess.in.used, 10),
+			"bytes_in":    strconv.FormatInt(sess.in.used.Load(), 10),
 		}
 		if sess.closeReason != "" {
 			detail["reason"] = sess.closeReason
@@ -234,12 +235,16 @@ type Session struct {
 	Remote  string
 	Service string
 
-	conn        net.Conn
+	raw         net.Conn // the TCP connection
+	conn        net.Conn // what Write writes to: raw, or the TLS layer over it
 	deadline    time.Time
 	in          *budgetReader // counts bytes on the wire
 	rd          io.Reader     // what Read reads: in, or the TLS layer over it
 	srv         *Server
 	closeReason string
+
+	limitMu sync.Mutex
+	expired bool // the time was ended: no later limit gives any back
 }
 
 // Read reads from the client, within the input budget.
@@ -255,7 +260,7 @@ func (s *Session) WriteString(str string) error {
 }
 
 // BytesIn is how much the client has sent so far.
-func (s *Session) BytesIn() int64 { return s.in.used }
+func (s *Session) BytesIn() int64 { return s.in.used.Load() }
 
 // LocalAddr is the address the client connected to.
 func (s *Session) LocalAddr() net.Addr { return s.conn.LocalAddr() }
@@ -264,18 +269,50 @@ func (s *Session) LocalAddr() net.Addr { return s.conn.LocalAddr() }
 // writes fail with a timeout. It can only shorten the session, never extend
 // it past MaxSessionDuration, which is why there is no SetDeadline.
 // Safe to call from another goroutine, such as a protocol's own timer.
-func (s *Session) Expire() { _ = s.conn.SetDeadline(time.Now()) }
+func (s *Session) Expire() {
+	s.limitMu.Lock()
+	defer s.limitMu.Unlock()
+	s.expired = true
+	_ = s.raw.SetDeadline(time.Now())
+}
+
+// limit calls set with t, or with the session's deadline if t is later or is
+// none at all, or with now if the session's time was ended.
+func (s *Session) limit(t time.Time, set func(time.Time) error) error {
+	s.limitMu.Lock()
+	defer s.limitMu.Unlock()
+	switch {
+	case s.expired:
+		t = time.Now()
+	case t.IsZero() || t.After(s.deadline):
+		t = s.deadline
+	}
+	return set(t)
+}
 
 // ReadWithin limits the next reads to d from now: a protocol's idle timeout,
 // such as HTTP keep-alive. Like Expire it can only shorten the session; a
 // limit past the session's deadline is the deadline.
 func (s *Session) ReadWithin(d time.Duration) {
-	t := time.Now().Add(d)
-	if t.After(s.deadline) {
-		t = s.deadline
-	}
-	_ = s.conn.SetReadDeadline(t)
+	_ = s.limit(time.Now().Add(d), s.raw.SetReadDeadline)
 }
+
+// Conn is the session as a net.Conn, for a protocol that a library serves
+// and that starts on the raw connection, such as TLS from the first byte.
+//
+// Its reads are charged to the input budget. Its deadlines can shorten the
+// session and never extend it: a library that clears a deadline gets the
+// session's own.
+func (s *Session) Conn() net.Conn { return boundConn{budgetConn{Conn: s.raw, in: s.in}, s} }
+
+type boundConn struct {
+	budgetConn
+	s *Session
+}
+
+func (b boundConn) SetDeadline(t time.Time) error      { return b.s.limit(t, b.Conn.SetDeadline) }
+func (b boundConn) SetReadDeadline(t time.Time) error  { return b.s.limit(t, b.Conn.SetReadDeadline) }
+func (b boundConn) SetWriteDeadline(t time.Time) error { return b.s.limit(t, b.Conn.SetWriteDeadline) }
 
 // StartTLS turns the connection into a TLS server connection, as a
 // STARTTLS command does, and returns the negotiated state. Call it from the
@@ -290,7 +327,7 @@ func (s *Session) ReadWithin(d time.Duration) {
 // stream. A protocol that allows STARTTLS must discard them (RFC 3207 says
 // so for SMTP) and should record that they were sent.
 func (s *Session) StartTLS(cfg *tls.Config) (tls.ConnectionState, error) {
-	tc := tls.Server(budgetConn{Conn: s.conn, in: s.in}, cfg)
+	tc := tls.Server(budgetConn{Conn: s.raw, in: s.in}, cfg)
 	if err := tc.Handshake(); err != nil {
 		return tls.ConnectionState{}, err
 	}
@@ -341,7 +378,9 @@ func ReasonFor(err error) string {
 type budgetReader struct {
 	r         io.Reader
 	remaining int64
-	used      int64
+	// used is read for the close record while a library's own goroutine may
+	// still be in Read.
+	used atomic.Int64
 }
 
 // Read never asks the connection for more than the budget allows, so an
@@ -355,7 +394,7 @@ func (b *budgetReader) Read(p []byte) (int, error) {
 	}
 	n, err := b.r.Read(p)
 	b.remaining -= int64(n)
-	b.used += int64(n)
+	b.used.Add(int64(n))
 	return n, err
 }
 

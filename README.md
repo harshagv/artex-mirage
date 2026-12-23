@@ -6,7 +6,7 @@ nothing.
 
 Website: <https://artex-mirage.harshagv.me>
 
-**Status: P0 to P11 done, and Demos 1 to 5 have all run.** Eight emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL and an SMB tripwire on the same fake host), the observation model, a hash-chained
+**Status: P0 to P11 done, and Demos 1 to 5 have all run. P12 (web, cloud and container deception) is under way.** Nine emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire and a Kubernetes API on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -297,6 +297,19 @@ Negotiates as Samba 4.15, records the client's dialects, GUID and
 capabilities, flags SMB1-only (MS17-010-style) sweeps, and refuses every
 session without reading its token. Detection only: no credential capture.
 
+### Adding the Kubernetes API
+
+```bash
+./bin/deceptiond -kubernetes-addr 0.0.0.0:6443 -state-dir ./.state
+```
+
+A one-node Kubernetes 1.28 cluster whose anonymous user is a cluster admin.
+`kubectl` works against it: an attacker can read planted secrets and create
+privileged pods, and is told it worked. No container ever starts, `exec`
+always fails as a real misconfigured cluster's does, and a planted token is
+recognised when it is used. `-kubernetes-deny-anonymous` closes the hole and
+leaves the token as the only way in. See [docs/P12-CLOUD.md](docs/P12-CLOUD.md).
+
 ### Replicating to PostgreSQL
 
 ```bash
@@ -406,6 +419,7 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **Redis (P7e)** | Opt-in. Redis 6.0.16, exposed. The write chains (SSH key, cron, web shell), rogue-master REPLICAOF, MODULE LOAD and Lua escapes are answered as successes and recorded with what they would have done; none is performed. Per-session keyspace |
 | **MySQL (P7f)** | Opt-in. MySQL 8.0.40's login with its auto-generated TLS certificates. The password is obtained by caching_sha2_password's own full-authentication step; scrambles kept when a client stops short; connection attributes name the tool. Denied, or with `-mysql-accept-logins` let in to a canned read-only catalogue; OUTFILE, UDF and LOAD_FILE refused and recorded. Nothing executed |
 | **SMB (P7g)** | Opt-in tripwire. Samba 4.15's negotiation (2.0.2 to 3.1.1, SPNEGO, 3.1.1 contexts), client fingerprint recorded, SMB1-only sweeps flagged, every session refused with its token unread. No credential capture |
+| **Kubernetes (P12a)** | Opt-in. The API server of a kubeadm 1.28.2 cluster, exposed or not. RBAC evaluated; secrets and a signed service account token planted for each installation; what an attacker creates is kept for their address alone and never runs; host escapes, exec, role bindings and token requests recorded |
 | **Auth** | Records every password and public key offered. Public keys are never accepted. Passwords accept on configured credentials or after N failures |
 | **Sessions** | `exec` and `shell`. Shell input is recorded line by line and answered from a fixed table |
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
@@ -598,6 +612,8 @@ internal/emulator/smtppot/ the SMTP emulator
 internal/emulator/redispot/ the Redis emulator
 internal/emulator/mysqlpot/ the MySQL emulator
 internal/emulator/smbpot/  the SMB tripwire
+internal/emulator/k8spot/  the Kubernetes API emulator
+internal/kubeapi/          reads a Kubernetes request's verb, resource and namespace
 internal/emulator/potnet/  what every TCP emulator after SSH shares: limits, ids, records
 internal/emulator/persona/ the one fake host every emulator presents
 internal/mcp/              MCP server ARTEX connects to, and its 8 tools
@@ -637,6 +653,7 @@ docs/P5-REMEDIATION.md     the fixes, the traceability, and what was left open
 docs/P6-POSTGRES.md        the PostgreSQL replica, its defences, and its limits
 docs/P7-SERVICES.md        the services after SSH, sub-phase by sub-phase
 docs/P11-TEAM-AGENTS.md    the LLM team agents, and what bounds them
+docs/P12-CLOUD.md          Kubernetes, and the other cloud and container decoys
 ```
 
 ## Licence

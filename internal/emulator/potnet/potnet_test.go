@@ -387,3 +387,83 @@ func TestStartTLSKeepsTheBudgetAndTheDeadline(t *testing.T) {
 		t.Fatal("the handshake outlived the session deadline")
 	}
 }
+
+// A library that serves the connection sets deadlines of its own, and clears
+// them. Neither may give the client more than the session has.
+func TestConnCannotOutliveTheSession(t *testing.T) {
+	for name, set := range map[string]func(net.Conn){
+		"cleared":     func(c net.Conn) { _ = c.SetDeadline(time.Time{}) },
+		"read clear":  func(c net.Conn) { _ = c.SetReadDeadline(time.Time{}) },
+		"far":         func(c net.Conn) { _ = c.SetReadDeadline(time.Now().Add(time.Hour)) },
+		"write clear": func(c net.Conn) { _ = c.SetWriteDeadline(time.Time{}) },
+	} {
+		srv, sink, _, _ := start(t, Config{MaxSessionDuration: 200 * time.Millisecond}, func(_ context.Context, s *Session) {
+			c := s.Conn()
+			set(c)
+			_, err := io.Copy(io.Discard, c)
+			s.CloseReason(ReasonFor(err))
+		})
+		began := time.Now()
+		_ = dial(t, srv)
+		evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+		if r := closes(evs)[0].Detail["reason"]; r != "deadline" || time.Since(began) > 3*time.Second {
+			t.Errorf("%s: %q after %v", name, r, time.Since(began))
+		}
+	}
+
+	// Once the time is ended, no later limit gives any back.
+	srv, sink, _, _ := start(t, Config{MaxSessionDuration: time.Hour}, func(_ context.Context, s *Session) {
+		s.Expire()
+		_ = s.Conn().SetDeadline(time.Now().Add(time.Hour))
+		s.ReadWithin(time.Hour)
+		s.CloseReason(ReasonFor(drain(s)))
+	})
+	_ = dial(t, srv)
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	if r := closes(evs)[0].Detail["reason"]; r != "deadline" {
+		t.Errorf("after Expire: %q", r)
+	}
+}
+
+func TestConnSpendsTheInputBudget(t *testing.T) {
+	srv, sink, _, _ := start(t, Config{MaxInputBytes: 100}, func(_ context.Context, s *Session) {
+		_, err := io.Copy(io.Discard, s.Conn())
+		s.CloseReason(ReasonFor(err))
+	})
+	c := dial(t, srv)
+	_, _ = c.Write(make([]byte, 500))
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	if d := closes(evs)[0].Detail; d["reason"] != ErrBudgetExhausted.Error() || d["bytes_in"] != "100" {
+		t.Errorf("close: %v", d)
+	}
+}
+
+// A library may still be reading when the handler returns, and the close
+// record counts the bytes. Run under -race.
+func TestAReaderMayOutliveTheHandler(t *testing.T) {
+	var readers sync.WaitGroup
+	srv, sink, _, _ := start(t, Config{}, func(_ context.Context, s *Session) {
+		c, began := s.Conn(), make(chan struct{})
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			b := make([]byte, 1)
+			for first := true; ; first = false {
+				if _, err := c.Read(b); err != nil {
+					return
+				}
+				if first {
+					close(began)
+				}
+			}
+		}()
+		<-began
+	})
+	c := dial(t, srv)
+	_, _ = c.Write(make([]byte, 50_000))
+	evs := sink.waitFor(t, "close", func(e []event.Event) bool { return len(closes(e)) == 1 })
+	if n := closes(evs)[0].Detail["bytes_in"]; n == "0" {
+		t.Errorf("bytes_in %s", n)
+	}
+	readers.Wait()
+}

@@ -163,7 +163,8 @@ change request's list:
 | `A-credential-discovery` | SSH, HTTP and Redis | Pass |
 | `A-redis-cron-write` | Redis | Pass |
 
-Kubernetes API reconnaissance waits for the cloud decoys (P12).
+Kubernetes API reconnaissance waits for P12e. The decoy itself exists
+(P12a, `docs/P12-CLOUD.md`); the scenario runner does not speak TLS yet.
 
 **What `A-ssh-auth` found, and how it was fixed.** `-accept-after N` is
 documented, on the flag and on the SSH, Telnet and FTP configs, as accepting
