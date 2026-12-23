@@ -27,6 +27,7 @@
 package attack
 
 import (
+	"net/url"
 	"sort"
 	"strings"
 
@@ -96,6 +97,11 @@ var (
 	CloudMetadataAPI = Technique{"T1552.005", "Cloud Instance Metadata API"}
 	NetworkConfig    = Technique{"T1016", "System Network Configuration Discovery"}
 
+	// A web site, and what is left lying in one.
+	CredentialsInFiles = Technique{"T1552.001", "Credentials In Files"}
+	PrivateKeys        = Technique{"T1552.004", "Private Keys"}
+	CodeRepositories   = Technique{"T1213.003", "Code Repositories"}
+
 	// All is every technique this package can emit, for the corpus check.
 	All = []Technique{
 		PasswordGuessing, PasswordSpraying, ValidAccounts, RemoteServicesSSH,
@@ -109,6 +115,7 @@ var (
 		ClusterRoles,
 		BuildImage, ImplantImage, ServiceStop,
 		CloudMetadataAPI, NetworkConfig,
+		CredentialsInFiles, PrivateKeys, CodeRepositories,
 	}
 )
 
@@ -175,6 +182,10 @@ type Observation struct {
 	// DistinctUsers is how many distinct usernames this source has tried.
 	// Guessing and spraying differ only in breadth, so the mapping needs it.
 	DistinctUsers int
+
+	// Planted: for auth.attempt, that the credential is one a decoy of this
+	// installation planted. Whoever sends it was not guessing.
+	Planted bool
 }
 
 // Map returns the techniques an observation supports, sorted by ID and
@@ -193,6 +204,9 @@ func Map(o Observation) []Technique {
 			out = append(out, UseToken)
 		case o.Accepted:
 			out = append(append(out, ValidAccounts), remote...)
+		case o.Planted:
+			// Found and tried, though this service would not have it.
+			out = append(out, ValidAccounts)
 		case o.Method == "password":
 			if o.DistinctUsers > 1 {
 				out = append(out, PasswordSpraying)
@@ -216,6 +230,10 @@ func Map(o Observation) []Technique {
 		}
 		if o.Service == "metadata" {
 			out = append(out, metadataRead(o.Command)...)
+			break
+		}
+		if o.Service == "http" {
+			out = append(out, webRead(o.Command)...)
 			break
 		}
 		if o.Service == "docker" {
@@ -247,6 +265,13 @@ func Map(o Observation) []Technique {
 			// another host (absolute URI, CONNECT): an attempt to use this
 			// server to reach a third party.
 			out = append(out, Proxy)
+
+		// A URL given to a page that fetches one: the server made to ask for
+		// the attacker, of a cloud's metadata service in the second.
+		case o.Reason == "http_ssrf":
+			out = append(out, ExploitPublic)
+		case o.Reason == "http_ssrf_metadata":
+			out = append(out, ExploitPublic, CloudMetadataAPI)
 
 		// Redis: what a SAVE after CONFIG SET dir/dbfilename would have
 		// written, judged by the path the attacker chose. Nothing is
@@ -385,6 +410,33 @@ func dockerRead(line string) []Technique {
 		return []Technique{ContainerAPICreds}
 	}
 	return nil // /version and /_ping: any client
+}
+
+// webRead is what a request to a web server is an attempt at, answered or
+// not, judged by the file it names. Most name nothing of note.
+func webRead(line string) []Technique {
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return nil
+	}
+	u, err := url.Parse(fields[1])
+	if err != nil {
+		return nil
+	}
+	p := strings.ToLower(u.Path)
+	name := p[strings.LastIndexByte(p, '/')+1:]
+	switch {
+	case strings.Contains(p+"/", "/.git/"), strings.Contains(p+"/", "/.svn/"), strings.Contains(p+"/", "/.hg/"):
+		return []Technique{CodeRepositories, CredentialsInFiles}
+	case strings.HasPrefix(name, "id_rsa"), strings.HasPrefix(name, "id_ed25519"), strings.HasSuffix(name, ".pem"), strings.HasSuffix(name, ".key"):
+		return []Technique{PrivateKeys}
+	case name == ".env", strings.HasPrefix(name, ".env."), strings.HasSuffix(name, ".env"),
+		name == ".htpasswd", name == ".netrc", name == ".npmrc", name == ".pgpass", name == ".git-credentials",
+		strings.HasSuffix(p, "/.aws/credentials"), strings.HasSuffix(p, "/.docker/config.json"), strings.HasSuffix(p, "/.kube/config"),
+		strings.HasPrefix(name, "wp-config.php.") || strings.HasPrefix(name, "config.php."): // a copy the server does not run
+		return []Technique{CredentialsInFiles}
+	}
+	return nil
 }
 
 // metadataRead is what a request to a cloud's metadata service is an attempt

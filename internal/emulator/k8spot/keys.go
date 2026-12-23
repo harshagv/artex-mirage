@@ -250,6 +250,25 @@ func (id *Identity) password(label string) string {
 	return string(out)
 }
 
+// Planted are the credentials in this cluster's secrets, by the name they are
+// recorded under.
+func (id *Identity) Planted() (map[string]string, error) {
+	token, err := id.deployerToken()
+	return map[string]string{
+		"kubernetes/billing-db":        id.password("billing-db"),
+		"kubernetes/registry":          id.password("registry"),
+		"kubernetes/ci-deployer-token": token,
+	}, err
+}
+
+// deployerToken is the planted service account token, the same each time.
+func (id *Identity) deployerToken() (string, error) {
+	return id.sign(claims{
+		Issuer: "kubernetes/serviceaccount", Namespace: "prod", SecretName: deployerSecret, Account: deployer,
+		AccountUID: id.uid("serviceaccounts/prod/" + deployer), Subject: deployerUser,
+	})
+}
+
 // suffix is the random end of a generated name, in Kubernetes' alphabet.
 func suffix(b []byte, n int) string {
 	const letters = "bcdfghjklmnpqrstvwxz2456789"

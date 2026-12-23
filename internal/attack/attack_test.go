@@ -557,6 +557,55 @@ func TestCloudMetadata(t *testing.T) {
 	}
 }
 
+func TestWeb(t *testing.T) {
+	ids := func(o Observation) string { o.Service = "http"; return strings.Join(IDs(Map(o)), " ") }
+	for line, want := range map[string]string{
+		"GET / HTTP/1.1": "", "GET /login.php HTTP/1.1": "", "GET /environment HTTP/1.1": "", "GET /config.php HTTP/1.1": "", "": "", "GET": "", "GET %zz": "", "cat /etc/shadow": "",
+		"GET /.env HTTP/1.1":                     "T1552.001",
+		"GET /api/.env.production?x=1 HTTP/1.1":  "T1552.001",
+		"GET /%2eenv HTTP/1.1":                   "T1552.001",
+		"GET /prod.env HTTP/1.1":                 "T1552.001",
+		"GET /wp-config.php.bak HTTP/1.1":        "T1552.001",
+		"GET /config.php.old HTTP/1.1":           "T1552.001",
+		"GET /.aws/credentials HTTP/1.1":         "T1552.001",
+		"GET /root/.docker/config.json HTTP/1.1": "T1552.001",
+		"GET /.kube/config HTTP/1.1":             "T1552.001",
+		"HEAD /.htpasswd HTTP/1.1":               "T1552.001",
+		"GET /.git HTTP/1.1":                     "T1213.003 T1552.001",
+		"GET /app/.git/objects/0a/1b HTTP/1.1":   "T1213.003 T1552.001",
+		"GET http://x/.svn/entries HTTP/1.1":     "T1213.003 T1552.001",
+		"GET /.hg/ HTTP/1.1":                     "T1213.003 T1552.001",
+		"GET /.gitignore HTTP/1.1":               "",
+		"GET /id_rsa HTTP/1.1":                   "T1552.004",
+		"GET /.ssh/id_ed25519 HTTP/1.1":          "T1552.004",
+		"GET /server.key HTTP/1.1":               "T1552.004",
+		"GET /cert.pem HTTP/1.1":                 "T1552.004",
+	} {
+		if got := ids(Observation{Kind: event.KindSessionInput, Command: line}); got != want {
+			t.Errorf("%s: %q, want %q", line, got, want)
+		}
+	}
+	for reason, want := range map[string]string{"http_ssrf": "T1190", "http_ssrf_metadata": "T1190 T1552.005", "http_proxy_request": "T1090"} {
+		if got := ids(Observation{Kind: event.KindRequestDenied, Reason: reason}); got != want {
+			t.Errorf("%s: %q, want %q", reason, got, want)
+		}
+	}
+}
+
+// Whoever sends a planted password read it somewhere. That is not guessing.
+func TestAPlantedCredentialIsNotAGuess(t *testing.T) {
+	for _, users := range []int{1, 5} {
+		o := Observation{Kind: event.KindAuthAttempt, Service: "smtp", Method: "password", DistinctUsers: users, Planted: true}
+		if got := strings.Join(IDs(Map(o)), " "); got != "T1078.003" {
+			t.Errorf("%d users: %q", users, got)
+		}
+	}
+	o := Observation{Kind: event.KindAuthAttempt, Service: "kubernetes", Method: "token", Planted: true}
+	if got := strings.Join(IDs(Map(o)), " "); got != "T1550.001" {
+		t.Errorf("a token: %q", got)
+	}
+}
+
 func TestDocker(t *testing.T) {
 	const d = "docker"
 	ids := func(o Observation) string { o.Service = d; return strings.Join(IDs(Map(o)), " ") }

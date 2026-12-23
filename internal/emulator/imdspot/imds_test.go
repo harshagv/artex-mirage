@@ -462,6 +462,21 @@ func TestWhatIsRecorded(t *testing.T) {
 	}
 }
 
+// What another decoy shows of the service is what the service says.
+func TestReadForAnotherDecoy(t *testing.T) {
+	g := start(t, Config{})
+	status, body, about := g.e.Read("/latest/meta-data/iam/security-credentials/" + roleName)
+	if status != 200 || body != g.get("/latest/"+credentialsPath) || about["asks_for"] != "credentials" || !strings.Contains(body, about["access_key_id"]) || about["access_key_id"] == "" {
+		t.Errorf("%d %q %v", status, body, about)
+	}
+	if status, body, _ := g.e.Read("/nope"); status != 404 || !strings.Contains(body, "404 - Not Found") {
+		t.Errorf("%d %q", status, body)
+	}
+	if status, body, _ := start(t, Config{RequireToken: true}).e.Read("/latest/user-data"); status != 401 || strings.Contains(body, "#!") {
+		t.Errorf("without a session token: %d", status)
+	}
+}
+
 func TestOneRequestToAConnection(t *testing.T) {
 	g := start(t, Config{})
 	one := "GET /latest/meta-data/mac HTTP/1.1\r\nHost: x\r\n\r\n"

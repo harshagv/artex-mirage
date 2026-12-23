@@ -324,6 +324,22 @@ dropped. Each line typed is recorded. A client that needs a newer API (Docker
 29's does) refuses it, as it refuses any Docker 24; set
 `DOCKER_API_VERSION=1.43` to try it.
 
+### Adding the web bait
+
+```bash
+./bin/deceptiond -http-addr 0.0.0.0:8080 -http-bait -state-dir ./.state
+```
+
+A small billing site in place of Apache's default page, with the mistakes
+scanners look for: `/.env`, a git repository at `/.git/` that tools can
+rebuild, and a login. The passwords in them open the site, and the SSH, Telnet,
+FTP and MySQL emulators if those run. Behind the login is a page that fetches a
+URL, which shows the metadata emulator's keys to whoever asks for them. Nothing
+is fetched. See [docs/P12-CLOUD.md](docs/P12-CLOUD.md).
+
+**Planted credentials are recognised wherever they are used**: a record that
+holds one says which, in its `planted` field, on any service.
+
 ### Adding the cloud metadata service
 
 ```bash
@@ -449,6 +465,8 @@ This environment sets `GO111MODULE=off` globally. The `Makefile` pins it to
 | **Kubernetes (P12a)** | Opt-in. The API server of a kubeadm 1.28.2 cluster, exposed or not. RBAC evaluated; secrets and a signed service account token planted for each installation; what an attacker creates is kept for their address alone and never runs; host escapes, exec, role bindings and token requests recorded |
 | **Docker (P12b)** | Opt-in. Docker Engine 24.0.7's API on a plaintext port. Containers, images, exec, attach, builds, copies, networks and volumes are answered as done and exist only as records, for the attacker's address alone. Host escapes, commands, typed lines, pulls and uploads recorded; planted passwords in the containers' environment; registry logins kept only as a hash. Nothing runs or is fetched |
 | **Cloud metadata (P12c)** | Opt-in. Amazon EC2's instance metadata service, with or without session tokens (IMDSv1 and v2). Role keys that rotate, an identity document and a boot script with planted passwords, all generated for each installation. Records what each request was after, on which cloud, and which key it was given. Never listens on a real service's address; requests for a proxy are recorded and never passed on |
+| **Web bait (P12d)** | Opt-in, with the HTTP emulator. A billing site with an exposed settings file, a whole git repository whose history holds a removed password, a login, and a page open to SSRF. Its PHP is text and never runs; a URL given to it is recorded and never fetched; a cloud metadata URL, however it is written, gets the metadata emulator's answer |
+| **Planted credentials (P12d)** | Every record is checked for the credentials that the web, Kubernetes, Docker and metadata decoys plant, also as a hash or a MySQL scramble, and names the ones it holds. Using one is Valid Accounts, not guessing |
 | **Auth** | Records every password and public key offered. Public keys are never accepted. Passwords accept on configured credentials or after N failures |
 | **Sessions** | `exec` and `shell`. Shell input is recorded line by line and answered from a fixed table |
 | **Refused** | Non-`session` channels (no port forwarding, ever) and `subsystem` requests such as `sftp` |
@@ -645,6 +663,8 @@ internal/emulator/k8spot/  the Kubernetes API emulator
 internal/emulator/dockerpot/ the Docker Engine API emulator
 internal/emulator/imdspot/ the cloud metadata emulator
 internal/emulator/netweb/  bounded net/http serving, for the Kubernetes, Docker and metadata emulators
+internal/emulator/webbait/ the billing site the HTTP emulator can serve
+internal/planted/          recognises the planted credentials in what is recorded
 internal/emulator/seed/    the per-installation key that ids and planted credentials derive from
 internal/cloudmeta/        reads which cloud a metadata request is for, and what it asks for
 internal/kubeapi/          reads a Kubernetes request's verb, resource and namespace

@@ -37,6 +37,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/emulator/smtppot"
 	"github.com/harshagv/artex-mirage/internal/emulator/sshpot"
 	"github.com/harshagv/artex-mirage/internal/emulator/telnetpot"
+	"github.com/harshagv/artex-mirage/internal/emulator/webbait"
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/finding"
@@ -73,6 +74,7 @@ func run() error {
 		ftpAddr     = flag.String("ftp-addr", "", "listen address for the FTP emulator (empty disables it), e.g. 0.0.0.0:2121")
 		ftpPasvAddr = flag.String("ftp-pasv-address", "", "IPv4 address FTP's PASV advertises, when clients reach the honeypot on a different address than it listens on")
 		httpAddr    = flag.String("http-addr", "", "listen address for the HTTP emulator (empty disables it), e.g. 0.0.0.0:8080")
+		httpBait    = flag.Bool("http-bait", false, "the HTTP emulator serves a small billing site with a settings file, a git repository and a login left exposed (by default, Ubuntu's default page); its planted passwords are generated once, kept in -state-dir, and let their holder in to the site, SSH, Telnet, FTP and MySQL emulators that run")
 		smtpAddr    = flag.String("smtp-addr", "", "listen address for the SMTP emulator (empty disables it), e.g. 0.0.0.0:2525")
 		smtpNoTLS   = flag.Bool("smtp-no-starttls", false, "do not offer STARTTLS (by default it is offered with a self-signed certificate kept in -state-dir, as Ubuntu's Postfix does)")
 		redisAddr   = flag.String("redis-addr", "", "listen address for the Redis emulator (empty disables it), e.g. 0.0.0.0:6379")
@@ -194,13 +196,24 @@ func run() error {
 		return err
 	}
 
+	// What the decoys plant, one recognises when it is used on another.
+	if *httpBait && *httpAddr == "" {
+		return errors.New("-http-bait needs -http-addr")
+	}
+	bait, err := loadBait(*stateDir, *hostname, baited{Web: *httpBait, Kubernetes: *k8sAddr != "", Docker: *dockerAddr != "", Metadata: *imdsAddr != ""})
+	if err != nil {
+		return err
+	}
+	sink := bait.book.Watch(sinkAdapter{store})
+	accepted = bait.systemLogins(accepted)
+
 	pot, err := sshpot.New(sshpot.Config{
 		Addr:              *sshAddr,
 		HostKeyPath:       filepath.Join(*stateDir, "ssh_host_ed25519_key"),
 		Hostname:          *hostname,
 		AcceptAfter:       *acceptAfter,
 		AcceptCredentials: accepted,
-		Sink:              sinkAdapter{store},
+		Sink:              sink,
 		Logger:            logger,
 	})
 	if err != nil {
@@ -220,7 +233,7 @@ func run() error {
 			Hostname:          *hostname,
 			AcceptAfter:       *acceptAfter,
 			AcceptCredentials: accepted,
-			Sink:              sinkAdapter{store},
+			Sink:              sink,
 			Logger:            logger,
 		})
 		if err != nil {
@@ -241,7 +254,7 @@ func run() error {
 			PasvAddress:       *ftpPasvAddr,
 			PasvMinPort:       lo,
 			PasvMaxPort:       hi,
-			Sink:              sinkAdapter{store},
+			Sink:              sink,
 			Logger:            logger,
 		})
 		if err != nil {
@@ -251,11 +264,41 @@ func run() error {
 	} else if *ftpPasvAddr != "" || *ftpPasvPort != "" {
 		return errors.New("-ftp-pasv-address and -ftp-pasv-ports need -ftp-addr")
 	}
+	var imds *imdspot.Emulator
+	if *imdsAddr != "" {
+		if imds, err = imdspot.New(imdspot.Config{
+			Addr:         *imdsAddr,
+			Hostname:     *hostname,
+			Identity:     bait.metadata,
+			RequireToken: *imdsToken,
+			Sink:         sink,
+			Logger:       logger,
+		}); err != nil {
+			return err
+		}
+		emulators = append(emulators, imds)
+	} else if *imdsToken {
+		return errors.New("-metadata-require-token needs -metadata-addr")
+	}
 	if *httpAddr != "" {
+		var site httppot.Site
+		if *httpBait {
+			c := webbait.Config{Hostname: *hostname, Identity: bait.web, Ports: webbait.Ports{
+				SSH: portOf(*sshAddr), MySQL: portOf(*mysqlAddr), SMTP: portOf(*smtpAddr), Redis: portOf(*redisAddr),
+				Docker: portOf(*dockerAddr), Kubernetes: portOf(*k8sAddr), Metadata: portOf(*imdsAddr),
+			}}
+			if imds != nil {
+				c.Metadata = imds.Read
+			}
+			if site, err = webbait.New(c); err != nil {
+				return err
+			}
+		}
 		web, err := httppot.New(httppot.Config{
 			Addr:     *httpAddr,
 			Hostname: *hostname,
-			Sink:     sinkAdapter{store},
+			Site:     site,
+			Sink:     sink,
 			Logger:   logger,
 		})
 		if err != nil {
@@ -275,7 +318,7 @@ func run() error {
 			Addr:     *smtpAddr,
 			Hostname: *hostname,
 			TLS:      tlsCfg,
-			Sink:     sinkAdapter{store},
+			Sink:     sink,
 			Logger:   logger,
 		})
 		if err != nil {
@@ -289,7 +332,7 @@ func run() error {
 		kv, err := redispot.New(redispot.Config{
 			Addr:            *redisAddr,
 			RequirePassword: *redisAuth,
-			Sink:            sinkAdapter{store},
+			Sink:            sink,
 			Logger:          logger,
 		})
 		if err != nil {
@@ -305,12 +348,13 @@ func run() error {
 			return fmt.Errorf("mysql keys: %w", err)
 		}
 		db, err := mysqlpot.New(mysqlpot.Config{
-			Addr:         *mysqlAddr,
-			Keys:         keys,
-			AcceptLogins: *mysqlAccept,
-			Hostname:     *hostname,
-			Sink:         sinkAdapter{store},
-			Logger:       logger,
+			Addr:              *mysqlAddr,
+			Keys:              keys,
+			AcceptLogins:      *mysqlAccept,
+			AcceptCredentials: bait.databaseLogins(),
+			Hostname:          *hostname,
+			Sink:              sink,
+			Logger:            logger,
 		})
 		if err != nil {
 			return err
@@ -327,7 +371,7 @@ func run() error {
 		share, err := smbpot.New(smbpot.Config{
 			Addr:       *smbAddr,
 			ServerGUID: guid,
-			Sink:       sinkAdapter{store},
+			Sink:       sink,
 			Logger:     logger,
 		})
 		if err != nil {
@@ -336,16 +380,12 @@ func run() error {
 		emulators = append(emulators, share)
 	}
 	if *k8sAddr != "" {
-		identity, err := k8spot.LoadOrCreateIdentity(filepath.Join(*stateDir, "kubernetes-identity.pem"), *hostname)
-		if err != nil {
-			return fmt.Errorf("kubernetes identity: %w", err)
-		}
 		api, err := k8spot.New(k8spot.Config{
 			Addr:          *k8sAddr,
 			Hostname:      *hostname,
-			Identity:      identity,
+			Identity:      bait.kubernetes,
 			DenyAnonymous: *k8sDeny,
-			Sink:          sinkAdapter{store},
+			Sink:          sink,
 			Logger:        logger,
 		})
 		if err != nil {
@@ -356,15 +396,11 @@ func run() error {
 		return errors.New("-kubernetes-deny-anonymous needs -kubernetes-addr")
 	}
 	if *dockerAddr != "" {
-		identity, err := dockerpot.LoadOrCreateIdentity(filepath.Join(*stateDir, "docker-identity.json"))
-		if err != nil {
-			return fmt.Errorf("docker identity: %w", err)
-		}
 		engine, err := dockerpot.New(dockerpot.Config{
 			Addr:     *dockerAddr,
 			Hostname: *hostname,
-			Identity: identity,
-			Sink:     sinkAdapter{store},
+			Identity: bait.docker,
+			Sink:     sink,
 			Logger:   logger,
 		})
 		if err != nil {
@@ -372,27 +408,6 @@ func run() error {
 		}
 		emulators = append(emulators, engine)
 	}
-	if *imdsAddr != "" {
-		identity, err := imdspot.LoadOrCreateIdentity(filepath.Join(*stateDir, "metadata-identity.json"))
-		if err != nil {
-			return fmt.Errorf("metadata identity: %w", err)
-		}
-		imds, err := imdspot.New(imdspot.Config{
-			Addr:         *imdsAddr,
-			Hostname:     *hostname,
-			Identity:     identity,
-			RequireToken: *imdsToken,
-			Sink:         sinkAdapter{store},
-			Logger:       logger,
-		})
-		if err != nil {
-			return err
-		}
-		emulators = append(emulators, imds)
-	} else if *imdsToken {
-		return errors.New("-metadata-require-token needs -metadata-addr")
-	}
-
 	// Built before anything listens, so a misconfigured MCP server is a
 	// startup failure rather than a surprise once traffic is arriving.
 	// Which listeners run, and with which tokens, is settled before anything

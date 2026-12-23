@@ -9,7 +9,7 @@ leak their credentials. The owner approved the plan on 2026-12-23.
 | **P12a** | A Kubernetes API server | **done** |
 | **P12b** | A Docker Engine API left open | **done** |
 | **P12c** | A cloud metadata service | **done** |
-| P12d | Web decoys whose credentials the other services recognise | planned |
+| **P12d** | Web decoys whose credentials the other services recognise | **done** |
 | P12e | Scenarios, correlation, the lab, and the website | planned |
 
 The rules are P7's. Every service is off unless given a listen address,
@@ -54,8 +54,7 @@ Three secrets in the `prod` namespace, generated once and kept in
 
 The token is a real RS256 token. When it comes back, from anywhere, the
 signature proves it was read from this installation, and the record says
-`issued_here`. The other two are not yet recognised by the other emulators.
-That is P12d.
+`issued_here`. All three are recognised on any service: see P12d.
 
 ### What happens to what an attacker creates
 
@@ -189,7 +188,7 @@ shows them:
 | `billing-reports` | An SMTP password |
 | `ci-runner` | A GitLab runner token; the container also has the engine's socket |
 
-They are not yet recognised by the other emulators. That is P12d.
+They are recognised on any service: see P12d.
 
 ### What happens to what an attacker creates
 
@@ -295,8 +294,8 @@ address, on the addresses of real services that are not link-local (EC2's and
 Google's over IPv6, Alibaba's, Azure's host), and on a host name. The research
 harness's refusal to connect to 169.254.169.254 is unchanged.
 
-So an attacker finds it as an open port, or by a hint that a decoy gives them.
-No decoy gives one yet: that is for P12d.
+So an attacker finds it as an open port, from the web bait's settings file, or
+through the web bait's SSRF (P12d).
 
 ### The hole
 
@@ -317,8 +316,8 @@ Everything derives from a seed made once and kept in
 | `user-data` | A boot script with a registry password and a MySQL backup password |
 
 The keys are made up and open nothing. The account number inside a key id is
-the one in the ARNs, since there are tools that read it. The passwords are not
-yet recognised by the other emulators. That is P12d.
+the one in the ARNs, since there are tools that read it. The passwords are
+recognised on any service: see P12d.
 
 ### What is recorded
 
@@ -384,3 +383,113 @@ A request that takes it for a proxy is answered from here. Nothing is dialled.
   words a malformed request is a guess.
 - The persona's kernel is Ubuntu's generic one, where an EC2 image has an
   `-aws` one.
+
+## P12d: the web bait, and planted credentials recognised
+
+```bash
+./bin/deceptiond -http-addr 0.0.0.0:8080 -http-bait -state-dir ./.state
+```
+
+With `-http-bait`, the HTTP emulator serves a small PHP billing site in place of
+Ubuntu's default page. Without it, nothing about that emulator changes.
+
+### The holes
+
+| Path | What it is |
+|---|---|
+| `/.env` | The settings file. It also names the other emulators that run, with their ports |
+| `/.git/` | The repository the site was deployed from, listed by Apache. Every object is there, so `git` and the tools that rebuild one work |
+| `/login.php` | A login, which the password in `/.env` opens |
+| `/webhook.php` | Behind the login: a page that fetches any URL (SSRF) |
+
+One path runs through all of them: read `/.env`, log in, have the page fetch
+`http://169.254.169.254/...`, and leave with the metadata emulator's keys. The
+source in the repository shows the way.
+
+**No URL is fetched, and none is resolved.** The metadata address, in any
+spelling that `curl` takes (`2852039166`, `0xa9fea9fe`, `::ffff:a9fe:a9fe`), is
+answered from the metadata emulator's memory if that runs. The ports of the
+other emulators, asked for on the host itself, answer as `curl` would find
+them. Everything else gives `curl`'s error for a host that cannot be reached.
+
+### What is planted
+
+Generated once and kept in `-state-dir/web-identity.json` (0600):
+
+| Recorded as | Where | What it opens |
+|---|---|---|
+| `web/env-admin` | `/.env` | The site's login |
+| `web/env-database` | `/.env` | MySQL, as `billing_web` |
+| `web/env-sftp` | `/.env` | SSH, Telnet and FTP, as `deploy` |
+| `web/env-smtp` | `/.env` | Nothing: SMTP refuses every login |
+| `web/git-config` | `/.git/config` | Nothing here: a token for a git server that does not exist |
+| `web/git-history` | The first commit, removed by the second | Nothing: it is an old password |
+
+### Recognised everywhere
+
+`internal/planted` stands between the emulators and the evidence log. It looks
+in every record for the credentials that this process plants: these six, three
+from Kubernetes, three from Docker and two from the metadata service. A record
+that holds one says so in `planted`, by the names above, so it shows where the
+attacker had been. It finds a credential inside a command or a header, as the
+hash that some services keep in its place, and as the scramble MySQL sends.
+
+- **MySQL lets in** `billing_web`, and `billing` and `backup` with the
+  passwords that Kubernetes and the metadata service plant, whenever those
+  emulators run. Every other login is still denied, unless
+  `-mysql-accept-logins`.
+- **SSH, Telnet and FTP let in** `deploy`. An entry in `-accept-creds` for that
+  user takes its place.
+
+### What is recorded
+
+Each request as before, and `gave`: the planted credentials in what was sent
+back. A login to the site is an `auth.attempt` with the scheme `http-form`.
+
+| What | ATT&CK |
+|---|---|
+| Asking any web server for `.env`, `.htpasswd`, `.aws/credentials`, a backup of `wp-config.php` and the like | T1552.001 Credentials In Files |
+| Asking for `.git`, `.svn` or `.hg` | T1213.003 Code Repositories, T1552.001 |
+| Asking for a private key by its usual names | T1552.004 Private Keys |
+| `http_ssrf`: a URL given to the page | T1190 Exploit Public-Facing Application |
+| `http_ssrf_metadata`: one that names the metadata service | T1190, T1552.005 Cloud Instance Metadata API |
+| A planted password tried, let in or not | T1078.003 Local Accounts, not T1110 |
+
+The first three are judged by the name asked for, with or without the bait.
+
+### Decisions
+
+- **The repository is made, not stored.** Its objects, history and index are
+  built in memory at the start. Its hashes differ on every installation, since
+  its passwords do.
+- **Sessions are not kept.** A session id has PHP's form and carries its own
+  end under a MAC.
+- **The PHP is true to the pages.** Whoever reads the source finds nothing in
+  it that the site does otherwise.
+- The planted settings name the database that the MySQL emulator has.
+
+### Verified
+
+- **Tests over real TCP** under `-race`. One rebuilds the repository from the
+  listings alone and checks every object against its hash.
+- **`git` 2.39.5** on a repository rebuilt that way: `fsck --full --strict`
+  is clean, and `log`, `log -S` and `status` work.
+- **`FuzzAnswer`** sends arbitrary visits. It is in `make fuzz`.
+- **Planted bugs.** 63 were tried, and all are caught: nine of them by tests
+  added after they first survived. Those also led to a corrected `curl` error
+  and a stricter password check in the MySQL emulator.
+- **Driven with `curl` and `ssh`** against the built binary, from `/.env` to the
+  metadata service's keys and a shell as `deploy`.
+
+### Not verified, and known differences
+
+- **Realism against a real Apache and PHP: not measured.** The pages were
+  written from their documentation and source.
+- The other emulators' ports in `/.env` are those they listen on. If a firewall
+  or a container publishes others, the file is wrong.
+- The icons in a directory listing answer 404, its columns do not sort, and the
+  site does not answer range or conditional requests.
+- Only the first KiB of a form is read.
+- A credential is not recognised if it was encoded, cut short or changed before
+  it was sent. One planted by an emulator that no longer runs is not either.
+- The invoices are few and never change.

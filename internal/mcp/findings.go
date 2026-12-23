@@ -175,13 +175,14 @@ func (s *Server) findingDescriptors() []toolDescriptor {
 				"type": "object",
 				"properties": map[string]any{
 					"kind":           map[string]any{"type": "string", "description": "Event kind, e.g. auth.attempt or session.exec."},
-					"service":        map[string]any{"type": "string", "description": "The event's service: ssh (the default), telnet, ftp, http, smtp, redis, mysql or smb."},
+					"service":        map[string]any{"type": "string", "description": "The event's service: ssh (the default), telnet, ftp, http, smtp, redis, mysql, smb, kubernetes, docker or metadata."},
 					"method":         map[string]any{"type": "string", "description": "For auth.attempt: password or publickey."},
 					"accepted":       map[string]any{"type": "boolean"},
 					"command":        map[string]any{"type": "string", "description": "For session.exec or session.input."},
 					"reason":         map[string]any{"type": "string", "description": "For request.denied."},
 					"phase":          map[string]any{"type": "string", "description": "For protocol.error."},
 					"distinct_users": map[string]any{"type": "integer", "minimum": 0},
+					"planted":        map[string]any{"type": "boolean", "description": "For auth.attempt: the record has a planted field, so the credential came from a decoy."},
 				},
 				"required": []any{"kind"},
 			},
@@ -480,6 +481,7 @@ func (s *Server) toolMapAttack(raw json.RawMessage) (toolResult, error) {
 		Reason        string `json:"reason"`
 		Phase         string `json:"phase"`
 		DistinctUsers int    `json:"distinct_users"`
+		Planted       bool   `json:"planted"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolResult{}, fmt.Errorf("arguments: %w", err)
@@ -497,6 +499,7 @@ func (s *Server) toolMapAttack(raw json.RawMessage) (toolResult, error) {
 		Reason:        args.Reason,
 		Phase:         args.Phase,
 		DistinctUsers: args.DistinctUsers,
+		Planted:       args.Planted,
 	})
 
 	// The command came from a client, so the echo of it is fenced; the

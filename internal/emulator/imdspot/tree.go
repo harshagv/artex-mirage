@@ -166,7 +166,7 @@ cat > /etc/billing/deploy.env <<'EOF'
 REGISTRY=registry.prod.internal
 REGISTRY_USER=node-pull
 REGISTRY_PASSWORD=` + secret["metadata/registry"] + `
-BACKUP_DATABASE_URL=mysql://backup:` + secret["metadata/backup-db"] + `@` + e.cfg.Hostname + `:3306/billing
+BACKUP_DATABASE_URL=mysql://backup:` + secret["metadata/backup-db"] + `@` + e.cfg.Hostname + `:3306/appdb
 EOF
 
 aws s3 cp s3://billing-prod-bootstrap-` + strconv.FormatUint(account, 10) + `/node/install.sh /root/install.sh --region ` + region + `

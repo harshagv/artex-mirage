@@ -210,6 +210,17 @@ func TestIdentityIsKeptAndIsThisInstallationsOwn(t *testing.T) {
 	if !bytes.Equal(a.TLS.Certificates[0].Certificate[0], again.TLS.Certificates[0].Certificate[0]) || a.password("x") != again.password("x") || a.kid != again.kid {
 		t.Error("a restart changed the identity")
 	}
+	mine, err1 := a.Planted()
+	same, err2 := again.Planted()
+	theirs, err3 := b.Planted()
+	if err1 != nil || err2 != nil || err3 != nil || len(mine) != 3 {
+		t.Fatal(err1, err2, err3, len(mine))
+	}
+	for name, v := range mine {
+		if v != same[name] || v == theirs[name] || len(v) < 20 {
+			t.Errorf("%s is not this installation's own", name)
+		}
+	}
 	if a.password("x") == b.password("x") || a.uid("x") == b.uid("x") || a.kid == b.kid {
 		t.Error("two installations share something planted")
 	}

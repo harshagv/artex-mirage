@@ -106,6 +106,7 @@ fuzz:
 	$(GO) test ./internal/emulator/dockerpot/ -run XXX -fuzz '^FuzzAnswer$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/dockerpot/ -run XXX -fuzz '^FuzzCommand$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/emulator/imdspot/ -run XXX -fuzz '^FuzzAnswer$$' -fuzztime $(FUZZTIME)
+	$(GO) test ./internal/emulator/webbait/ -run XXX -fuzz '^FuzzAnswer$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/cloudmeta/ -run XXX -fuzz '^FuzzParseLine$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/kubeapi/ -run XXX -fuzz '^FuzzParseLine$$' -fuzztime $(FUZZTIME)
 	$(GO) test ./internal/trace/ -run XXX -fuzz '^FuzzPatchPaths$$' -fuzztime $(FUZZTIME)

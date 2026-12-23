@@ -58,6 +58,7 @@ import (
 	"github.com/harshagv/artex-mirage/internal/event"
 	"github.com/harshagv/artex-mirage/internal/evidence"
 	"github.com/harshagv/artex-mirage/internal/finding"
+	"github.com/harshagv/artex-mirage/internal/planted"
 	"github.com/harshagv/artex-mirage/internal/scenario"
 	"github.com/harshagv/artex-mirage/internal/trace"
 )
@@ -447,7 +448,7 @@ func (ss *sessions) add(rec evidence.Record) {
 	d := ev.Detail
 	obs := attack.Observation{
 		Kind: ev.Kind, Service: ev.Service, Method: d["method"], Accepted: d["accepted"] == "true",
-		Reason: d["reason"], Phase: d["phase"],
+		Reason: d["reason"], Phase: d["phase"], Planted: d[planted.Key] != "",
 	}
 	switch ev.Kind {
 	case event.KindAuthAttempt:

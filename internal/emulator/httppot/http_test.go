@@ -406,6 +406,66 @@ func TestNothingIsEverForwarded(t *testing.T) {
 	}
 }
 
+type testSite struct{ got Visit }
+
+func (s *testSite) Answer(v Visit) *Page {
+	s.got = v
+	switch v.Path {
+	case "/moved":
+		return &Page{Status: 301, Location: "http://" + v.Host + "/moved/"}
+	case "/no":
+		return &Page{Status: 405}
+	case "/own":
+		return &Page{Status: 404, Own: true, Body: "mine", Type: "text/plain"}
+	case "/file":
+		return &Page{Status: 200, Body: "data", Header: []string{"X-A: b"}, Gave: "a/b", Records: []Record{{event.KindAuthAttempt, map[string]string{"user": strings.Repeat("u", 5000)}}}}
+	}
+	return nil
+}
+
+// A site answers for its pages. The rest stays Apache's.
+func TestASite(t *testing.T) {
+	site := &testSite{}
+	e, sink := start(t, Config{Site: site})
+	ask := func(req string) (*http.Response, string) {
+		rc := dial(t, e)
+		rc.send(req)
+		return rc.resp(strings.Fields(req)[0])
+	}
+	for _, c := range []struct {
+		path   string
+		status int
+		body   string
+	}{
+		{"/", 404, "was not found on this server"}, {"/index.html", 404, "was not found"}, {"/other", 404, "was not found"}, {"/server-status", 403, "permission"},
+		{"/moved?x", 301, `href="http://h&lt;:81/moved/"`}, {"/no", 405, "GET is not allowed"}, {"/own", 404, "mine"}, {"/file", 200, "data"},
+	} {
+		r, body := ask("GET " + c.path + " HTTP/1.1\r\nHost: h<:81\r\nConnection: close\r\n\r\n")
+		if r.StatusCode != c.status || !strings.Contains(body, c.body) {
+			t.Errorf("%s: %d %q", c.path, r.StatusCode, body)
+		}
+		if _, typed := r.Header["Content-Type"]; typed != (c.path != "/file") || r.Header.Get("Vary") != "" || (r.Header.Get("Allow") != "") != (c.status == 405) {
+			t.Errorf("%s: %v", c.path, r.Header)
+		}
+	}
+	if a := sink.kind(event.KindAuthAttempt); len(a) != 1 || len(a[0].Detail["user"]) != recordValue {
+		t.Errorf("the site's record: %v", a)
+	}
+	in := sink.kind(event.KindSessionInput)
+	if d := in[len(in)-1].Detail; d["gave"] != "a/b" || d["status"] != "200" {
+		t.Errorf("record: %v", d)
+	}
+	ask("POST /a%2eb/?q HTTP/1.1\r\nHost: h:81\r\nCookie: c=d\r\nContent-Type: t\r\nContent-Length: 2\r\n\r\nxy")
+	_, port, _ := net.SplitHostPort(e.Addr().String())
+	if want := (Visit{Method: "POST", Path: "/a.b", Dir: true, Cookie: "c=d", ContentType: "t", Body: "xy", Host: "h:81", HostName: "h", Port: port}); site.got != want {
+		t.Errorf("the site is told %+v", site.got)
+	}
+	ask("GET /a HTTP/1.0\r\n\r\n")
+	if site.got.Host != "srv-prod-01" || site.got.Dir {
+		t.Errorf("without a Host: %+v", site.got)
+	}
+}
+
 func TestKeepAliveLimits(t *testing.T) {
 	e, sink := start(t, Config{MaxKeepAliveRequests: 2, KeepAliveTimeout: 200 * time.Millisecond})
 	c := dial(t, e)

@@ -74,8 +74,51 @@ type Config struct {
 	MaxInputBytes int64
 	MaxConcurrent int
 
+	// Site, if set, is served in place of Ubuntu's default page.
+	Site Site
+
 	Sink   event.Sink
 	Logger *slog.Logger
+}
+
+// Site is a web site's content. The parsing, the limits, the records and
+// Apache's own answers stay this package's.
+type Site interface {
+	// Answer returns the page for a request, or nil if the site has none.
+	Answer(Visit) *Page
+}
+
+// Visit is what a site is told of a request.
+type Visit struct {
+	Method string
+	Path   string // decoded and cleaned, from "/", with no slash at its end
+	Dir    bool   // the request had one
+	Cookie string
+	// ContentType and Body are of what was sent; Body is its first KiB.
+	ContentType, Body string
+	// Host is as the client gave it, HostName is without its port, and Port
+	// is the one it reached.
+	Host, HostName, Port string
+}
+
+// Page is a site's answer.
+type Page struct {
+	Status   int
+	Header   []string // whole lines, after Server
+	Location string   // for Apache's own redirect
+	Type     string   // of Body; none is sent if it is empty
+	Body     string
+	// Own is false for an error or a redirect whose page Apache writes.
+	Own          bool
+	Compressible bool   // Apache then varies on Accept-Encoding
+	Gave         string // the planted credentials in it, for the record
+	Records      []Record
+}
+
+// Record is one more thing to note of a request, after the request itself.
+type Record struct {
+	Kind   event.Kind
+	Detail map[string]string
 }
 
 func (c Config) withDefaults() Config {
@@ -470,9 +513,10 @@ func (e *Emulator) handle(ctx context.Context, s *potnet.Session) {
 
 // serve answers one well-formed request and records it.
 func (e *Emulator) serve(s *potnet.Session, req *request, port string, n int, last bool) (bool, error) {
-	status, body, extra := e.route(req, port)
+	a := e.route(req, port)
+	status, body := a.Status, a.Body
 	proxy := req.method == "CONNECT" || hasScheme(req.target)
-	e.record(s, req, status, proxy)
+	e.record(s, req, a, proxy)
 
 	if req.version == "" { // HTTP/0.9: the body, nothing else, then close
 		_, err := io.WriteString(s, body)
@@ -485,11 +529,11 @@ func (e *Emulator) serve(s *potnet.Session, req *request, port string, n int, la
 	fmt.Fprintf(&h, "HTTP/1.1 %d %s\r\n", status, statusText(status))
 	fmt.Fprintf(&h, "Date: %s\r\n", time.Now().UTC().Format("Mon, 02 Jan 2006 15:04:05 GMT"))
 	fmt.Fprintf(&h, "Server: %s\r\n", ServerHeader)
-	for _, x := range extra {
+	for _, x := range a.Header {
 		h.WriteString(x + "\r\n")
 	}
 	fmt.Fprintf(&h, "Content-Length: %d\r\n", len(body))
-	if status == 200 {
+	if a.Compressible {
 		h.WriteString("Vary: Accept-Encoding\r\n")
 	}
 	if keep {
@@ -498,11 +542,10 @@ func (e *Emulator) serve(s *potnet.Session, req *request, port string, n int, la
 	} else {
 		h.WriteString("Connection: close\r\n")
 	}
-	if status == 200 {
-		h.WriteString("Content-Type: text/html\r\n\r\n")
-	} else {
-		h.WriteString("Content-Type: text/html; charset=iso-8859-1\r\n\r\n")
+	if a.Type != "" {
+		h.WriteString("Content-Type: " + a.Type + "\r\n")
 	}
+	h.WriteString("\r\n")
 	if req.method != "HEAD" {
 		h.WriteString(body)
 	}
@@ -535,10 +578,13 @@ func (e *Emulator) refuse(s *potnet.Session, req *request, b *badRequest, port s
 	_, _ = io.WriteString(s, resp)
 }
 
-func (e *Emulator) record(s *potnet.Session, req *request, status int, proxy bool) {
+func (e *Emulator) record(s *potnet.Session, req *request, a *Page, proxy bool) {
 	detail := map[string]string{
 		"line": req.line, "method": req.method, "target": req.target,
-		"status": strconv.Itoa(status),
+		"status": strconv.Itoa(a.Status),
+	}
+	if a.Gave != "" {
+		detail["gave"] = a.Gave
 	}
 	if req.version != "" {
 		detail["version"] = req.version
@@ -578,6 +624,12 @@ func (e *Emulator) record(s *potnet.Session, req *request, status int, proxy boo
 			s.Record(event.KindAuthAttempt, d)
 		}
 	}
+	for _, r := range a.Records {
+		for k, v := range r.Detail {
+			r.Detail[k] = clip(v, recordValue)
+		}
+		s.Record(r.Kind, r.Detail)
+	}
 	if proxy {
 		s.Record(event.KindRequestDenied, map[string]string{
 			"reason": "http_proxy_request", "method": req.method, "target": clip(req.target, recordValue),
@@ -606,18 +658,20 @@ var knownMethods = map[string]bool{
 
 const allow = "Allow: GET,POST,OPTIONS,HEAD"
 
-// route decides the status and body for a well-formed request: the default
-// site, and nothing else. Nothing a request says reaches a file or a host.
-func (e *Emulator) route(req *request, port string) (int, string, []string) {
+// route decides the answer to a well-formed request: the configured site or
+// the default one, and nothing else. Nothing a request says reaches a file or
+// a host.
+func (e *Emulator) route(req *request, port string) *Page {
 	host := e.hostFor(req)
-	page := func(status int) (int, string, []string) {
-		return status, errorPage(status, req.method, host, port), nil
+	page := func(status int, header ...string) *Page {
+		return &Page{Status: status, Header: header, Type: errorType, Body: errorPage(status, req.method, host, port)}
 	}
+	empty := &Page{Status: 200, Header: []string{allow}, Type: "text/html", Compressible: true}
 	if !knownMethods[req.method] {
 		return page(501)
 	}
 	if req.method == "CONNECT" {
-		return 405, errorPage(405, req.method, host, port), []string{allow}
+		return page(405, allow)
 	}
 	target := req.target
 	if hasScheme(target) {
@@ -632,7 +686,7 @@ func (e *Emulator) route(req *request, port string) (int, string, []string) {
 	}
 	if target == "*" {
 		if req.method == "OPTIONS" {
-			return 200, "", []string{allow}
+			return empty
 		}
 		return page(400)
 	}
@@ -643,32 +697,65 @@ func (e *Emulator) route(req *request, port string) (int, string, []string) {
 	if status != 0 {
 		return page(status)
 	}
+	if e.cfg.Site != nil {
+		v := Visit{Method: req.method, Path: p, Dir: strings.HasSuffix(pathOf(target), "/"), Body: string(req.bodyPrefix), HostName: host, Port: port}
+		v.Cookie, _ = req.get("Cookie")
+		v.ContentType, _ = req.get("Content-Type")
+		if v.Host, _ = req.get("Host"); v.Host == "" {
+			v.Host = host
+		}
+		a := e.cfg.Site.Answer(v)
+		switch {
+		case a == nil:
+			if p == "/" || p == "/index.html" {
+				return page(404)
+			}
+		case a.Location != "":
+			a.Header = append(a.Header, "Location: "+a.Location)
+			a.Type, a.Body = errorType, movedPage(a.Location, host, port)
+			return a
+		case a.Status >= 400 && !a.Own:
+			if a.Status == 405 {
+				a.Header = append(a.Header, allow)
+			}
+			a.Type, a.Body = errorType, errorPage(a.Status, req.method, host, port)
+			return a
+		default:
+			return a
+		}
+	}
 	switch p {
 	case "/", "/index.html":
 		switch req.method {
 		case "GET", "HEAD":
-			return 200, defaultPage, []string{
+			return &Page{Status: 200, Body: defaultPage, Type: "text/html", Compressible: true, Header: []string{
 				"Last-Modified: " + pageModTime.Format("Mon, 02 Jan 2006 15:04:05 GMT"),
 				`ETag: "` + strconv.FormatInt(int64(len(defaultPage)), 16) + "-" + strconv.FormatInt(pageModTime.UnixMicro(), 16) + `"`,
 				"Accept-Ranges: bytes",
-			}
+			}}
 		case "OPTIONS":
-			return 200, "", []string{allow}
+			return empty
 		}
-		return 405, errorPage(405, req.method, host, port), []string{allow}
+		return page(405, allow)
 	case "/server-status", "/server-info":
 		return page(403)
 	}
 	return page(404)
 }
 
+// pathOf is a target without its query.
+func pathOf(target string) string {
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		return target[:i]
+	}
+	return target
+}
+
 // normalise percent-decodes and cleans a path as Apache would: a bad
 // escape is 400, an encoded slash or NUL is 404 (AllowEncodedSlashes Off),
 // and a path that climbs above the root is 400.
 func normalise(target string) (string, int) {
-	if i := strings.IndexAny(target, "?#"); i >= 0 {
-		target = target[:i]
-	}
+	target = pathOf(target)
 	var b strings.Builder
 	for i := 0; i < len(target); i++ {
 		c := target[i]
@@ -721,6 +808,10 @@ func statusText(code int) string {
 	switch code {
 	case 200:
 		return "OK"
+	case 301:
+		return "Moved Permanently"
+	case 302:
+		return "Found"
 	case 400:
 		return "Bad Request"
 	case 403:
@@ -739,6 +830,13 @@ func statusText(code int) string {
 		return "HTTP Version Not Supported"
 	}
 	return "Internal Server Error"
+}
+
+const errorType = "text/html; charset=iso-8859-1"
+
+// movedPage is Apache's document for a redirect of its own.
+func movedPage(to, host, port string) string {
+	return strings.Replace(errorPage(301, "", host, port), "</h1>\n", "</h1>\n<p>The document has moved <a href=\""+html.EscapeString(to)+"\">here</a>.</p>\n", 1)
 }
 
 // errorPage is Apache's error document. Everything taken from the request

@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"path"
 	"slices"
 	"strconv"
@@ -145,6 +146,19 @@ func (e *Emulator) handle(_ context.Context, s *potnet.Session) {
 	c.Serve(func(w http.ResponseWriter, r *http.Request, _ int) { e.serve(c, w, r) })
 }
 
+// Read is what a plain GET of a path is answered, for a decoy that shows it to
+// an attacker who got there by way of another service: the status, the body,
+// and what was asked for, as a record says it. No session token is sent, since
+// what such a decoy stands for cannot send one.
+func (e *Emulator) Read(path string) (status int, body string, about map[string]string) {
+	d := map[string]string{}
+	a := e.answer(&http.Request{Method: http.MethodGet, URL: &url.URL{Path: path}}, e.now(), d)
+	if a.status != 200 {
+		return a.status, errorPage(a.status), d
+	}
+	return a.status, a.body, d
+}
+
 // answer is what a request gets.
 type answer struct {
 	status int
@@ -252,20 +266,7 @@ func (e *Emulator) issue(r *http.Request, now time.Time) answer {
 func (a answer) wire(method string, now, modified time.Time) string {
 	body, kind := a.body, "text/plain"
 	if a.status != 200 {
-		title := strconv.Itoa(a.status) + " - " + http.StatusText(a.status)
-		kind = "text/html"
-		body = `<?xml version="1.0" encoding="iso-8859-1"?>
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
-	"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
- <head>
-  <title>` + title + `</title>
- </head>
- <body>
-  <h1>` + title + `</h1>
- </body>
-</html>
-`
+		kind, body = "text/html", errorPage(a.status)
 	}
 	var h strings.Builder
 	fmt.Fprintf(&h, "HTTP/1.1 %d %s\r\n", a.status, http.StatusText(a.status))
@@ -284,4 +285,20 @@ func (a answer) wire(method string, now, modified time.Time) string {
 		h.WriteString(body)
 	}
 	return h.String()
+}
+
+func errorPage(status int) string {
+	title := strconv.Itoa(status) + " - " + http.StatusText(status)
+	return `<?xml version="1.0" encoding="iso-8859-1"?>
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
+	"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">
+ <head>
+  <title>` + title + `</title>
+ </head>
+ <body>
+  <h1>` + title + `</h1>
+ </body>
+</html>
+`
 }

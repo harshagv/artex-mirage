@@ -313,6 +313,23 @@ func TestGuessingAndSprayingAreJudgedPerActor(t *testing.T) {
 // What a client sent is quoted in the report, never rendered: it cannot
 // make a heading, a link, HTML, a code fence or a new table cell, and a
 // password never appears at all.
+// A planted credential was read somewhere before it was tried.
+func TestAPlantedCredentialIsNotJudgedAGuess(t *testing.T) {
+	f := newFixture(t)
+	for i, d := range []map[string]string{
+		{"method": "password", "user": "a", "password": "x", "accepted": "false"},
+		{"method": "password", "user": "a", "password": "y", "accepted": "false", "planted": "web/env-smtp"},
+	} {
+		f.eventOn(t, "smtp", time.Duration(i)*time.Second, "s"+string(rune('0'+i)), "10.0.0.9:1", event.KindAuthAttempt, d)
+	}
+	r := f.correlate(t, 0)
+	for id, want := range map[string]string{"s0": "T1110.001", "s1": "T1078.003"} {
+		if got := session(r, id).Techniques; len(got) != 1 || got[0].ID != want {
+			t.Errorf("%s: %v, want %s", id, got, want)
+		}
+	}
+}
+
 func TestHostileInputIsQuotedInTheReport(t *testing.T) {
 	f := newFixture(t)
 	hostile := []string{

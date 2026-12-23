@@ -299,10 +299,7 @@ func (b *builder) secrets() error {
 	id := b.c.id
 	b.add("secrets", "prod", "billing-db-credentials", 3*time.Hour+time.Minute, "",
 		`"data":{"DB_HOST":`+js(b64(b.c.hostname))+`,"DB_PASSWORD":`+js(b64(id.password("billing-db")))+`,"DB_USER":`+js(b64("billing"))+`},"type":"Opaque"`)
-	token, err := id.sign(claims{
-		Issuer: "kubernetes/serviceaccount", Namespace: "prod", SecretName: deployerSecret, Account: deployer,
-		AccountUID: id.uid("serviceaccounts/prod/" + deployer), Subject: deployerUser,
-	})
+	token, err := id.deployerToken()
 	if err != nil {
 		return err
 	}

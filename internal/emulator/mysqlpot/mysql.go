@@ -90,6 +90,9 @@ type Config struct {
 	// (see query.go). Nothing is executed. Off by default: every login is
 	// denied.
 	AcceptLogins bool
+	// AcceptCredentials lets these users in the same way with their own
+	// passwords, which are planted elsewhere for an attacker to find.
+	AcceptCredentials map[string]string
 	// Hostname is what @@hostname answers. Default srv-prod-01.
 	Hostname string
 	// MaxQueries bounds the commands of a logged-in session. Default 500.
@@ -108,7 +111,7 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxInputBytes == 0 {
 		c.MaxInputBytes = 64 << 10
-		if c.AcceptLogins {
+		if c.AcceptLogins || len(c.AcceptCredentials) > 0 {
 			c.MaxInputBytes = 1 << 20
 		}
 	}
@@ -598,10 +601,11 @@ func (c *conn) decrypt(a *attempt, ct []byte) {
 	a.password, a.source = pw, "rsa"
 }
 
-// finish ends the login: denied, or, with AcceptLogins, let in to the
+// finish ends the login: denied, or, by AcceptLogins or a planted password, let in to the
 // canned command phase. The attempt is recorded before any query is.
 func (c *conn) finish(a *attempt, withPassword bool) string {
-	if !c.e.cfg.AcceptLogins {
+	planted := a.password != "" && a.password == c.e.cfg.AcceptCredentials[a.user]
+	if !c.e.cfg.AcceptLogins && !planted {
 		return c.deny(a, withPassword)
 	}
 	a.stage, a.accepted = "accepted", true

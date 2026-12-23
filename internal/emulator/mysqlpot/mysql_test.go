@@ -693,6 +693,58 @@ func TestAcceptedLoginAnswersFromTheCatalogue(t *testing.T) {
 	}
 }
 
+// A password planted elsewhere lets in who found it, and nobody else.
+func TestAPlantedPasswordIsLetIn(t *testing.T) {
+	for _, c := range []struct {
+		user, pw string
+		ok       bool
+	}{{"app", "the-planted-one", true}, {"app", "another", false}, {"app", "", false}, {"root", "the-planted-one", false}, {"none", "", false}} {
+		e, sink := start(t, Config{Keys: testKeys(t), AcceptCredentials: map[string]string{"app": "the-planted-one", "none": ""}})
+		if e.cfg.MaxInputBytes != 1<<20 {
+			t.Errorf("%d bytes for one who may log in", e.cfg.MaxInputBytes)
+		}
+		cl := dial(t, e)
+		cl.startTLS(t)
+		var scramble []byte
+		if c.pw != "" {
+			scramble = scrambleSHA2(c.pw, cl.nonce)
+		}
+		cl.write(cl.response(clientCaps, c.user, pluginCachingSHA2, scramble))
+		p := cl.read()
+		if c.pw != "" {
+			cl.write(append([]byte(c.pw), 0))
+			p = cl.read()
+		}
+		if ok := p[0] == 0; ok != c.ok {
+			t.Errorf("%s %q: %v", c.user, c.pw, p)
+		}
+		if c.ok {
+			if got := cl.command(comQuery, "select user()", false); got != "user():app@127.0.0.1" {
+				t.Errorf("logged in as %q", got)
+			}
+		}
+		cl.c.Close()
+		if got := sink.auth(t); got["accepted"] != strconv.FormatBool(c.ok) {
+			t.Errorf("record: %v", got)
+		}
+	}
+}
+
+// A client can say that it has a password and then send an empty one.
+func TestAnEmptyPasswordIsNeverAPlantedOne(t *testing.T) {
+	e, _ := start(t, Config{Keys: testKeys(t), AcceptCredentials: map[string]string{"none": ""}})
+	for _, user := range []string{"none", "unlisted"} {
+		cl := dial(t, e)
+		cl.startTLS(t)
+		cl.write(cl.response(clientCaps, user, pluginCachingSHA2, scrambleSHA2("x", cl.nonce)))
+		cl.read()
+		cl.write([]byte{0})
+		if p := cl.read(); p[0] != 0xff {
+			t.Errorf("%s is let in: %v", user, p)
+		}
+	}
+}
+
 func TestDeprecateEOFClients(t *testing.T) {
 	e, _ := start(t, Config{Keys: testKeys(t), AcceptLogins: true})
 	cl := login(t, e, clientCaps|clientDeprecateEOF)
