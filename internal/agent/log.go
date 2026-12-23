@@ -86,18 +86,23 @@ type Record struct {
 
 // Log is one run's transcript, in a new file of its own.
 type Log struct {
-	f    *os.File
+	f    *chainlog.File
 	seq  uint64
 	prev string
 }
 
 // Create starts a transcript, refusing an existing file.
 func Create(path string) (*Log, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("transcript: %w", err)
 	}
-	return &Log{f: f, prev: chainlog.GenesisHash}, nil
+	lf, err := chainlog.NewFile(f)
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("transcript: %w", err)
+	}
+	return &Log{f: lf, prev: chainlog.GenesisHash}, nil
 }
 
 // Append writes one entry and flushes it to disk.
@@ -124,10 +129,7 @@ func (l *Log) Append(e Entry) error {
 	if len(b) >= maxLine {
 		return fmt.Errorf("transcript: record %d is %d bytes, more than can be read back", seq, len(b))
 	}
-	if _, err := l.f.Write(append(b, '\n')); err != nil {
-		return err
-	}
-	if err := l.f.Sync(); err != nil {
+	if err := l.f.Append(b); err != nil {
 		return err
 	}
 	l.seq, l.prev = seq, h

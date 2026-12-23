@@ -80,7 +80,7 @@ type Record struct {
 // reviewed intention.
 type Store struct {
 	mu       sync.Mutex
-	f        *os.File
+	f        *chainlog.File
 	path     string
 	seq      uint64
 	lastHash string
@@ -108,8 +108,12 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 
-	s := &Store{f: f, path: path, lastHash: chainlog.GenesisHash, state: map[string]*Finding{}}
+	s := &Store{path: path, lastHash: chainlog.GenesisHash, state: map[string]*Finding{}}
 	if err := s.replay(); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if s.f, err = chainlog.NewFile(f); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -317,8 +321,8 @@ func (s *Store) Remediate(id string, by Actor, r Remediation, text string) (Stat
 
 // appendLocked writes one entry and folds it in. The caller holds s.mu.
 //
-// State is folded only after the record is on disk and fsynced, so a write
-// that fails leaves in-memory state matching the log rather than ahead of it.
+// State is folded only after the record is on disk and fsynced, and a write
+// that fails is taken back, so in-memory state always matches the log.
 func (s *Store) appendLocked(e Entry) error {
 	rec := Record{Seq: s.seq + 1, PrevHash: s.lastHash, Entry: sanitiseEntry(e)}
 	hash, err := chainlog.Hash(rec.Seq, rec.PrevHash, rec.Entry)
@@ -331,11 +335,8 @@ func (s *Store) appendLocked(e Entry) error {
 	if err != nil {
 		return fmt.Errorf("marshal record: %w", err)
 	}
-	if _, err := s.f.Write(append(line, '\n')); err != nil {
-		return fmt.Errorf("write record: %w", err)
-	}
-	if err := s.f.Sync(); err != nil {
-		return fmt.Errorf("sync record: %w", err)
+	if err := s.f.Append(line); err != nil {
+		return err
 	}
 
 	// The sanitised entry is folded, not the caller's: in-memory state must

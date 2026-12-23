@@ -212,7 +212,9 @@ under valid-looking links.
 **When the disk fails**, `Append` returns an error and the log goes back to its
 last good record; the next one continues from there. A failed flush takes back
 every record that was waiting for it, and each of their writers gets the error.
-If the file cannot be cut back, nothing more is added to it.
+If the file cannot be cut back, nothing more is added to it. The finding log, run
+logs, agent transcripts and the observer log do the same for each record
+(`internal/chainlog`, `File`).
 
 **The limit, stated rather than hidden:** the chain detects edits, deletions
 and reordering. It does **not** stop an attacker who rewrites the file from the

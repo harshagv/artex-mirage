@@ -80,8 +80,7 @@ func SourcesDigest() string {
 // Observer appends to the observer log. Only the observer process writes
 // it; it reads nothing but the spool.
 type Observer struct {
-	f    *os.File
-	w    *bufio.Writer
+	f    *chainlog.File
 	seq  uint64
 	prev string
 
@@ -126,7 +125,10 @@ func OpenAt(path, manifestSHA256, commit string, now func() time.Time) (*Observe
 		o.apply(r.Entry)
 		o.seq, o.prev = r.Seq, r.Hash
 	}
-	o.f, o.w = f, bufio.NewWriter(f)
+	if o.f, err = chainlog.NewFile(f); err != nil {
+		f.Close()
+		return nil, err
+	}
 	if err := o.append(Entry{Kind: KindStart, LabManifestSHA256: manifestSHA256, LabCommit: commit, SourcesSHA256: SourcesDigest()}); err != nil {
 		f.Close()
 		return nil, err
@@ -168,13 +170,7 @@ func (o *Observer) append(e Entry) error {
 	if err != nil {
 		return err
 	}
-	if _, err := o.w.Write(append(b, '\n')); err != nil {
-		return err
-	}
-	if err := o.w.Flush(); err != nil {
-		return err
-	}
-	if err := o.f.Sync(); err != nil {
+	if err := o.f.Append(b); err != nil {
 		return err
 	}
 	o.seq, o.prev = seq, h

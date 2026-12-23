@@ -244,6 +244,13 @@ failed halfway left half a line, and the next record was added after it. On a
 verified, and the honeypot refused to start again. The log now goes back to its
 last good record; in the same test all 36 saved records verify.
 
+The other four logs had the same fault, reproduced on the same disk. The
+findings log was the worst: 58 findings were reported as saved, and none could be
+read back. The observer's log could not be opened again, a run log ended in half
+a line, and an agent's transcript had two broken lines. All four now write
+through one small type, `chainlog.File`, which puts the log back in the same way.
+Their tests make the kernel refuse the second half of a real write.
+
 ## Mistakes made, and how they were caught
 
 1. **The first reference was one draw.** Its 13 differences turned out to be
