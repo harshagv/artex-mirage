@@ -51,7 +51,7 @@ around it is listed after the diagram.
                         ┌──────────────────────────────┐
                         │  internal/evidence           │
                         │  append-only, hash-chained   │
-                        │  JSONL, fsync per record     │
+                        │  JSONL, fsync before return  │
                         └──────┬────────────────┬──────┘
                                │                │
                                ▼                ▼
@@ -201,11 +201,18 @@ hash = SHA256( seq "\n" prev_hash "\n" json(event) )
 ```
 
 `Detail` is `map[string]string` rather than `map[string]any` so the JSON
-encoding is deterministic, which the hash depends on. Records are `fsync`ed
-individually: a honeypot that buffers evidence loses exactly the records that
-matter when the process is killed, which is a plausible end to an interesting
-session. `Open` refuses to append to a log whose chain is already broken,
-because appending would bury the break under valid-looking links.
+encoding is deterministic, which the hash depends on. `Append` returns only
+once its record is `fsync`ed: a honeypot that buffers evidence loses exactly the
+records that matter when the process is killed, which is a plausible end to an
+interesting session. Records written while a flush runs share the next one, so
+that the wait does not grow with the number of clients. `Open` refuses to append
+to a log whose chain is already broken, because appending would bury the break
+under valid-looking links.
+
+**When the disk fails**, `Append` returns an error and the log goes back to its
+last good record; the next one continues from there. A failed flush takes back
+every record that was waiting for it, and each of their writers gets the error.
+If the file cannot be cut back, nothing more is added to it.
 
 **The limit, stated rather than hidden:** the chain detects edits, deletions
 and reordering. It does **not** stop an attacker who rewrites the file from the

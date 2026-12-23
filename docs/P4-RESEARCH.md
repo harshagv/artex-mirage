@@ -210,17 +210,39 @@ What this leaves:
   record holds one of the 64 connection slots, so in a burst of 240 a few were
   dropped with no greeting. Each drop is recorded. The cap stays: without it a
   flood would fill memory.
-- **The other services still wait for the disk, and it is not fixed.** They
-  record a connection before they greet it. FTP, SMTP and MySQL greeted one
-  client in about 4 ms and each of twelve in about 76 ms. No real server of those
-  was measured beside them. The cause is the evidence log's one flush for each
-  record.
+- **The other services still wait for the disk, about 4 ms.** They record a
+  connection before they greet it. No real server of those was measured beside
+  them, so whether 4 ms stands out is not known. The next section is about what
+  that wait did under load.
 
 This was not filed through the lifecycle: QA reproduces a finding from a probe or
 scenario run, and neither measures time.
 
 The command's tests had used a 200 ms window, and failed on GitHub when the disk
 took longer than that. They now use the command's default, 1.5 s.
+
+## The time to greet: the evidence log flushed each record alone
+
+FTP, SMTP and MySQL record a connection before they greet it. The evidence log
+flushed one record at a time, so clients queued for the disk behind each other,
+across every service. Median time from connecting to the first byte, 120
+connections each, on loopback:
+
+| Clients at once | Service | Before | Now |
+|---|---|---|---|
+| 1 | FTP, SMTP, MySQL | 3.9 ms | 3.8 ms |
+| 12 | FTP | 75.8 ms | 4.5 ms |
+| 12 | SMTP | 75.5 ms | 4.6 ms |
+| 12 | MySQL | 75.6 ms | 4.5 ms |
+
+**Fixed:** records written while a flush runs now share the next flush. A record
+is still on the disk before `Append` returns.
+
+**Found on the way: a full disk broke the evidence log for good.** A write that
+failed halfway left half a line, and the next record was added after it. On a
+64 KB disk that filled up, 35 records were reported as saved, only the first 13
+verified, and the honeypot refused to start again. The log now goes back to its
+last good record; in the same test all 36 saved records verify.
 
 ## Mistakes made, and how they were caught
 

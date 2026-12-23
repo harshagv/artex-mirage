@@ -55,11 +55,38 @@ func chainHash(seq uint64, prevHash string, ev event.Event) (string, error) {
 }
 
 // Store appends records to a file. Safe for concurrent use.
+//
+// Records are written one at a time, under mu, and flushed together: while
+// one flush runs, the records written meanwhile wait for the next, and share
+// it. Every service of the honeypot appends here, and with a flush for each
+// record a client could time how busy the others were
+// (docs/P4-RESEARCH.md).
 type Store struct {
-	mu       sync.Mutex
-	f        *os.File
-	seq      uint64
-	lastHash string
+	// flush is held for one flush at a time. It is taken before mu, never
+	// while holding it, so records can be written while the disk works.
+	flush sync.Mutex
+
+	mu      sync.Mutex
+	f       file
+	written mark   // the last record in the file
+	durable mark   // the last one known to be on the disk
+	undone  uint64 // how often written went back to durable
+	why     error  // why it last did
+	broken  error  // set for good when the file could not be put right
+}
+
+// file is what the store needs of *os.File, opened to append.
+type file interface {
+	io.WriteCloser
+	Sync() error
+	Truncate(size int64) error
+}
+
+// mark is a place in the log: after a record, and at what size of the file.
+type mark struct {
+	seq  uint64
+	hash string
+	size int64
 }
 
 // Open opens or creates the log at path and recovers the chain head by
@@ -76,7 +103,13 @@ func Open(path string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &Store{f: f, seq: seq, lastHash: last}, nil
+		fi, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		at := mark{seq, last, fi.Size()}
+		return &Store{f: f, written: at, durable: at}, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -85,14 +118,10 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{f: f, seq: 0, lastHash: GenesisHash}, nil
+	at := mark{0, GenesisHash, 0}
+	return &Store{f: f, written: at, durable: at}, nil
 }
 
-// Append writes one event and returns the record as stored.
-//
-// The write is flushed with Sync before Append returns. A honeypot that
-// buffers evidence loses exactly the records that matter when the process is
-// killed, which is a plausible end to an interesting session.
 // rawSuffix marks the base64 companion of a detail value whose original bytes
 // could not survive JSON encoding.
 const rawSuffix = "_raw_b64"
@@ -143,43 +172,127 @@ func preserveRawBytes(ev event.Event) event.Event {
 	return ev
 }
 
+// Append writes one event and returns the record as stored.
+//
+// The record is flushed with Sync before Append returns. A honeypot that
+// buffers evidence loses exactly the records that matter when the process is
+// killed, which is a plausible end to an interesting session.
+//
+// An error means the record is not in the log. A disk that is full or fails
+// leaves the log at its last good record, and the next Append continues from
+// there: it must not chain to a record that is not on the disk, or follow
+// half a line, because no later record would then verify.
 func (s *Store) Append(ev event.Event) (Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	rec := Record{Seq: s.seq + 1, PrevHash: s.lastHash, Event: preserveRawBytes(ev)}
-	hash, err := chainHash(rec.Seq, rec.PrevHash, rec.Event)
+	rec, undone, err := s.write(ev)
 	if err != nil {
 		return Record{}, err
+	}
+	if err := s.settle(rec.Seq, undone); err != nil {
+		return Record{}, fmt.Errorf("sync record: %w", err)
+	}
+	return rec, nil
+}
+
+// write puts the next record in the file, not yet flushed. It also returns
+// how often the log had been undone, by which settle knows the record from a
+// later one with the same number.
+func (s *Store) write(ev event.Event) (Record, uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.broken != nil {
+		return Record{}, 0, s.broken
+	}
+
+	rec := Record{Seq: s.written.seq + 1, PrevHash: s.written.hash, Event: preserveRawBytes(ev)}
+	hash, err := chainHash(rec.Seq, rec.PrevHash, rec.Event)
+	if err != nil {
+		return Record{}, 0, err
 	}
 	rec.Hash = hash
 
 	line, err := json.Marshal(rec)
 	if err != nil {
-		return Record{}, fmt.Errorf("marshal record: %w", err)
+		return Record{}, 0, fmt.Errorf("marshal record: %w", err)
 	}
-	if _, err := s.f.Write(append(line, '\n')); err != nil {
-		return Record{}, fmt.Errorf("write record: %w", err)
+	line = append(line, '\n')
+	if _, err := s.f.Write(line); err != nil {
+		// Part of the line may be there. The records before it are whole.
+		s.cut(s.written)
+		return Record{}, 0, fmt.Errorf("write record: %w", err)
 	}
-	if err := s.f.Sync(); err != nil {
-		return Record{}, fmt.Errorf("sync record: %w", err)
-	}
-
-	s.seq = rec.Seq
-	s.lastHash = rec.Hash
-	return rec, nil
+	s.written = mark{rec.Seq, rec.Hash, s.written.size + int64(len(line))}
+	return rec, s.undone, nil
 }
 
-// Head reports the number of records written and the current chain head.
+// settle returns once record seq is on the disk, or is known not to be.
+func (s *Store) settle(seq, undone uint64) error {
+	s.flush.Lock()
+	defer s.flush.Unlock()
+
+	s.mu.Lock()
+	switch {
+	case s.undone != undone:
+		defer s.mu.Unlock()
+		return s.why
+	case s.durable.seq >= seq:
+		s.mu.Unlock()
+		return nil // the last flush took it along
+	}
+	upTo := s.written
+	s.mu.Unlock()
+
+	err := s.f.Sync()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		s.durable = upTo
+		return nil
+	}
+	s.undo(err)
+	return err
+}
+
+// undo takes the log back to its last good record after a failed flush.
+// Nobody can say then which bytes reached the disk, and a second flush may
+// report success without them, so every record since goes, those written
+// during the flush included. The caller holds mu.
+func (s *Store) undo(why error) {
+	s.cut(s.durable)
+	s.undone++
+	s.why = why
+}
+
+// cut takes the file back to a mark. The caller holds mu.
+func (s *Store) cut(to mark) {
+	if err := s.f.Truncate(to.size); err != nil {
+		s.broken = fmt.Errorf("the log could not be taken back to record %d after a failed write, so nothing more is added to it: %w", to.seq, err)
+	}
+	s.written = to
+}
+
+// Head reports the number of records on the disk and the chain head there. A
+// record still being flushed is not counted: a head that is published must
+// not name one that a power cut could take back.
 func (s *Store) Head() (uint64, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.seq, s.lastHash
+	return s.durable.seq, s.durable.hash
 }
 
+// Close flushes the records that still wait for it, and closes the file.
 func (s *Store) Close() error {
+	s.flush.Lock()
+	defer s.flush.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.broken == nil && s.written != s.durable {
+		if err := s.f.Sync(); err != nil {
+			s.undo(err)
+			return errors.Join(fmt.Errorf("sync the last records: %w", err), s.f.Close())
+		}
+		s.durable = s.written
+	}
 	return s.f.Close()
 }
 
