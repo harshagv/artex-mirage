@@ -115,8 +115,13 @@ pre code { background: none; border: 0; padding: 0; font-size: 0.9rem; }
 .arch-notes li { margin: 8px 0; }
 .arch-notes b { color: var(--text); }
 
+/* narrow screens keep the section links: a row of their own, scrolled sideways */
 @media (max-width: 900px) {
-  nav { display: none; }
+  .bar { flex-wrap: wrap; height: auto; gap: 0 16px; padding-top: 10px; }
+  nav { width: 100%; overflow-x: auto; padding: 8px 0 10px; scrollbar-width: none; }
+  nav::-webkit-scrollbar { display: none; }
+  nav a { white-space: nowrap; }
+  section { scroll-margin-top: 92px; }
 }
 
 @media (max-width: 640px) {
@@ -184,8 +189,8 @@ h1 .hl > span { display: block; }
     .phases li,
     tbody tr,
     .docs li,
-    #start pre, #start p,
-    .more {
+    .more, .intro,
+    #labs details {
       animation: rise-in linear both;
       animation-timeline: view();
       animation-range: entry 0% cover 30%;
@@ -321,6 +326,158 @@ nav a:hover::after { transform: scaleX(1); }
   stroke-width: 3;
   filter: drop-shadow(0 0 6px color-mix(in oklab, var(--accent) 60%, transparent));
 }
+
+/* ======================================================================
+   Run it / Use it: steps, commands, the terminal and the trail
+   ====================================================================== */
+.intro { max-width: 46em; margin: 0 0 22px; }
+kbd { font-family: var(--mono); font-size: .8em; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: .05em .4em; background: var(--panel); }
+
+.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; }
+.steps > li { counter-increment: step; position: relative; padding: 0 0 26px 52px; }
+.steps > li::before {
+  content: counter(step);
+  position: absolute; left: 0; top: -3px;
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  border: 1.5px solid var(--accent); border-radius: 50%;
+  background: var(--bg); color: var(--accent);
+  font: 700 .9rem/1 var(--mono);
+  z-index: 1;
+  transition: background .3s ease, color .3s ease;
+}
+.steps > li::after { content: ""; position: absolute; left: 16px; top: 30px; bottom: 4px; width: 1.5px; background: var(--line); }
+.steps > li:last-child::after { display: none; }
+.steps p { margin: 10px 0; }
+.steps pre { margin: 10px 0; }
+
+/* a command block: app.js adds the copy button, so none shows without it */
+.cmd { position: relative; border-left: 3px solid var(--accent); }
+.cmd-wrap { position: relative; }
+.cmd-wrap .cmd { padding-right: 76px; }
+.copy {
+  position: absolute; top: 8px; right: 8px;
+  font: 600 .78rem/1 var(--sans);
+  padding: 7px 10px; min-width: 58px;
+  color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 5px; cursor: pointer;
+  transition: color .2s ease, border-color .2s ease;
+}
+.copy:hover, .copy.done { color: var(--accent); border-color: var(--accent); }
+.copy:focus-visible, summary:focus-visible, .replay:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* on a phone the button gets a row of its own, off the command */
+@media (max-width: 640px) {
+  .cmd-wrap .cmd { padding-top: 46px; padding-right: 18px; }
+  .steps > li { padding-left: 44px; }
+}
+
+/* the terminal: the whole transcript is in the page, app.js only replays it */
+.term { margin: 18px 0 8px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.term figcaption { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 4px 8px 4px 16px; border-bottom: 1px solid var(--line); color: var(--muted); font: .82rem/1 var(--mono); }
+.term pre { margin: 0; border: 0; border-radius: 0; background: none; }
+.term .ln { display: inline; }
+.term .in { color: var(--accent); font-weight: 600; }
+.term b { color: var(--accent); }
+.term .ln.wait { visibility: hidden; }
+.term .ln.typing::after { content: ""; display: inline-block; width: .55em; height: 1.05em; vertical-align: text-bottom; background: var(--accent); }
+.replay { font: 600 .78rem/1 var(--sans); padding: 7px 10px; color: var(--text); background: none; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+.replay:hover { color: var(--accent); border-color: var(--accent); }
+
+/* the trail: steps beside a figure that follows them */
+.trail-fig { margin: 0 0 24px; max-width: 420px; }
+.trail-fig svg { width: 100%; height: auto; display: block; }
+.trail-fig figcaption { color: var(--muted); font-size: .95rem; margin-top: 6px; }
+.trail-fig rect { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; transition: stroke .4s ease, stroke-width .4s ease; }
+.trail-fig text { font-family: var(--sans); font-size: 16px; fill: var(--text); }
+.trail-fig .t { font-weight: 700; font-size: 18px; }
+.trail-fig .s { font-family: var(--mono); font-size: 13px; fill: var(--muted); }
+.trail-fig path { fill: none; stroke-width: 2; }
+.trail-fig .wire { stroke: var(--line); stroke-dasharray: 5 5; transition: stroke .4s ease; }
+.trail-fig .links path { stroke: var(--accent); stroke-width: 2.5; }
+.trail-fig .match { stroke: var(--warn); stroke-dasharray: 5 4; }
+.trail-fig .cross { opacity: 0; }
+.trail-fig .cross path { stroke: var(--bad); stroke-width: 3; }
+.trail-fig .key { transform: translate(190px, 120px); }
+.trail-fig .key circle { fill: var(--warn); }
+.trail-fig .key path { stroke: var(--bg); }
+.trail-fig .node, .trail-fig .block, .trail-fig .links, .trail-fig .match, .trail-fig .key, .trail-fig .cross { transition: opacity .45s ease, transform .9s cubic-bezier(.4,0,.2,1); }
+
+@media (min-width: 860px) {
+  .trail { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; align-items: start; }
+  .trail-fig { grid-column: 2; grid-row: 1; position: sticky; top: 90px; }
+  .trail .steps { grid-column: 1; grid-row: 1; }
+  .trail-fig figcaption { min-height: 4.8em; }
+}
+
+/* states, set by app.js on wide screens only; with no data-step the figure
+   shows the finished trail */
+[data-step] .node, [data-step] .block { opacity: .3; }
+[data-step] .links, [data-step] .match { opacity: 0; }
+[data-step="1"] .n-web, [data-step="1"] .n-ssh { opacity: 1; }
+[data-step="1"] .key { transform: translate(90px, 92px); }
+[data-step="2"] .n-web, [data-step="2"] .n-you, [data-step="2"] .b1 { opacity: 1; }
+[data-step="2"] .key { transform: translate(160px, 158px); }
+[data-step="2"] .w-read { stroke: var(--accent); }
+[data-step="3"] .n-ssh, [data-step="3"] .n-you, [data-step="3"] .block { opacity: 1; }
+[data-step="3"] .key { transform: translate(290px, 92px); }
+[data-step="3"] .w-use { stroke: var(--accent); }
+[data-step="3"] .links { opacity: 1; }
+[data-step="4"] .n-web, [data-step="4"] .n-ssh, [data-step="4"] .block, [data-step="4"] .links, [data-step="4"] .match { opacity: 1; }
+[data-step="4"] .key { transform: translate(290px, 92px); }
+[data-step="4"] .b1 rect, [data-step="4"] .b4 rect { stroke: var(--warn); stroke-width: 3; }
+[data-step="5"] .block { opacity: 1; }
+[data-step="5"] .key { transform: translate(290px, 92px); opacity: .3; }
+[data-step="5"] .cross { opacity: 1; }
+[data-step="5"] .b3 rect, [data-step="5"] .b4 rect { stroke: var(--bad); stroke-width: 2.5; }
+[data-step="5"] .b3 { transform: translateY(8px); }
+.trail .steps > li.on::before { background: var(--accent); color: var(--accent-ink); }
+
+/* ---- the loop, as a strip with a travelling highlight ---------------- */
+.loop { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 0; margin: 22px 0 0; padding: 0; font: .82rem/1 var(--mono); }
+.loop li { position: relative; padding: 9px 8px; margin-right: 18px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); }
+.loop li:not(:last-child)::after { content: "→"; position: absolute; left: calc(100% + 4px); color: var(--muted); }
+.loop li:last-child { margin-right: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .loop li { animation: loop-on 9s ease-in-out infinite; }
+  .loop li:nth-child(2) { animation-delay: 1s; }
+  .loop li:nth-child(3) { animation-delay: 2s; }
+  .loop li:nth-child(4) { animation-delay: 3s; }
+  .loop li:nth-child(5) { animation-delay: 4s; }
+  .loop li:nth-child(6) { animation-delay: 5s; }
+  .loop li:nth-child(7) { animation-delay: 6s; }
+  .loop li:nth-child(8) { animation-delay: 7s; }
+  .loop li:nth-child(9) { animation-delay: 8s; }
+  @keyframes loop-on {
+    0%, 16%, 100% { border-color: var(--line); color: var(--muted); }
+    5%, 9%        { border-color: var(--accent); color: var(--text); }
+  }
+}
+
+/* ---- decoy table and the "go further" panels ------------------------- */
+.scroll { overflow-x: auto; overflow-y: hidden; }
+/* inside a scroll box view() would follow that box and leave rows half faded */
+.decoys tbody tr { animation: none; }
+.decoys { min-width: 760px; }
+.decoys td:first-child { width: 27%; }
+.decoys code { white-space: nowrap; font-size: .8rem; }
+
+#labs details { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 10px; background: var(--bg); interpolate-size: allow-keywords; }
+#labs details[open] { border-color: color-mix(in oklab, var(--accent) 50%, var(--line)); }
+#labs summary { display: flex; align-items: center; gap: 12px; padding: 14px 18px; cursor: pointer; list-style: none; }
+#labs summary::-webkit-details-marker { display: none; }
+#labs summary::before { content: ""; width: 8px; height: 8px; flex: none; border: solid var(--accent); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .25s ease; }
+#labs details[open] > summary::before { transform: rotate(45deg); }
+#labs summary span { margin-left: auto; color: var(--muted); font-size: .88rem; text-align: right; }
+#labs details > :not(summary) { margin-left: 18px; margin-right: 18px; }
+#labs details::details-content { height: 0; overflow: clip; transition: height .3s ease, content-visibility .3s allow-discrete; }
+#labs details[open]::details-content { height: auto; }
+.mini { padding-left: 20px; }
+.mini p { margin: 10px 0; }
+.mini > li::marker { color: var(--accent); font-weight: 700; }
+.fixes dt { font-weight: 700; margin-top: 14px; }
+.fixes dd { margin: 4px 0 0; color: var(--muted); }
+.fixes dd:last-child { padding-bottom: 16px; }
 
 /* ---- 7. Reduced-motion escape hatch (wins over everything above) ---- */
 @media (prefers-reduced-motion: reduce) {

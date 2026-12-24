@@ -4,10 +4,14 @@
  * if this file never runs, the CSS layer still delivers the reveals and
  * micro-interactions, and the content is unchanged.
  *
- * Two enhancements live here:
- *   1. a particle-network field behind the hero (canvas 2D), and
- *   2. a pinned, scroll-stepped walkthrough of the architecture diagram.
- * Both are switched off under prefers-reduced-motion. */
+ * What lives here:
+ *   1. a particle-network field behind the hero (canvas 2D),
+ *   2. a pinned, scroll-stepped walkthrough of the architecture diagram,
+ *   3. a copy button on each command,
+ *   4. a replay of the demo's terminal output, and
+ *   5. the figure that follows the "be the attacker" steps.
+ * Under prefers-reduced-motion 1, 2 and 4 are off, and 5 changes without
+ * moving. */
 (function () {
   "use strict";
 
@@ -208,6 +212,108 @@
     onScroll();
   }
 
+  /* ===================================================================
+     3. Copy buttons on commands
+     =================================================================== */
+  function initCopy() {
+    if (!navigator.clipboard) return;   // absent on plain http: show no button
+    Array.prototype.forEach.call(document.querySelectorAll("pre.cmd"), function (pre) {
+      var wrap = document.createElement("div");
+      wrap.className = "cmd-wrap";
+      pre.parentNode.insertBefore(wrap, pre);
+      wrap.appendChild(pre);
+      var b = document.createElement("button"), t;
+      b.type = "button"; b.className = "copy"; b.textContent = "Copy";
+      b.setAttribute("aria-live", "polite");
+      function say(text, ok) {
+        b.textContent = text; b.classList.toggle("done", ok);
+        clearTimeout(t);
+        t = setTimeout(function () { b.textContent = "Copy"; b.classList.remove("done"); }, 1800);
+      }
+      b.addEventListener("click", function () {
+        navigator.clipboard.writeText(pre.textContent.trim()).then(
+          function () { say("Copied", true); },
+          function () { say("Failed", false); });
+      });
+      wrap.appendChild(b);
+    });
+  }
+
+  /* ===================================================================
+     4. Terminal replay
+     The transcript is already in the page. This hides its lines, keeping
+     their space so nothing shifts, and shows them again one at a time.
+     =================================================================== */
+  function initTerm() {
+    var term = document.querySelector("[data-term]");
+    if (!term || reduce || !("IntersectionObserver" in window)) return;
+    var lines = Array.prototype.slice.call(term.querySelectorAll(".ln"));
+    var cmd = lines[0], text = cmd.textContent, timer = 0;
+
+    function reset() {
+      clearTimeout(timer);
+      cmd.textContent = text;
+      cmd.classList.remove("typing");
+      lines.forEach(function (l) { l.classList.add("wait"); });
+    }
+    function show(i) {
+      if (i >= lines.length) return;
+      lines[i].classList.remove("wait");
+      timer = setTimeout(function () { show(i + 1); }, /^==/.test(lines[i].textContent) ? 420 : 170);
+    }
+    function type(n) {
+      cmd.textContent = text.slice(0, n);
+      if (n < text.length) { timer = setTimeout(function () { type(n + 1); }, 34); return; }
+      timer = setTimeout(function () { cmd.classList.remove("typing"); show(1); }, 380);
+    }
+    function play() { reset(); cmd.classList.remove("wait"); cmd.classList.add("typing"); type(2); }
+
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "replay"; b.textContent = "Replay";
+    b.addEventListener("click", play);
+    term.querySelector("figcaption").appendChild(b);
+
+    reset();
+    var io = new IntersectionObserver(function (es) {
+      if (!es[0].isIntersecting) return;
+      io.disconnect(); play();
+    }, { threshold: 0.35 });
+    io.observe(term);
+  }
+
+  /* ===================================================================
+     5. The trail: the figure shows the step being read
+     Wide screens only, where the figure stays beside the steps. Elsewhere
+     it keeps its finished state and its own caption.
+     =================================================================== */
+  function initTrail() {
+    var trail = document.querySelector("[data-trail]");
+    if (!trail) return;
+    var fig = trail.querySelector(".trail-fig");
+    var cap = trail.querySelector("[data-trail-caption]");
+    var steps = Array.prototype.slice.call(trail.querySelectorAll("[data-trail-steps] > li"));
+    var rest = cap.textContent, cur = 0, ticking = false;
+
+    function set(n) {
+      if (n === cur) return;
+      cur = n;
+      if (n) fig.setAttribute("data-step", n); else fig.removeAttribute("data-step");
+      cap.textContent = n ? steps[n - 1].getAttribute("data-caption") : rest;
+      steps.forEach(function (li, i) { li.classList.toggle("on", i === n - 1); });
+    }
+    function update() {
+      ticking = false;
+      if (window.innerWidth < 860) { set(0); return; }
+      var line = window.innerHeight * 0.45, n = 1;
+      steps.forEach(function (li, i) { if (li.getBoundingClientRect().top <= line) n = i + 1; });
+      set(n);
+    }
+    function ask() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
+    window.addEventListener("scroll", ask, { passive: true });
+    window.addEventListener("resize", ask, { passive: true });
+    update();
+  }
+
   /* ---- tiny utilities ------------------------------------------------ */
   function debounce(fn, ms) {
     var t;
@@ -224,4 +330,7 @@
 
   initHero();
   initArch();
+  initCopy();
+  initTerm();
+  initTrail();
 })();

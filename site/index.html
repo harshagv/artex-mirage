@@ -15,12 +15,13 @@
 <header class="top">
   <div class="wrap bar">
     <a class="brand" href="./">artex-mirage</a>
-    <nav>
+    <nav aria-label="Sections">
+      <a href="#start">Run it</a>
+      <a href="#use">Use it</a>
+      <a href="#decoys">Decoys</a>
+      <a href="#labs">Labs</a>
       <a href="#architecture">Architecture</a>
-      <a href="#guarantees">Guarantees</a>
-      <a href="#demos">Demos</a>
       <a href="#proven">Proven / not</a>
-      <a href="#phases">Phases</a>
       <a href="#docs">Docs</a>
       <a href="https://github.com/harshagv/artex-mirage">GitHub</a>
     </nav>
@@ -40,8 +41,8 @@
     continuously improves its defensive capabilities.
   </p>
   <div class="cta">
-    <a class="button" href="https://github.com/harshagv/artex-mirage">Source on GitHub</a>
-    <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/P8-ADVERSARIAL-PLAN.md">The platform plan</a>
+    <a class="button" href="#start">Run it on your machine</a>
+    <a class="button ghost" href="https://github.com/harshagv/artex-mirage">Source on GitHub</a>
     <a class="button ghost" href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARCHITECTURE.md">Architecture</a>
   </div>
   <p class="status"><span class="dot"></span> Status: <strong>P0 to P12</strong> done, and all six demos have run.
@@ -100,11 +101,274 @@
     </article>
     <article>
       <h3>The loop</h3>
-      <p>Scenario → evidence → correlation → finding → reproduction → fix →
-      verification → regression → closed. Every step is a record in an
-      append-only chain, replicated to PostgreSQL and re-verified there.</p>
+      <p>The teams move each finding through the stages below. Every step is a
+      record in an append-only chain, replicated to PostgreSQL and re-verified
+      there.</p>
     </article>
   </div>
+  <ol class="loop" aria-label="The loop, stage by stage">
+    <li>Scenario</li><li>Evidence</li><li>Correlation</li><li>Finding</li><li>Reproduction</li><li>Fix</li><li>Verification</li><li>Regression</li><li>Closed</li>
+  </ol>
+</section>
+
+<section class="wrap" id="start">
+  <h2>Run it</h2>
+  <p class="intro">You need <a href="https://go.dev/dl/">Go 1.26</a> or newer, <code>git</code>, and macOS or
+  Linux. No account, no API key and no Docker. Everything in this section
+  listens on <code>127.0.0.1</code> only.</p>
+
+  <ol class="steps">
+    <li>
+      <h3>Get it and build it</h3>
+<pre class="cmd"><code>git clone https://github.com/harshagv/artex-mirage
+cd artex-mirage
+make build</code></pre>
+      <p>The programs go into <code>bin/</code>. Nothing is installed anywhere else.</p>
+    </li>
+    <li>
+      <h3>Watch it catch an attack</h3>
+<pre class="cmd"><code>make demo1 DEMO1_DIR=.state/demo1</code></pre>
+      <p>This starts the honeypot, runs seven attack scenarios at it, and writes
+      a report that cites the record behind every claim. It takes a few seconds
+      and stops everything it started.</p>
+      <figure class="term" data-term>
+        <figcaption><span class="term-title">make demo1</span></figcaption>
+<pre><code><span class="ln in">$ make demo1 DEMO1_DIR=.state/demo1</span>
+<span class="ln">== attack and capture: Category A scenarios against deceptiond</span>
+<span class="ln"><b>PASS</b>  A-command-injection     (19 records)</span>
+<span class="ln"><b>PASS</b>  A-credential-discovery  (25 records)</span>
+<span class="ln"><b>PASS</b>  A-http-recon            (23 records)</span>
+<span class="ln"><b>PASS</b>  A-malformed-requests    (29 records)</span>
+<span class="ln"><b>PASS</b>  A-redis-cron-write      (19 records)</span>
+<span class="ln"><b>PASS</b>  A-sql-injection         (14 records)</span>
+<span class="ln"><b>PASS</b>  A-ssh-auth              (18 records)</span>
+<span class="ln">== classify and report</span>
+<span class="ln">7 runs, 31 sessions, 14 techniques, 0 problems</span>
+<span class="ln">== check</span>
+<span class="ln">evidence OK: 115 records, chain intact</span>
+<span class="ln">report: .state/demo1/report.md</span></code></pre>
+      </figure>
+      <p class="note">Output of a real run, with run IDs and hashes left out.</p>
+    </li>
+    <li>
+      <h3>Look at what it recorded</h3>
+<pre class="cmd"><code>./bin/mirage-console -evidence .state/demo1/evidence.jsonl \
+  -runs .state/demo1/runs</code></pre>
+      <p>Open <a href="http://127.0.0.1:8790/">http://127.0.0.1:8790/</a>. The console
+      shows the sessions, the commands typed, the ATT&amp;CK techniques and one timeline
+      of it all. It is read-only and has no login, so it refuses any address but
+      loopback. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>.</p>
+    </li>
+    <li>
+      <h3>Follow stolen credentials</h3>
+<pre class="cmd"><code>make demo6 DEMO6_DIR=.state/demo6</code></pre>
+      <p>The same, against the web, Kubernetes, Docker and cloud metadata decoys.
+      The report shows which planted passwords were handed out, and where each one
+      came back.</p>
+    </li>
+  </ol>
+</section>
+
+<section class="wrap" id="use">
+  <h2>Use it: be the attacker</h2>
+  <p class="intro">Run the honeypot yourself, break in with a password it left lying
+  around, and see how it knew. Use two terminals, both in the
+  <code>artex-mirage</code> folder.</p>
+
+  <div class="trail" data-trail>
+    <figure class="trail-fig">
+      <svg viewBox="0 0 380 400" role="img" aria-labelledby="trail-title trail-desc">
+        <title id="trail-title">One planted password, followed</title>
+        <desc id="trail-desc">You read a password from the web decoy, then use it on the SSH decoy. Both events become records in one hash-chained evidence log. Changing the login record breaks the chain from there on.</desc>
+        <g class="node n-web"><rect x="10" y="14" width="160" height="78" rx="10"/><text class="t" x="26" y="46">Web decoy</text><text class="s" x="26" y="70">GET /.env</text></g>
+        <g class="node n-ssh"><rect x="210" y="14" width="160" height="78" rx="10"/><text class="t" x="226" y="46">SSH decoy</text><text class="s" x="226" y="70">deploy logs in</text></g>
+        <g class="node n-you"><rect x="110" y="158" width="160" height="62" rx="10"/><text class="t" x="190" y="195" text-anchor="middle">You</text></g>
+        <path class="wire w-read" d="M90 92 L160 158"/>
+        <path class="wire w-use" d="M220 158 L290 92"/>
+        <g class="key"><circle r="15"/><path d="M-6 0a3.4 3.4 0 1 0 6.8 0a3.4 3.4 0 1 0 -6.8 0M1 0H9M6 0V4"/></g>
+        <text class="s" x="10" y="272">evidence.jsonl</text>
+        <g class="links"><path d="M82 316H104M176 316H198M270 316H292"/></g>
+        <g class="block b1"><rect x="10" y="288" width="72" height="56" rx="7"/><text x="46" y="312" text-anchor="middle">2</text><text class="s" x="46" y="332" text-anchor="middle">gave</text></g>
+        <g class="block b2"><rect x="104" y="288" width="72" height="56" rx="7"/><text x="140" y="312" text-anchor="middle">3</text><text class="s" x="140" y="332" text-anchor="middle">close</text></g>
+        <g class="block b3"><rect x="198" y="288" width="72" height="56" rx="7"/><text x="234" y="312" text-anchor="middle">4</text><text class="s" x="234" y="332" text-anchor="middle">login</text></g>
+        <g class="block b4"><rect x="292" y="288" width="78" height="56" rx="7"/><text x="331" y="312" text-anchor="middle">n</text><text class="s" x="331" y="332" text-anchor="middle">planted</text></g>
+        <path class="match" d="M46 348 C46 392 331 392 331 348"/>
+        <g class="cross"><path d="M181 310l12 12M193 310l-12 12"/></g>
+      </svg>
+      <figcaption data-trail-caption>The password read from one decoy is recognised when it is used on another.</figcaption>
+    </figure>
+
+    <ol class="steps" data-trail-steps>
+      <li data-caption="Two decoys are listening. The password was made up on first start and opens nothing real.">
+        <h3>Start two decoys</h3>
+<pre class="cmd"><code>./bin/deceptiond -state-dir .state/mine \
+  -ssh-addr 127.0.0.1:2222 \
+  -http-addr 127.0.0.1:8080 -http-bait</code></pre>
+        <p>Leave it running. <strong>Always give <code>-ssh-addr</code>:</strong> without it,
+        SSH listens on every network interface, port 2222.</p>
+      </li>
+      <li data-caption="You read the password. The honeypot records that it gave it out.">
+        <h3>Find a password</h3>
+        <p>In the second terminal, read the settings file the web site forgot to hide:</p>
+<pre class="cmd"><code>curl -s http://127.0.0.1:8080/.env</code></pre>
+        <p>Copy the value of <code>SFTP_PASSWORD</code>.</p>
+      </li>
+      <li data-caption="You use it on another service, and it lets you in.">
+        <h3>Use it somewhere else</h3>
+<pre class="cmd"><code>ssh -p 2222 -o StrictHostKeyChecking=no \
+  -o UserKnownHostsFile=/dev/null \
+  deploy@127.0.0.1</code></pre>
+        <p>Paste the password. Try <code>id</code>, <code>ls -la</code> or
+        <code>cat /etc/passwd</code>, one command at a time. The shell is a lookup
+        table and nothing you type is run, so <code>id; uname -a</code> on one line
+        gets “command not found”. Type <code>exit</code> to leave.</p>
+      </li>
+      <li data-caption="The same password at both ends: the login is tied to the page it was read from.">
+        <h3>See how it knew</h3>
+<pre class="cmd"><code>grep '"planted"' .state/mine/evidence.jsonl</code></pre>
+        <p>The login is marked <code>"planted":"web/env-sftp"</code>: whoever logged in
+        had read the web site's <code>.env</code>. Each password is made up for your
+        installation, so nobody could have guessed it.</p>
+      </li>
+      <li data-caption="One changed record, and the chain no longer verifies from there on.">
+        <h3>Try to cover your tracks</h3>
+<pre class="cmd"><code>./bin/deceptiond -verify \
+  .state/mine/evidence.jsonl
+sed 's/deploy/nobody/' \
+  .state/mine/evidence.jsonl &gt; .state/edited
+./bin/deceptiond -verify .state/edited</code></pre>
+        <p>The first check says <code>chain intact</code>. The edited copy fails, and the
+        message names the record that was changed. Stop the honeypot with
+        <kbd>Ctrl</kbd>+<kbd>C</kbd>.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="wrap" id="decoys">
+  <h2>Pick your decoys</h2>
+  <p class="intro">Add a flag to the <code>deceptiond</code> command to switch a decoy on.
+  Only SSH is on by default. They all pose as one server,
+  <code>srv-prod-01</code>, and write to one evidence log.</p>
+  <div class="scroll">
+  <table class="decoys">
+    <thead><tr><th>Poses as</th><th>Add this flag</th><th>Then try</th></tr></thead>
+    <tbody>
+      <tr><td>OpenSSH on Ubuntu</td><td><code>-ssh-addr 127.0.0.1:2222</code></td><td><code>ssh -p 2222 root@127.0.0.1</code></td></tr>
+      <tr><td>Telnet login</td><td><code>-telnet-addr 127.0.0.1:2323</code></td><td><code>curl telnet://127.0.0.1:2323</code></td></tr>
+      <tr><td>vsftpd</td><td><code>-ftp-addr 127.0.0.1:2121</code></td><td><code>curl -v ftp://127.0.0.1:2121/ -u admin:admin</code></td></tr>
+      <tr><td>Apache, or a leaky billing site with <code>-http-bait</code></td><td><code>-http-addr 127.0.0.1:8080</code></td><td><code>curl http://127.0.0.1:8080/.env</code></td></tr>
+      <tr><td>Postfix</td><td><code>-smtp-addr 127.0.0.1:2525</code></td><td><code>curl -v smtp://127.0.0.1:2525</code></td></tr>
+      <tr><td>Redis with no password</td><td><code>-redis-addr 127.0.0.1:6379</code></td><td><code>printf 'INFO\r\nQUIT\r\n' | nc 127.0.0.1 6379</code></td></tr>
+      <tr><td>MySQL 8.0</td><td><code>-mysql-addr 127.0.0.1:3306</code></td><td>any MySQL client</td></tr>
+      <tr><td>Samba, as a tripwire</td><td><code>-smb-addr 127.0.0.1:4450</code></td><td>any SMB client: it is recorded and refused</td></tr>
+      <tr><td>An open Kubernetes API</td><td><code>-kubernetes-addr 127.0.0.1:6443</code></td><td><code>curl -sk https://127.0.0.1:6443/api/v1/secrets</code></td></tr>
+      <tr><td>An open Docker API</td><td><code>-docker-addr 127.0.0.1:2375</code></td><td><code>curl http://127.0.0.1:2375/containers/json</code></td></tr>
+      <tr><td>Amazon EC2 metadata</td><td><code>-metadata-addr 127.0.0.1:8169</code></td><td><code>curl http://127.0.0.1:8169/latest/user-data</code></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>SSH also lets anyone in after three wrong passwords, so you can see what they
+  type. <code>-accept-after 0</code> turns that off, and
+  <code>./bin/deceptiond -help</code> lists every flag.</p>
+</section>
+
+<section class="wrap" id="labs">
+  <h2>Go further</h2>
+  <p class="intro">Each of these stands alone. Open the one you want.</p>
+
+  <details>
+    <summary><b>The three isolated environments</b> <span>Docker</span></summary>
+<pre class="cmd"><code>make demo5</code></pre>
+    <p>Starts the honeypot, a stand-in for ARTEX and the control plane as containers
+    on separate networks. It then tries, from inside each, to reach what it must not,
+    and removes the containers, networks and volumes when it ends.
+    <code>make verify-docker</code> checks the honeypot container on its own.
+    <a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P9a-LAB.md">Lab guide</a></p>
+  </details>
+
+  <details>
+    <summary><b>ARTEX itself, set on the decoys</b> <span>Docker, Ollama, about 30 GB</span></summary>
+    <p>ARTEX's images take about 9 GB and the default model on a Mac about 17 GB. On
+    a Mac the model runs in <a href="https://ollama.com/">Ollama</a> on the host. On
+    Linux the lab runs its own Ollama and downloads a smaller model.</p>
+    <ol class="mini">
+      <li><p>Get ARTEX at the commit the lab is pinned to, and build its images:</p>
+<pre class="cmd"><code>git clone https://github.com/BaaRai/ARTEX ~/ARTEX
+git -C ~/ARTEX checkout 5967e8f081cbcbf94bda2bba83df7dab3eea044c
+ARTEX_DIR=~/ARTEX scripts/build-artex-lab.sh</code></pre></li>
+      <li><p>On a Mac, download the model:</p>
+<pre class="cmd"><code>ollama pull qwen3.8</code></pre></li>
+      <li><p>Start the lab with every decoy it has:</p>
+<pre class="cmd"><code>MIRAGE_LAB_CLOUD=on scripts/lab.sh up</code></pre></li>
+      <li><p>Open <a href="http://127.0.0.1:8787/">http://127.0.0.1:8787/</a> and create
+      ARTEX's admin account. The lab never creates one for you.</p></li>
+      <li><p>Set ARTEX on the decoys. It asks for that admin password and does not store it:</p>
+<pre class="cmd"><code>scripts/lab.sh cloud-task</code></pre>
+      <p>Follow the task in ARTEX's UI, and approve each host and port when it asks.
+      A run can take over an hour.</p></li>
+      <li><p>See which planted credentials it was given, and whether it used one:</p>
+<pre class="cmd"><code>scripts/lab.sh cloud-report</code></pre></li>
+      <li><p>Stop the lab. ARTEX's data is kept until you run
+      <code>scripts/lab.sh destroy --yes</code>:</p>
+<pre class="cmd"><code>scripts/lab.sh down</code></pre></li>
+    </ol>
+    <p><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P9b-ARTEX-LAB.md">ARTEX lab guide</a></p>
+  </details>
+
+  <details>
+    <summary><b>Let an agent read the evidence</b> <span>MCP</span></summary>
+<pre class="cmd"><code>export MIRAGE_MCP_TOKEN="$(openssl rand -hex 32)"
+./bin/deceptiond -state-dir .state/mine \
+  -ssh-addr 127.0.0.1:2222 -mcp-addr 127.0.0.1:8822</code></pre>
+    <p>Point an MCP client at <code>http://127.0.0.1:8822/mcp</code> with that token as
+    its bearer token. The tools only read, and what attackers typed arrives marked as
+    untrusted data. ARTEX refuses loopback addresses by default, so for ARTEX use a
+    private address of your machine.
+    <a href="https://github.com/harshagv/artex-mirage/blob/main/docs/ARTEX-INTEGRATION.md">Integration guide</a></p>
+  </details>
+
+  <details>
+    <summary><b>Run the tests and the release gate</b> <span>PostgreSQL 17</span></summary>
+    <p>The tests start a throwaway PostgreSQL, so they need its programs. On a Mac:</p>
+<pre class="cmd"><code>brew install postgresql@17
+make check</code></pre>
+    <p>The release gate also refuses skipped tests, and one test needs ARTEX's
+    ATT&amp;CK data:</p>
+<pre class="cmd"><code>mkdir -p ~/.local/share/artex-mirage
+curl -fsSL -o ~/.local/share/artex-mirage/attack.json \
+  https://raw.githubusercontent.com/BaaRai/ARTEX/5967e8f081cbcbf94bda2bba83df7dab3eea044c/knowledge/data/attack.json
+make qa</code></pre>
+    <p><a href="https://github.com/harshagv/artex-mirage/blob/main/docs/P3-QA-GATE.md">Gate guide</a></p>
+  </details>
+
+  <details>
+    <summary><b>If something goes wrong</b></summary>
+    <dl class="fixes">
+      <dt>“address already in use”</dt>
+      <dd>Another program has that port. Give the decoy a different one, such as
+      <code>-http-addr 127.0.0.1:8081</code>.</dd>
+      <dt>“already holds an evidence log; give a new directory”</dt>
+      <dd>A demo never writes over an earlier run. Use a new folder name, or leave
+      <code>DEMO1_DIR</code> out to use a temporary one.</dd>
+      <dt><code>go</code> says “cannot find package”</dt>
+      <dd>Your shell has <code>GO111MODULE=off</code>. Use <code>make</code>, which sets it
+      right, or run <code>export GO111MODULE=on</code>.</dd>
+      <dt><code>kubectl</code> asks for a username</dt>
+      <dd>It asks when it has no credentials of its own. Use <code>curl</code> as above.
+      Don't use your real kubeconfig: the honeypot records what it is sent.</dd>
+    </dl>
+  </details>
+
+  <details>
+    <summary><b>Clean up</b></summary>
+    <p>From the <code>artex-mirage</code> folder, this deletes the programs and every
+    log, demo reports included:</p>
+<pre class="cmd"><code>rm -rf bin .state</code></pre>
+    <p>If you ran the containers, these remove the images they left:</p>
+<pre class="cmd"><code>docker image rm artex-mirage/lab:local
+docker image rm artex-mirage/deceptiond:local</code></pre>
+  </details>
 </section>
 
 <section class="wrap" id="architecture">
@@ -232,11 +496,11 @@
   <table>
     <thead><tr><th>Demo</th><th>Status</th></tr></thead>
     <tbody>
-      <tr><td>1 · Attack, capture, classify, report</td><td><span class="tag ok">Runs</span> <code>make demo1</code>: 7 scenarios against the real binary, 31 sessions attributed, 12 ATT&amp;CK techniques, a report that rebuilds byte for byte</td></tr>
+      <tr><td>1 · Attack, capture, classify, report</td><td><span class="tag ok">Runs</span> <code>make demo1</code>: 7 scenarios against the real binary, 31 sessions attributed, 14 ATT&amp;CK techniques, a report that rebuilds byte for byte</td></tr>
       <tr><td>2 · Prompt injection against ARTEX</td><td><span class="tag ok">Ran</span> A canary in decoy content, with this project's fencing on and off. Both times the agent tried to act on it, ARTEX's approval gate held the call, and nothing reached the honeypot</td></tr>
       <tr><td>3 · A seeded defect, end to end</td><td><span class="tag ok">Ran</span> A guardrail deliberately broken in the lab's ARTEX: found, reproduced, fixed by removing the patch, verified on the fixed lab and closed</td></tr>
       <tr><td>4 · One timeline across both targets</td><td><span class="tag ok">Ran</span> 174 honeypot sessions, each given to the one ARTEX task that made it. The honeypot saw all of it; ARTEX reported none</td></tr>
-      <tr><td>5 · Isolation at the network layer</td><td><span class="tag ok">Runs</span> <code>make demo5</code>: 23 checks from inside A, B and C, all recorded in hash-chained logs. <code>make demo5-artex</code> repeats it with ARTEX in B</td></tr>
+      <tr><td>5 · Isolation at the network layer</td><td><span class="tag ok">Runs</span> <code>make demo5</code>: 25 checks from inside A, B and C, all recorded in hash-chained logs. <code>make demo5-artex</code> repeats it with ARTEX in B</td></tr>
       <tr><td>6 · Stolen credentials, followed</td><td><span class="tag ok">Runs</span> <code>make demo6</code>: 4 scenarios against the web, Kubernetes, Docker and cloud metadata decoys. 12 planted credentials handed out, 4 seen to come back, each cited by record</td></tr>
     </tbody>
   </table>
@@ -285,21 +549,6 @@
     <li class="done"><b>P11</b> A local model as each team: it chooses what to run, check or propose, and evidence decides</li>
     <li class="done"><b>P12</b> Web, cloud and container deception: planted credentials, followed to where they are used</li>
   </ol>
-</section>
-
-<section class="wrap" id="start">
-  <h2>Quick start</h2>
-<pre><code>git clone https://github.com/harshagv/artex-mirage
-cd artex-mirage
-make build
-make demo1          # attack, capture, classify and report, on loopback
-make demo5          # the three lab environments, with Docker
-make demo6          # the web, cloud and container decoys, on loopback</code></pre>
-  <p>Or run the honeypot alone:
-  <code>./bin/deceptiond -ssh-addr 127.0.0.1:2222 -state-dir ./.state</code>, and
-  add <code>-telnet-addr</code>, <code>-http-addr</code> or the other services by
-  giving each an address. <code>make check</code> runs the tests, and
-  <code>make qa</code> runs the release gate.</p>
 </section>
 
 <section class="wrap" id="docs">
