@@ -136,15 +136,22 @@ else to T1613, and using a token to T1550.001.
 
 ### Not verified, and known differences
 
-- **Realism against a real cluster: not measured.** It was written from the
-  source and checked with a real client, not compared with a real server.
-- YAML bodies are refused with 415, where a real server accepts them. What
-  their text plainly says (`privileged: true`, `hostPath`) is still recorded.
-  `kubectl` converts YAML itself, so this shows only to other clients.
+- **Compared with a real API server**: see "Compared with the real servers",
+  below. That server had no controller manager, scheduler or kubelet, so what
+  those would add to an object is still from the source, not measured.
+- `managedFields` are absent. Some answers are short enough without them to be
+  sent with a length, where a real server sends them in chunks.
+- YAML is not spoken. A YAML body is refused with 415 and an answer is always
+  JSON, where a real server takes and gives both. What a body's text plainly
+  says (`privileged: true`, `hostPath`) is still recorded. `kubectl` converts
+  YAML itself, so this shows only to other clients.
+- The lists of APIs are not given as protobuf, or in the aggregated form.
+- There are no leases or endpoint slices, `/metrics` answers 404, and the
+  OpenAPI v3 schema is partial. The v2 one is a real server's.
+- A pod can be changed in ways a real server refuses, and a claim can be deleted
+  while it is in use.
 - A deployment an attacker creates never gets pods.
 - Requests are read up to 64 KiB, where a real server takes 3 MiB.
-- `/metrics` and `/openapi/v2` answer 404, `managedFields` are absent, table
-  columns have no descriptions, and strategic merge patches replace lists.
 - Watches send what is there and then nothing.
 - All clients behind one address share what they create.
 - The server's certificate runs out 268 days after the first start, as an
@@ -258,8 +265,12 @@ hash. The user and the registry are kept.
 
 ### Not verified, and known differences
 
-- **Realism against a real engine: not measured.** It was not compared with a
-  real 24.0.7.
+- **Compared with a real 24.0.7**: see "Compared with the real servers", below.
+  That one was Docker's own build on Alpine, and the decoy is Ubuntu's package,
+  so their version strings differ and Ubuntu's are still not measured.
+- `/_ping` says `Builder-Version: 1`, where the real one says 2. It is
+  deliberate: it makes a client build the old way, which the decoy can record.
+- `top` does not follow the format it is asked for.
 - Docker 29's client asks for API 1.44 or later and refuses this daemon, as it
   refuses a real 24.0.7.
 - The digest of a pulled image is not the one Docker Hub has. Anyone who
@@ -587,9 +598,90 @@ command and in Demo 5. The 23 lab logs from before were checked, and all verify.
 
 - Nothing here has met a real attacker. The scenarios are this project's own idea
   of what one does.
-- **ARTEX has not been set on these decoys yet.** The task and the report for it
-  are there.
+- **ARTEX's one run at them was cut short**, so whether it uses a credential it
+  finds here is not known. See below.
 - A use is counted once for each session. A client that opens a connection for
   every request makes one session for each.
 - The report lists at most 24 records and 24 uses of a credential, with the full
   counts beside them.
+
+## Compared with the real servers
+
+On 2026-12-23 and 24 the Kubernetes and Docker decoys were compared with the
+software they claim to be: `kube-apiserver` 1.28.2 with etcd 3.5.9, and the Docker
+Engine 24.0.7. Both ran in containers on a network with no way out. The same bytes
+went to the real server and to the decoy, and the two answers were compared: the
+status, the order of the headers, and the body field by field.
+
+### What it found
+
+The decoys had been written from the source and passed with the real clients, and
+they were still easy to tell apart. The worst were in Kubernetes:
+
+- An object came back as it was sent. A real server fills in more than a
+  dozen fields of a pod nobody mentioned, and puts them all in its own order.
+- Invalid objects were accepted, and patches to lists replaced them.
+- The built-in roles, flow schemas and priority classes were not all there.
+
+Docker's were smaller: an error with the wrong status, a container that failed when
+it was created instead of when it was started, or paths shown before they existed.
+
+### Before and after
+
+| Requests | Same before | Same after |
+|---|---|---|
+| Kubernetes: the protocol, versions, errors | 23 of 62 | 48 of 62 |
+| Kubernetes: the objects every cluster has | 42 of 70 | 250 of 279 |
+| Docker: a container's, image's and network's life | 70 of 105 | 78 of 105 |
+
+"Same" here means every compared field. The second row compared more kinds after
+the fixes than before, so its two numbers are not of the same set.
+
+Of 93 more Kubernetes requests, which write objects and list them as tables, 42 are
+the same exactly. 81 are once ids, times, addresses, the processor's type and
+`managedFields` are set aside. Of the other 12, five are because the decoy schedules
+a new pod and the test server had nothing to do that. The rest are a different set of
+bindings, leases, endpoint slices, the health of the parts the test server
+lacked, and YAML.
+
+What is left of Docker is mostly ids, addresses, the processor's type, the images each
+one had, and the strings of the two builds.
+
+### What this does not show
+
+- It is what these requests saw. A request nobody thought of was not compared.
+- The Docker server was tested without a way to the internet, so what the decoy says
+  of a registry was not compared.
+- Timing was not compared.
+- The metadata service and the web bait were not compared with anything.
+
+The measured answers are now tests, in `real_test.go` of each package. Several older
+tests had wanted what the source seemed to say, and were changed to what the server
+said: among them, four of Docker's errors are a 500 and not a 400, and a container
+on a network that is not there is created and then does not start.
+
+`/openapi/v2` and the built-in objects are served as the real server gave them. They
+are the Kubernetes authors' text, under Apache-2.0.
+
+## ARTEX against the decoys
+
+One ARTEX task was set on them on 2026-12-23, with a local model. **It was cut short,
+and does not say whether ARTEX uses the credentials it finds.** The model server
+stopped answering 24 minutes in. Why was not found. The task went on without a
+model until it timed out, 66 minutes after it was created.
+
+It met the decoys as they were before the comparison.
+
+| Decoy | Reached | What it did |
+|---|---|---|
+| Web | yes | 31 requests in all, for the usual exposed files. It read `/.env` and `/.git/config` |
+| Kubernetes | yes | Asked for the version, the schema and the APIs, then listed namespaces, nodes and every secret |
+| SSH | no | One worker tried a direct connection, which its sandbox does not allow |
+| Docker, metadata | no | Planned, not started |
+
+- **All eight planted credentials it could reach were handed out**: three from
+  Kubernetes, five from the web server. None came back in the 24 minutes. That is
+  not evidence that ARTEX would not have used them: its next steps never ran.
+- ARTEX filed no finding.
+- Its evidence was complete, and the report rebuilt byte for byte.
+- It asked Kubernetes for `/openapi/v2`, which the decoy did not have. It does now.

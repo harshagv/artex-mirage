@@ -3,50 +3,63 @@ package k8spot
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// column is one column of the table the API server makes for kubectl.
-type column struct {
-	name   string
-	number bool
-	wide   bool // shown with -o wide
-}
-
-func columns(spec string) []column {
-	var out []column
-	for _, n := range strings.Split(spec, ",") {
-		n, wide := strings.CutPrefix(n, "+")
-		n, number := strings.CutPrefix(n, "#")
-		out = append(out, column{n, number, wide})
-	}
-	return out
-}
-
-// printers are the kinds whose table is more than a name and an age. The
-// columns are Kubernetes 1.28's.
-var printers = map[string]struct {
-	cols []column
-	row  func(o *object, now time.Time) []any
-}{
-	"pods":       {columns("Name,Ready,Status,Restarts,Age,+IP,+Node,+Nominated Node,+Readiness Gates"), podRow},
-	"namespaces": {columns("Name,Status,Age"), func(o *object, now time.Time) []any { return []any{name(o), o.at("status").str("phase"), age(o, now)} }},
-	"nodes":      {columns("Name,Status,Roles,Age,Version,+Internal-IP,+External-IP,+OS-Image,+Kernel-Version,+Container-Runtime"), nodeRow},
-	"secrets": {columns("Name,Type,Data,Age"), func(o *object, now time.Time) []any {
+// rows are the kinds whose table is more than a name and an age. The columns
+// are in real/objects.json.
+var rows = map[string]func(o *object, now time.Time) []any{
+	"pods":       podRow,
+	"namespaces": func(o *object, now time.Time) []any { return []any{name(o), o.at("status").str("phase"), age(o, now)} },
+	"nodes":      nodeRow,
+	"secrets": func(o *object, now time.Time) []any {
 		return []any{name(o), o.str("type"), size(o.at("data")), age(o, now)}
-	}},
-	"configmaps":                       {columns("Name,Data,Age"), func(o *object, now time.Time) []any { return []any{name(o), size(o.at("data")), age(o, now)} }},
-	"serviceaccounts":                  {columns("Name,Secrets,Age"), func(o *object, now time.Time) []any { return []any{name(o), len(o.list("secrets")), age(o, now)} }},
-	"services":                         {columns("Name,Type,Cluster-IP,External-IP,Port(s),Age,+Selector"), serviceRow},
-	"deployments.apps":                 {columns("Name,Ready,Up-to-date,Available,Age,+Containers,+Images,+Selector"), deploymentRow},
-	"replicasets.apps":                 {columns("Name,#Desired,#Current,#Ready,Age,+Containers,+Images,+Selector"), replicaSetRow},
-	"daemonsets.apps":                  {columns("Name,#Desired,#Current,#Ready,#Up-to-date,#Available,Node Selector,Age,+Containers,+Images,+Selector"), daemonSetRow},
-	"jobs.batch":                       {columns("Name,Completions,Duration,Age,+Containers,+Images,+Selector"), jobRow},
-	"cronjobs.batch":                   {columns("Name,Schedule,Suspend,#Active,Last Schedule,Age,+Containers,+Images,+Selector"), cronJobRow},
-	"rolebindings." + rbacGroup:        {columns("Name,Role,Age,+Users,+Groups,+ServiceAccounts"), bindingRow},
-	"clusterrolebindings." + rbacGroup: {columns("Name,Role,Age,+Users,+Groups,+ServiceAccounts"), bindingRow},
+	},
+	"configmaps":      func(o *object, now time.Time) []any { return []any{name(o), size(o.at("data")), age(o, now)} },
+	"serviceaccounts": func(o *object, now time.Time) []any { return []any{name(o), len(o.list("secrets")), age(o, now)} },
+	"services":        serviceRow,
+	"endpoints":       endpointsRow,
+	"componentstatuses": func(o *object, _ time.Time) []any {
+		healthy, message := "Unhealthy", ""
+		for _, c := range objects(o.list("conditions")) {
+			if message = c.str("message"); c.str("status") == "True" {
+				healthy = "Healthy"
+			}
+		}
+		return []any{name(o), healthy, message, ""}
+	},
+	"deployments.apps":                 deploymentRow,
+	"replicasets.apps":                 replicaSetRow,
+	"daemonsets.apps":                  daemonSetRow,
+	"jobs.batch":                       jobRow,
+	"cronjobs.batch":                   cronJobRow,
+	"rolebindings." + rbacGroup:        bindingRow,
+	"clusterrolebindings." + rbacGroup: bindingRow,
+	"priorityclasses.scheduling.k8s.io": func(o *object, now time.Time) []any {
+		return []any{name(o), integer(o.get("value")), o.flag("globalDefault"), age(o, now)}
+	},
+	"apiservices.apiregistration.k8s.io": func(o *object, now time.Time) []any { return []any{name(o), "Local", "True", age(o, now)} },
+	"flowschemas.flowcontrol.apiserver.k8s.io": func(o *object, now time.Time) []any {
+		spec := o.at("spec")
+		return []any{name(o), spec.at("priorityLevelConfiguration").str("name"), integer(spec.get("matchingPrecedence")),
+			or(spec.at("distinguisherMethod").str("type"), "<none>"), age(o, now), "False"}
+	},
+	"prioritylevelconfigurations.flowcontrol.apiserver.k8s.io": func(o *object, now time.Time) []any {
+		spec := o.at("spec")
+		row := []any{name(o), spec.str("type")}
+		limited := spec.at("limited")
+		q := limited.at("limitResponse", "queuing")
+		for _, v := range []any{limited.get("nominalConcurrencyShares"), q.get("queues"), q.get("handSize"), q.get("queueLengthLimit")} {
+			if v == nil {
+				v = "<none>"
+			}
+			row = append(row, v)
+		}
+		return append(row, age(o, now))
+	},
 }
 
 const rbacGroup = "rbac.authorization.k8s.io"
@@ -54,39 +67,89 @@ const rbacGroup = "rbac.authorization.k8s.io"
 // table is a list as kubectl asks for it. include is the includeObject
 // parameter: Metadata (the default), Object or None.
 func table(k *kindDef, items []*object, revision, include string, now time.Time) *object {
-	p, ok := printers[k.qualified()]
+	cols := real.at("columns").list(k.qualified())
+	print, ok := rows[k.qualified()]
 	if !ok {
-		p.cols = columns("Name,Created At")
-		p.row = func(o *object, _ time.Time) []any { return []any{name(o), o.at("metadata").str("creationTimestamp")} }
+		print = func(o *object, now time.Time) []any { return plainRow(cols, o, now) }
 	}
-	var cols []any
-	for i, c := range p.cols {
-		typ, format, priority := "string", "", 0
-		if c.number {
-			typ = "integer"
-		}
-		if i == 0 && c.name == "Name" {
-			format = "name"
-		}
-		if c.wide {
-			priority = 1
-		}
-		cols = append(cols, fieldsOf("name", c.name, "type", typ, "format", format, "description", "", "priority", priority))
+	out := []any{}
+	switch k.kind {
+	case "FlowSchema": // in the order they are tried
+		items = slices.Clone(items)
+		slices.SortStableFunc(items, func(a, b *object) int {
+			return integer(a.at("spec").get("matchingPrecedence")) - integer(b.at("spec").get("matchingPrecedence"))
+		})
+	case "LimitRange", "CustomResourceDefinition":
+		out = nil // these two say null when there are none
 	}
-	rows := []any{}
 	for _, o := range items {
-		row := fieldsOf("cells", p.row(o, now))
+		row := fieldsOf("cells", print(o, now))
 		switch include {
 		case "None":
 		case "Object":
 			row.set("object", single(k, o))
 		default:
-			row.set("object", fieldsOf("kind", "PartialObjectMetadata", "apiVersion", "meta.k8s.io/v1", "metadata", o.at("metadata")))
+			meta := o.at("metadata")
+			if k.kind == "DaemonSet" { // put there only when it is read whole
+				meta = meta.clone()
+				if notes := meta.at("annotations"); notes != nil {
+					notes.del("deprecated.daemonset.template.generation")
+					if len(notes.fields) == 0 {
+						meta.del("annotations")
+					}
+				}
+			}
+			row.set("object", fieldsOf("kind", "PartialObjectMetadata", "apiVersion", "meta.k8s.io/v1", "metadata", meta))
 		}
-		rows = append(rows, row)
+		out = append(out, row)
 	}
 	return fieldsOf("kind", "Table", "apiVersion", "meta.k8s.io/v1", "metadata", fieldsOf("resourceVersion", revision),
-		"columnDefinitions", cols, "rows", rows)
+		"columnDefinitions", clone(cols), "rows", out)
+}
+
+// plainRow is a row for a kind with nothing planted: what every object has,
+// and otherwise that there is nothing.
+func plainRow(cols []any, o *object, now time.Time) []any {
+	row := make([]any, len(cols))
+	for i, c := range objects(cols) {
+		switch c.str("name") {
+		case "Name":
+			row[i] = name(o)
+		case "Age":
+			row[i] = age(o, now)
+		case "Created At":
+			row[i] = o.at("metadata").str("creationTimestamp")
+		default:
+			switch c.str("type") {
+			case "integer":
+				row[i] = 0
+			case "boolean":
+				row[i] = false
+			default:
+				row[i] = "<none>"
+			}
+		}
+	}
+	return row
+}
+
+func endpointsRow(o *object, now time.Time) []any {
+	var all []string
+	for _, s := range objects(o.list("subsets")) {
+		for _, p := range objects(s.list("ports")) {
+			for _, a := range objects(s.list("addresses")) {
+				all = append(all, a.str("ip")+":"+strconv.Itoa(integer(p.get("port"))))
+			}
+		}
+	}
+	text := "<none>"
+	if len(all) > 0 {
+		text = strings.Join(all[:min(len(all), 3)], ",")
+	}
+	if len(all) > 3 {
+		text += fmt.Sprintf(" + %d more...", len(all)-3)
+	}
+	return []any{name(o), text, age(o, now)}
 }
 
 func name(o *object) string { return o.at("metadata").str("name") }
@@ -227,7 +290,7 @@ func deploymentRow(o *object, now time.Time) []any {
 	spec, status := o.at("spec"), o.at("status")
 	names, images := containersOf(spec.at("template", "spec"))
 	return []any{name(o), fmt.Sprintf("%d/%d", integer(status.get("readyReplicas")), replicas(spec)),
-		strconv.Itoa(integer(status.get("updatedReplicas"))), strconv.Itoa(integer(status.get("availableReplicas"))),
+		integer(status.get("updatedReplicas")), integer(status.get("availableReplicas")),
 		age(o, now), names, images, labels(spec.at("selector", "matchLabels"))}
 }
 
@@ -261,7 +324,7 @@ func jobRow(o *object, now time.Time) []any {
 func cronJobRow(o *object, now time.Time) []any {
 	spec := o.at("spec")
 	names, images := containersOf(spec.at("jobTemplate", "spec", "template", "spec"))
-	suspend := "False"
+	suspend := "False" // the column says it is a boolean, and the cell is not
 	if spec.flag("suspend") {
 		suspend = "True"
 	}

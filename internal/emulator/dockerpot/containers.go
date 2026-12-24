@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"path"
 	"reflect"
@@ -55,10 +56,8 @@ func (q *call) createContainer() *apiError {
 		d["escape"] = escape
 		q.deny("docker_host_escape", d)
 	}
-	for _, m := range hc.Mounts {
-		if err := checkMount(m); err != nil {
-			return err
-		}
+	if err := checkHost(hc); err != nil {
+		return err
 	}
 
 	w := q.lock()
@@ -67,8 +66,11 @@ func (q *call) createContainer() *apiError {
 	if err != nil {
 		return err
 	}
-	if len(b.Cmd)+len(b.Entrypoint)+len(img.config.Cmd)+len(img.config.Entrypoint) == 0 {
-		return errorf(400, "No command specified")
+	if cmd, entry := b.Cmd, b.Entrypoint; len(entry) == 1 && entry[0] == "" || // takes the image's away
+		len(entry) == 0 && (cmd != nil && len(cmd) == 0 || len(cmd)+len(img.config.Cmd)+len(img.config.Entrypoint) == 0) {
+		if len(cmd) == 0 {
+			return errorf(400, "No command specified")
+		}
 	}
 	if name != "" && !containerName.MatchString(name) {
 		return errorf(400, "Invalid container name (%s), only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed", q.form.Get("name"))
@@ -94,15 +96,8 @@ func (q *call) createContainer() *apiError {
 	if mode == "default" {
 		mode = "bridge"
 	}
-	if other, ok := strings.CutPrefix(mode, "container:"); ok {
-		if _, err := w.find(other); err != nil {
-			return err
-		}
-	} else {
-		if w.findNetwork(mode) == nil {
-			return errorf(404, "network %s not found", mode)
-		}
-		c.networks[mode] = &endpoint{}
+	if !strings.HasPrefix(mode, "container:") {
+		c.networks[mode] = &endpoint{} // looked for when it starts
 	}
 	if b.NetworkingConfig != nil {
 		for n, ep := range b.NetworkingConfig.EndpointsConfig {
@@ -205,6 +200,80 @@ func escapes(h *hostConfig) string {
 	return strings.Join(out, " ")
 }
 
+// bindModes are the words after a bind's second colon.
+var bindModes = strings.Fields("rw ro z Z nocopy shared rshared slave rslave private rprivate consistent cached delegated")
+
+// capabilities are the kernel's, as the engine knows them.
+var capabilities = strings.Fields(`ALL AUDIT_CONTROL AUDIT_READ AUDIT_WRITE BLOCK_SUSPEND BPF CHECKPOINT_RESTORE CHOWN DAC_OVERRIDE DAC_READ_SEARCH
+FOWNER FSETID IPC_LOCK IPC_OWNER KILL LEASE LINUX_IMMUTABLE MAC_ADMIN MAC_OVERRIDE MKNOD NET_ADMIN NET_BIND_SERVICE NET_BROADCAST
+NET_RAW PERFMON SETFCAP SETGID SETPCAP SETUID SYSLOG SYS_ADMIN SYS_BOOT SYS_CHROOT SYS_MODULE SYS_NICE SYS_PACCT SYS_PTRACE
+SYS_RAWIO SYS_RESOURCE SYS_TIME SYS_TTY_CONFIG WAKE_ALARM`)
+
+// rootDirs are the directories a Linux host has at its top. What is further
+// down is not known here, and is taken to be there.
+var rootDirs = strings.Fields("bin boot dev etc home lib lib32 lib64 libx32 lost+found media mnt opt proc root run sbin snap srv sys tmp usr var")
+
+func onHost(p string) bool {
+	top, _, _ := strings.Cut(strings.TrimPrefix(path.Clean(p), "/"), "/")
+	return top == "" || slices.Contains(rootDirs, top)
+}
+
+// checkHost is what the engine finds wrong with a container's host settings
+// before it looks for anything.
+func checkHost(c *hostConfig) *apiError {
+	switch c.RestartPolicy.Name {
+	case "", "no", "always", "on-failure", "unless-stopped":
+	default:
+		return errorf(400, "invalid restart policy '%s'", c.RestartPolicy.Name)
+	}
+	for _, x := range []struct {
+		field string
+		caps  []string
+	}{{"CapAdd", c.CapAdd}, {"CapDrop", c.CapDrop}} {
+		for _, name := range x.caps {
+			if name = strings.TrimPrefix(strings.ToUpper(name), "CAP_"); !slices.Contains(capabilities, name) {
+				return errorf(400, "invalid %s: unknown capability: %q", x.field, "CAP_"+name)
+			}
+		}
+	}
+	if c.Memory != 0 && c.Memory < 6<<20 {
+		return errorf(400, "Minimum memory limit allowed is 6MB")
+	}
+	for _, m := range c.Mounts {
+		if err := checkMount(m); err != nil {
+			return err
+		}
+		if m.Type == "bind" && !onHost(m.Source) && (m.BindOptions == nil || !m.BindOptions.CreateMountpoint) {
+			return errorf(400, "invalid mount config for type \"bind\": bind source path does not exist: %s", m.Source)
+		}
+	}
+	return nil
+}
+
+// reachable looks for the networks of a container about to start.
+func (w *world) reachable(c *container) *apiError {
+	if other, ok := strings.CutPrefix(c.host.NetworkMode, "container:"); ok {
+		_, err := w.find(other)
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.networks)) {
+		if w.findNetwork(name) == nil {
+			return errorf(404, "network %s not found", name)
+		}
+	}
+	return nil
+}
+
+var signals = strings.Fields(`ABRT ALRM BUS CHLD CLD CONT FPE HUP ILL INT IO IOT KILL PIPE POLL PROF PWR QUIT SEGV STKFLT STOP SYS TERM TRAP
+TSTP TTIN TTOU URG USR1 USR2 VTALRM WINCH XCPU XFSZ`)
+
+func isSignal(s string) bool {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n > 0 && n <= 64
+	}
+	return s == "" || slices.Contains(signals, strings.TrimPrefix(strings.ToUpper(s), "SIG")) || strings.HasPrefix(strings.ToUpper(s), "RTM") || strings.HasPrefix(strings.ToUpper(s), "SIGRTM")
+}
+
 func checkMount(m mount) *apiError {
 	bad := func(format string, a ...any) *apiError {
 		return errorf(400, "invalid mount config for type %q: "+format, append([]any{m.Type}, a...)...)
@@ -245,8 +314,11 @@ func (w *world) mountsOf(h *hostConfig, now time.Time) ([]mountPoint, *apiError)
 	}
 	for _, b := range h.Binds {
 		parts := strings.Split(b, ":")
+		if len(parts) == 1 && path.IsAbs(b) && path.Clean(b) != "/" { // a volume with no name
+			parts = []string{hex.EncodeToString(randomBytes(32)), b}
+		}
 		if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" {
-			return nil, errorf(400, "invalid volume specification: '%s'", b)
+			return nil, errorf(500, "invalid volume specification: '%s'", b)
 		}
 		mode := ""
 		if len(parts) == 3 {
@@ -254,10 +326,15 @@ func (w *world) mountsOf(h *hostConfig, now time.Time) ([]mountPoint, *apiError)
 		}
 		dst := path.Clean(parts[1])
 		if dst == "/" {
-			return nil, errorf(400, "invalid volume specification: '%s': invalid mount config for type \"bind\": invalid specification: destination can't be '/'", b)
+			return nil, errorf(500, "invalid volume specification: '%s': invalid mount config for type \"bind\": invalid specification: destination can't be '/'", b)
 		}
 		if !path.IsAbs(dst) {
-			return nil, errorf(400, "invalid volume specification: '%s': invalid mount config for type \"bind\": invalid mount path: '%s' mount path must be absolute", b, parts[1])
+			return nil, errorf(500, "invalid volume specification: '%s': invalid mount config for type \"bind\": invalid mount path: '%s' mount path must be absolute", b, parts[1])
+		}
+		for _, m := range strings.Split(mode, ",") {
+			if m != "" && !slices.Contains(bindModes, m) {
+				return nil, errorf(500, "invalid mode: %s", mode)
+			}
 		}
 		p := mountPoint{Type: "bind", Source: path.Clean(parts[0]), Destination: dst, Mode: mode, RW: !slices.Contains(strings.Split(mode, ","), "ro"), Propagation: "rprivate"}
 		if !path.IsAbs(parts[0]) {
@@ -411,7 +488,7 @@ func (q *call) listContainers() *apiError {
 	if v := q.form.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			return errorf(400, "%v", err)
+			return errorf(500, "%v", err)
 		}
 		limit = n
 	}
@@ -483,6 +560,15 @@ func (q *call) inspectContainer() *apiError {
 	if c.host.Privileged {
 		x.AppArmorProfile = "unconfined"
 	}
+	if c.startedAt.IsZero() { // all of these are made when it starts
+		x.ResolvConfPath, x.HostnamePath, x.HostsPath, x.LogPath, x.AppArmorProfile = "", "", "", "", ""
+		if h.OomKillDisable == nil {
+			h.OomKillDisable = new(bool)
+		}
+	} else if h.Runtime == "" {
+		h.Runtime = "runc"
+	}
+	x.State.Error = c.failed
 	if x.Args == nil {
 		x.Args = []string{}
 	}
@@ -548,10 +634,37 @@ func (q *call) changes() *apiError {
 	return q.json(200, nil)
 }
 
-const statsTemplate = `{"read":%s,"preread":%s,"pids_stats":{"current":%d,"limit":19058},"blkio_stats":{"io_service_bytes_recursive":[{"major":253,"minor":0,"op":"read","value":%d},{"major":253,"minor":0,"op":"write","value":0}],"io_serviced_recursive":null,"io_queue_recursive":null,"io_service_time_recursive":null,"io_wait_time_recursive":null,"io_merged_recursive":null,"io_time_recursive":null,"sectors_recursive":null},"num_procs":0,"storage_stats":{},` +
-	`"cpu_stats":{"cpu_usage":{"total_usage":%d,"usage_in_kernelmode":%d,"usage_in_usermode":%d},"system_cpu_usage":%d,"online_cpus":4,"throttling_data":{"periods":0,"throttled_periods":0,"throttled_time":0}},` +
-	`"precpu_stats":{"cpu_usage":{"total_usage":%d,"usage_in_kernelmode":%d,"usage_in_usermode":%d},"system_cpu_usage":%d,"online_cpus":4,"throttling_data":{"periods":0,"throttled_periods":0,"throttled_time":0}},` +
-	`"memory_stats":{"usage":%d,"stats":{"active_anon":4096,"active_file":0,"anon":%d,"file":0,"inactive_file":0},"limit":16767537152},"name":%s,"id":%s,"networks":{"eth0":{"rx_bytes":%d,"rx_packets":%d,"rx_errors":0,"rx_dropped":0,"tx_bytes":%d,"tx_packets":%d,"tx_errors":0,"tx_dropped":0}}}` + "\n"
+const statsHead = `{"read":%s,"preread":%s,"pids_stats":%s,"blkio_stats":{"io_service_bytes_recursive":%s,"io_serviced_recursive":null,"io_queue_recursive":null,"io_service_time_recursive":null,"io_wait_time_recursive":null,"io_merged_recursive":null,"io_time_recursive":null,"sectors_recursive":null},"num_procs":0,"storage_stats":{},` +
+	`"cpu_stats":%s,"precpu_stats":%s,"memory_stats":%s,"name":%s,"id":%s`
+
+const cpuStats = `{"cpu_usage":{"total_usage":%d,"usage_in_kernelmode":%d,"usage_in_usermode":%d},"system_cpu_usage":%d,"online_cpus":4,"throttling_data":{"periods":0,"throttled_periods":0,"throttled_time":0}}`
+
+// noCPU is what is known of a processor nobody has looked at.
+const noCPU = `{"cpu_usage":{"total_usage":0,"usage_in_kernelmode":0,"usage_in_usermode":0},"throttling_data":{"periods":0,"throttled_periods":0,"throttled_time":0}}`
+
+// neverRead is Go's zero time, which the engine sends for no time at all.
+const neverRead = `"0001-01-01T00:00:00Z"`
+
+// memoryKeys are the rest of what a cgroup says of its memory, of which a
+// container that does little has none.
+var memoryKeys = strings.Fields(`active_anon active_file anon anon_thp file file_dirty file_mapped file_writeback inactive_anon inactive_file
+kernel_stack pgactivate pgdeactivate pgfault pglazyfree pglazyfreed pgmajfault pgrefill pgscan pgsteal shmem slab slab_reclaimable
+slab_unreclaimable sock thp_collapse_alloc thp_fault_alloc unevictable workingset_activate workingset_nodereclaim workingset_refault`)
+
+func memoryStats(seed, up int64) string {
+	const page = 4096
+	anon := seed * 24 * page
+	have := map[string]int64{"active_anon": page, "anon": anon, "inactive_anon": anon, "kernel_stack": 16384, "pgfault": seed*41 + up/60, "slab": seed * 9000,
+		"slab_reclaimable": seed * 2600, "slab_unreclaimable": seed * 6400}
+	var b strings.Builder
+	for i, k := range memoryKeys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, "%q:%d", k, have[k])
+	}
+	return fmt.Sprintf(`{"usage":%d,"stats":{%s},"limit":16767537152}`, anon+seed*17000+16384, b.String())
+}
 
 // stats says what a mostly idle container would, once a second.
 func (q *call) stats() *apiError {
@@ -561,27 +674,36 @@ func (q *call) stats() *apiError {
 		w.mu.Unlock()
 		return err
 	}
-	id, name, since, running := c.id, c.name, c.startedAt, c.running
+	id, name, since := c.id, c.name, c.startedAt
 	w.mu.Unlock()
 	seed := int64(w.h.id.derive("stats/" + id)[0]) + 20
 	once := q.form.Has("stream") && !q.yes("stream")
+	oneShot := once && q.yes("one-shot")
 	q.record()
 	q.w.Header().Set("Content-Type", "application/json")
 	q.w.WriteHeader(200)
-	for {
+	for first := true; ; first = false {
 		now := q.e.now()
+		w.mu.Lock()
+		w.settle(now)
+		running := c.running
+		w.mu.Unlock()
 		up := int64(now.Sub(since) / time.Second)
-		if !running {
-			up, seed = 0, 0
-		}
-		cpu := func(s int64) []any {
+		cpu := func(s int64) string {
 			u := s * seed * 40_000
-			return []any{u, u / 4, u - u/4, s * 4_000_000_000}
+			return fmt.Sprintf(cpuStats, u, u/4, u-u/4, s*4_000_000_000)
 		}
-		args := []any{quoted(clock(now)), quoted(clock(now.Add(-time.Second))), seed / 8, seed * 81920}
-		args = append(append(args, cpu(up)...), cpu(max(0, up-1))...)
-		args = append(args, seed*1_200_000, seed*1_000_000, quoted("/"+name), quoted(id), up*31*seed/20, up/9, up*17*seed/20, up/11)
-		if _, err := fmt.Fprintf(q.w, statsTemplate, args...); err != nil || once {
+		text := fmt.Sprintf(statsHead, neverRead, neverRead, "{}", "null", noCPU, noCPU, "{}", quoted("/"+name), quoted(id))
+		if running {
+			before, was := quoted(clock(now.Add(-time.Second))), cpu(max(0, up-1))
+			if oneShot || first && !once { // nothing to compare the first with
+				before, was = neverRead, noCPU
+			}
+			blocks := fmt.Sprintf(`[{"major":253,"minor":0,"op":"read","value":%d},{"major":253,"minor":0,"op":"write","value":0}]`, seed*81920)
+			text = fmt.Sprintf(statsHead, quoted(clock(now)), before, fmt.Sprintf(`{"current":%d,"limit":19058}`, 1+seed/64), blocks, cpu(up), was, memoryStats(seed, up), quoted("/"+name), quoted(id)) +
+				fmt.Sprintf(`,"networks":{"eth0":{"rx_bytes":%d,"rx_packets":%d,"rx_errors":0,"rx_dropped":0,"tx_bytes":%d,"tx_packets":%d,"tx_errors":0,"tx_dropped":0}}`, up*31*seed/20, up/9, up*17*seed/20, up/11)
+		}
+		if _, err := io.WriteString(q.w, text+"}\n"); err != nil || once {
 			return nil
 		}
 		q.flush()
@@ -619,6 +741,10 @@ func (q *call) signal(verb string) *apiError {
 			return errorf(304, "")
 		}
 		q.deny("docker_start_container", d)
+		if err := w.reachable(c); err != nil {
+			c.exitCode, c.failed = 128, err.message
+			return err
+		}
 		w.start(c, q.now)
 		return q.status(204)
 	}
@@ -635,12 +761,19 @@ func (q *call) signal(verb string) *apiError {
 		if !c.running {
 			return errorf(409, "Cannot kill container: %s: Container %s is not running", name, c.id)
 		}
+		if s := q.form.Get("signal"); !isSignal(s) {
+			return errorf(400, "Cannot kill container: %s: invalid signal: %s", name, s)
+		}
 		w.stop(c, q.now, 137)
 	case "restart":
 		if c.running {
 			w.stop(c, q.now, 137)
 		}
 		if !c.gone {
+			if err := w.reachable(c); err != nil {
+				c.exitCode, c.failed = 128, err.message
+				return err
+			}
 			w.start(c, q.now)
 		}
 	case "pause":
@@ -663,7 +796,7 @@ func (q *call) signal(verb string) *apiError {
 // start makes a container one that runs: a record that says so. What its
 // command would have printed is decided here. w.mu is held.
 func (w *world) start(c *container, now time.Time) {
-	c.running, c.startedAt, c.exitAt, c.exitCode, c.interactive = true, now, time.Time{}, 0, false
+	c.running, c.startedAt, c.exitAt, c.exitCode, c.interactive, c.failed = true, now, time.Time{}, 0, false, ""
 	w.made++
 	c.pid = 214000 + w.made*37
 	w.attach(c)

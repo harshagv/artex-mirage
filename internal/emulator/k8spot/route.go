@@ -1,10 +1,12 @@
 package k8spot
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -16,12 +18,21 @@ func (q *call) route() *answer {
 	}
 	k := findResource(q.info.Group, q.info.Version, q.info.Resource)
 	if k == nil || q.info.Verb == "proxy" {
-		return notFoundPage()
+		return q.unserved()
+	}
+	if q.r.Method == http.MethodHead || k.verbs != nil && !slices.Contains(k.verbs, q.info.Verb) {
+		return methodNotAllowed()
+	}
+	if types := []string{jsonType, yamlType, protobufType}; q.info.Subresource == "" && !q.accepts(types...) {
+		if q.info.Verb == "list" || q.info.Verb == "watch" {
+			types = append(types, jsonType+";stream=watch", protobufType+";stream=watch")
+		}
+		return notAcceptable(types...)
 	}
 	if k.namespaced != (q.info.Namespace != "") && !(k.plural == "namespaces") {
 		// Every namespace at once can be read, and nothing else.
 		if !k.namespaced {
-			return notFoundPage()
+			return q.unserved()
 		}
 		if q.info.Verb != "list" && q.info.Verb != "watch" && !k.reviewOnly {
 			return methodNotAllowed()
@@ -35,6 +46,12 @@ func (q *call) route() *answer {
 	}
 	if q.info.Subresource != "" {
 		return q.subresource(k)
+	}
+	if a := q.badOptions(); a != nil {
+		return a
+	}
+	if k.kind == "ComponentStatus" {
+		q.warnings = append(q.warnings, "v1 ComponentStatus is deprecated in v1.19+")
 	}
 	switch q.info.Verb {
 	case "get":
@@ -57,33 +74,50 @@ func (q *call) route() *answer {
 	return methodNotAllowed()
 }
 
+// badOptions refuses what the query may not say.
+func (q *call) badOptions() *answer {
+	kind := map[string]string{"create": "CreateOptions", "update": "UpdateOptions", "patch": "PatchOptions", "delete": "DeleteOptions", "deletecollection": "DeleteOptions"}[q.info.Verb]
+	if v := q.param("dryRun"); kind != "" && v != "" && v != "All" {
+		return invalid(&kindDef{kind: kind, group: "meta.k8s.io"}, "", cause{"dryRun", "FieldValueNotSupported",
+			fmt.Sprintf(`Unsupported value: []string{%q}: supported values: "All"`, clip(v, 256))})
+	}
+	if v := q.param("resourceVersion"); kind == "" && v != "" {
+		if _, err := strconv.ParseUint(v, 10, 64); err != nil {
+			return failure(500, "", fmt.Sprintf("resourceVersion: Invalid value: %q: %s", clip(v, 256), clip(err.Error(), 256)), nil)
+		}
+	}
+	return nil
+}
+
 func (q *call) nonResource() *answer {
 	if q.r.Method != http.MethodGet && q.r.Method != http.MethodHead {
 		return methodNotAllowed()
 	}
 	path := q.info.Path
+	if a := q.health(); a != nil {
+		return a
+	}
+	if path == "/openapi/v2" {
+		return q.openapiV2()
+	}
+	if q.r.Method == http.MethodHead && path != "/" {
+		return methodNotAllowed()
+	}
 	switch path {
 	case "/version", "/version/":
+		if !q.accepts(jsonType) {
+			return notAcceptable(jsonType)
+		}
 		return &answer{status: 200, raw: true, obj: fieldsOf("major", "1", "minor", "28", "gitVersion", Version,
 			"gitCommit", gitCommit, "gitTreeState", "clean", "buildDate", buildDate,
 			"goVersion", "go1.20.8", "compiler", "gc", "platform", "linux/amd64")}
 	case "/", "/index.html":
-		paths := []string{"/.well-known/openid-configuration", "/api", "/api/v1", "/apis", "/apis/", "/healthz", "/livez", "/metrics",
-			"/openapi/v2", "/openapi/v3", "/openapi/v3/", "/openid/v1/jwks", "/readyz", "/version"}
-		for _, g := range apiGroups {
-			paths = append(paths, "/apis/"+g.name)
-			for _, v := range g.versions {
-				paths = append(paths, "/apis/"+g.name+"/"+v)
-			}
-		}
-		sort.Strings(paths)
-		return &answer{status: 200, raw: true, obj: fieldsOf("paths", words(paths...))}
-	case "/healthz", "/livez", "/readyz":
-		text := "ok"
-		if _, verbose := q.query["verbose"]; verbose {
-			text = "[+]ping ok\n[+]log ok\n[+]etcd ok\n[+]poststarthook/start-kube-apiserver-admission-initializer ok\n[+]poststarthook/rbac/bootstrap-roles ok\n[+]poststarthook/apiservice-registration-controller ok\n" + path[1:] + " check passed\n"
-		}
-		return &answer{status: 200, text: text, plain: true}
+		return &answer{status: 200, raw: true, obj: fieldsOf("paths", real.list("paths"))}
+	case "/.well-known/openid-configuration":
+		return &answer{status: 200, header: map[string]string{"Content-Type": jsonType, "Cache-Control": "public, max-age=3600"},
+			text: `{"issuer":"https://kubernetes.default.svc.cluster.local","jwks_uri":"https://` + nodeIP + `:6443/openid/v1/jwks","response_types_supported":["id_token"],"subject_types_supported":["public"],"id_token_signing_alg_values_supported":["RS256"]}`}
+	case "/openid/v1/jwks":
+		return &answer{status: 200, header: map[string]string{"Content-Type": "application/jwk-set+json", "Cache-Control": "public, max-age=3600"}, text: q.e.cfg.Identity.keySet()}
 	case "/openapi/v3":
 		return openapiIndex()
 	}
@@ -91,9 +125,57 @@ func (q *call) nonResource() *answer {
 		return openapiFor(gv)
 	}
 	if o := discovery(path); o != nil {
+		if !q.accepts(jsonType, yamlType, protobufType) {
+			a := notAcceptable(jsonType, yamlType, protobufType)
+			if strings.Trim(path, "/") == "apis" { // another server's words: the aggregator's
+				a.obj.set("message", "only the following media types are accepted: "+jsonType+", "+yamlType+", "+protobufType)
+				a.obj.del("details")
+			}
+			return a
+		}
 		return &answer{status: 200, obj: o}
 	}
-	return notFoundPage()
+	return q.unserved()
+}
+
+const (
+	jsonType = "application/json"
+	yamlType = "application/yaml"
+)
+
+// accepts reports whether the client takes any of the types. One it asked
+// for that only a real server can write is answered in JSON.
+func (q *call) accepts(types ...string) bool {
+	header := strings.Join(q.r.Header.Values("Accept"), ",")
+	if strings.TrimSpace(header) == "" {
+		return true
+	}
+	for _, clause := range strings.Split(header, ",") {
+		media, _, _ := strings.Cut(clause, ";")
+		media = strings.ToLower(strings.TrimSpace(media))
+		if media == "*/*" || media == "application/*" || slices.Contains(types, media) {
+			return true
+		}
+	}
+	return false
+}
+
+func notAcceptable(types ...string) *answer {
+	return failure(406, "NotAcceptable", "406: Not Acceptable\n\nAvailable representations: "+strings.Join(types, ", "), &object{})
+}
+
+// unserved is the answer for a path nothing is at. Under a group that is
+// served it is the API's, and elsewhere it is a plain page.
+func (q *call) unserved() *answer {
+	path := q.info.Path
+	in := strings.HasPrefix(path, "/api/")
+	for _, g := range apiGroups {
+		in = in || strings.HasPrefix(path, "/apis/"+g.name+"/")
+	}
+	if !in {
+		return notFoundPage()
+	}
+	return failure(404, "NotFound", "the server could not find the requested resource", &object{})
 }
 
 // --- what is there ----------------------------------------------------------
@@ -122,7 +204,9 @@ func (q *call) items(k *kindDef, ns string) []*object {
 			keys = append(keys, id)
 		}
 	}
-	slices.SortFunc(keys, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
+	if k.plural != "componentstatuses" { // asked of each in turn, and in that order
+		slices.SortFunc(keys, func(a, b [2]string) int { return strings.Compare(a[0]+"/"+a[1], b[0]+"/"+b[1]) })
+	}
 	out := make([]*object, 0, len(keys))
 	for _, id := range keys {
 		out = append(out, q.live(k, at[id]))
@@ -244,6 +328,14 @@ func (q *call) list(k *kindDef) *answer {
 		return bad
 	}
 	revision := q.e.cluster.revision(q.now)
+	meta := fieldsOf("resourceVersion", revision)
+	if k.plural == "componentstatuses" {
+		meta = &object{}
+	} else if q.info.Verb == "list" {
+		if items, bad = q.page(items, meta); bad != nil {
+			return bad
+		}
+	}
 	if q.info.Verb == "watch" {
 		a := &answer{status: 200, watch: []*object{}}
 		if rv := q.param("resourceVersion"); rv == "" || rv == "0" {
@@ -258,14 +350,62 @@ func (q *call) list(k *kindDef) *answer {
 		return a
 	}
 	if q.wantsTable() {
-		return &answer{status: 200, obj: table(k, items, revision, q.param("includeObject"), q.now)}
+		t := table(k, items, revision, q.param("includeObject"), q.now)
+		t.set("metadata", meta)
+		return &answer{status: 200, obj: t}
 	}
 	list := make([]any, 0, len(items))
 	for _, o := range items {
 		list = append(list, o)
 	}
 	return &answer{status: 200, obj: fieldsOf("kind", k.kind+"List", "apiVersion", k.apiVersion(),
-		"metadata", fieldsOf("resourceVersion", revision), "items", list)}
+		"metadata", meta, "items", list)}
+}
+
+// page cuts a list to the client's limit, from where its last page ended.
+func (q *call) page(items []*object, meta *object) ([]*object, *answer) {
+	limit := int64(0)
+	if v := q.param("limit"); v != "" {
+		var err error
+		if limit, err = strconv.ParseInt(v, 10, 64); err != nil {
+			return nil, badRequest(clip(err.Error(), 256))
+		}
+	}
+	at := func(o *object) string {
+		m := o.at("metadata")
+		if q.info.Namespace != "" || m.str("namespace") == "" {
+			return m.str("name")
+		}
+		return m.str("namespace") + "/" + m.str("name")
+	}
+	type token struct {
+		V     string `json:"v"`
+		RV    int64  `json:"rv"`
+		Start string `json:"start"`
+	}
+	if v := q.param("continue"); v != "" {
+		var t token
+		b, err := base64.RawURLEncoding.DecodeString(v)
+		if err == nil {
+			err = json.Unmarshal(b, &t)
+		}
+		if err != nil {
+			return nil, badRequest("invalid continue token: continue key is not valid: " + clip(err.Error(), 256))
+		}
+		items = slices.DeleteFunc(items, func(o *object) bool { return at(o)+"\x00" <= t.Start })
+	}
+	if limit <= 0 || int64(len(items)) <= limit {
+		return items, nil
+	}
+	rest := len(items) - int(limit)
+	items = items[:limit]
+	rv, _ := strconv.ParseInt(meta.str("resourceVersion"), 10, 64)
+	b, _ := json.Marshal(token{"meta.k8s.io/v1", rv, at(items[limit-1]) + "\x00"})
+	meta.set("continue", base64.RawURLEncoding.EncodeToString(b))
+	if q.param("labelSelector") == "" && q.param("fieldSelector") == "" {
+		meta.set("remainingItemCount", rest)
+	}
+	return items, nil
 }
 
 // wantsTable reports whether the client's first acceptable form is the table
@@ -282,14 +422,20 @@ func (q *call) wantsTable() bool {
 func (q *call) selected(k *kindDef) ([]*object, *answer) {
 	items := q.items(k, q.scope(k))
 	var keep []func(*object) bool
-	for _, term := range splitTop(q.param("fieldSelector")) {
+	for _, term := range strings.Split(q.param("fieldSelector"), ",") {
+		if term = strings.TrimSpace(term); term == "" {
+			continue
+		}
 		field, want, not, ok := equality(term)
 		if !ok {
 			return nil, badRequest(fmt.Sprintf("invalid field selector: %q", term))
 		}
 		if !selectable(k, field) {
-			return nil, badRequest(fmt.Sprintf("Unable to find %q that match label selector %q, field selector %q: field label not supported: %s",
-				k.group+"/"+k.version+", Resource="+k.plural, q.param("labelSelector"), q.param("fieldSelector"), field))
+			field = clip(field, 256)
+			if slices.Contains([]string{"Pod", "Node", "ReplicationController", "Event", "Namespace", "Secret", "Service"}, k.kind) && k.group == "" {
+				return nil, badRequest("field label not supported: " + field)
+			}
+			return nil, badRequest(fmt.Sprintf(`%q is not a known field selector: only "metadata.name", "metadata.namespace"`, field))
 		}
 		path := strings.Split(field, ".")
 		keep = append(keep, func(o *object) bool {
@@ -297,13 +443,11 @@ func (q *call) selected(k *kindDef) ([]*object, *answer) {
 			return (got == want) != not
 		})
 	}
-	for _, term := range splitTop(q.param("labelSelector")) {
-		f, ok := labelTerm(term)
-		if !ok {
-			return nil, badRequest(fmt.Sprintf("unable to parse requirement: found '%s'", term))
-		}
-		keep = append(keep, f)
+	labels, err := labelSelector(q.param("labelSelector"))
+	if err != nil {
+		return nil, badRequest(err.Error())
 	}
+	keep = append(keep, labels...)
 	return slices.DeleteFunc(items, func(o *object) bool {
 		for _, f := range keep {
 			if !f(o) {
@@ -328,66 +472,10 @@ func selectable(k *kindDef, field string) bool {
 	return k.plural == "events" && strings.HasPrefix(field, "involvedObject.")
 }
 
-// splitTop cuts at the commas that are not inside parentheses.
-func splitTop(s string) []string {
-	var out []string
-	depth, from := 0, 0
-	for i := 0; i <= len(s); i++ {
-		if i == len(s) || s[i] == ',' && depth == 0 {
-			if t := strings.TrimSpace(s[from:i]); t != "" {
-				out = append(out, t)
-			}
-			from = i + 1
-			continue
-		}
-		switch s[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		}
-	}
-	return out
-}
-
 func equality(term string) (key, value string, not, ok bool) {
 	if k, v, found := strings.Cut(term, "!="); found {
 		return strings.TrimSpace(k), strings.TrimSpace(v), true, true
 	}
 	k, v, found := strings.Cut(term, "=")
 	return strings.TrimSpace(k), strings.TrimSpace(strings.TrimPrefix(v, "=")), false, found
-}
-
-func labelTerm(term string) (func(*object) bool, bool) {
-	value := func(o *object, k string) (string, bool) {
-		l := o.at("metadata", "labels")
-		if l == nil || !l.has(k) {
-			return "", false
-		}
-		return l.str(k), true
-	}
-	if k, v, not, ok := equality(term); ok {
-		return func(o *object) bool { got, has := value(o, k); return (has && got == v) != not }, true
-	}
-	if head, set, ok := strings.Cut(term, "("); ok && strings.HasSuffix(set, ")") {
-		f := strings.Fields(head)
-		if len(f) != 2 || f[1] != "in" && f[1] != "notin" {
-			return nil, false
-		}
-		var vals []string
-		for _, v := range strings.Split(strings.TrimSuffix(set, ")"), ",") {
-			vals = append(vals, strings.TrimSpace(v))
-		}
-		return func(o *object) bool {
-			got, has := value(o, f[0])
-			return (has && slices.Contains(vals, got)) == (f[1] == "in")
-		}, true
-	}
-	if k, ok := strings.CutPrefix(term, "!"); ok {
-		return func(o *object) bool { _, has := value(o, strings.TrimSpace(k)); return !has }, true
-	}
-	if strings.ContainsAny(term, " ()") {
-		return nil, false
-	}
-	return func(o *object) bool { _, has := value(o, term); return has }, true
 }

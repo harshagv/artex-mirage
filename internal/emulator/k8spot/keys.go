@@ -328,6 +328,15 @@ func (id *Identity) sign(c claims) (string, error) {
 	return text + "." + enc.EncodeToString(sig), nil
 }
 
+// keySet is the public half of the key tokens are signed with, as the API
+// server publishes it.
+func (id *Identity) keySet() string {
+	enc := base64.RawURLEncoding
+	pub := id.signer.PublicKey
+	return `{"keys":[{"use":"sig","kty":"RSA","kid":"` + id.kid + `","alg":"RS256","n":"` + enc.EncodeToString(pub.N.Bytes()) +
+		`","e":"` + enc.EncodeToString(big.NewInt(int64(pub.E)).Bytes()) + `"}]}`
+}
+
 // peek reads a token's claims without believing them.
 func peek(token string) (c claims, ok bool) {
 	parts := strings.Split(token, ".")

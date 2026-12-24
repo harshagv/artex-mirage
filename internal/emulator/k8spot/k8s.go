@@ -18,6 +18,7 @@ package k8spot
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -239,6 +240,8 @@ type call struct {
 	bodySum string
 	decoded string // a protobuf body, as JSON
 	unread  string // its fields that were not understood
+
+	warnings []string // what the client is told besides the answer
 }
 
 func (q *call) param(name string) string {
@@ -309,12 +312,13 @@ func clip(s string, n int) string { return netweb.Clip(s, n) }
 
 // answer is what a request gets.
 type answer struct {
-	status int
-	obj    *object
-	text   string // with no obj
-	plain  bool   // text/plain with nosniff
-	raw    bool   // indented whatever the client is: /, /version
-	header map[string]string
+	status  int
+	obj     *object
+	text    string // with no obj
+	plain   bool   // text/plain with nosniff
+	raw     bool   // indented whatever the client is: /, /version
+	header  map[string]string
+	sniffed bool // leaves the Content-Type to net/http, as the health checks do
 
 	watch []*object // events to send first, and then nothing until the end
 
@@ -358,28 +362,75 @@ func (q *call) send(w http.ResponseWriter, a *answer) {
 	}
 	h.Set("Audit-Id", clip(audit, 64))
 	h.Set("Cache-Control", "no-cache, private")
-	if !q.authFailed {
-		h.Set("X-Kubernetes-Pf-Flowschema-Uid", q.e.cfg.Identity.uid("flowschema/global-default"))
-		h.Set("X-Kubernetes-Pf-Prioritylevel-Uid", q.e.cfg.Identity.uid("prioritylevel/global-default"))
+	if !q.authFailed && !longRunning[q.info.Subresource] {
+		schema, level := q.flow()
+		h.Set("X-Kubernetes-Pf-Flowschema-Uid", q.e.cfg.Identity.uid("flowschemas.flowcontrol.apiserver.k8s.io//"+schema))
+		h.Set("X-Kubernetes-Pf-Prioritylevel-Uid", q.e.cfg.Identity.uid("prioritylevelconfigurations.flowcontrol.apiserver.k8s.io//"+level))
 	}
 	for k, v := range a.header {
-		h.Set(k, v)
+		h[k] = strings.Split(v, "\x00")
+	}
+	for _, text := range q.warnings {
+		h.Add("Warning", "299 - "+strconv.Quote(text))
 	}
 	switch {
 	case a.watch != nil:
 		q.stream(w, a.watch)
 	case a.obj != nil:
 		h.Set("Content-Type", "application/json")
+		b := encode(a.obj, a.raw || q.pretty(), !a.raw)
+		if len(b) > gzipAbove && a.status == 200 && q.gzips() {
+			h.Set("Content-Encoding", "gzip")
+			h.Set("Vary", "Accept-Encoding")
+			w.WriteHeader(a.status)
+			z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+			_, _ = z.Write(b)
+			_ = z.Close()
+			return
+		}
 		w.WriteHeader(a.status)
-		_, _ = w.Write(encode(a.obj, a.raw || q.pretty(), !a.raw))
+		_, _ = w.Write(b)
 	default:
-		h.Set("Content-Type", "text/plain; charset=utf-8")
+		if h.Get("Content-Type") == "" && !a.sniffed && a.status != http.StatusNoContent && a.status != http.StatusNotModified {
+			h.Set("Content-Type", "text/plain; charset=utf-8")
+		}
 		if a.plain {
 			h.Set("X-Content-Type-Options", "nosniff")
 		}
 		w.WriteHeader(a.status)
 		_, _ = io.WriteString(w, a.text)
 	}
+}
+
+// longRunning are the requests that wait for no turn, and so are answered
+// without the headers that say whose turn it was.
+var longRunning = map[string]bool{"exec": true, "attach": true, "portforward": true, "proxy": true, "log": true}
+
+// gzipAbove is the size from which the API server compresses an answer.
+const gzipAbove = 128 << 10
+
+func (q *call) gzips() bool {
+	for _, v := range strings.Split(q.r.Header.Get("Accept-Encoding"), ",") {
+		if v, _, _ = strings.Cut(v, ";"); strings.TrimSpace(v) == "gzip" {
+			return true
+		}
+	}
+	return false
+}
+
+// flow is the flow schema and the priority level the server would have put
+// the request in, whose uids it answers with.
+func (q *call) flow() (schema, level string) {
+	ns, _, isAccount := account(q.user)
+	switch kind, _, _ := strings.Cut(strings.TrimPrefix(q.info.Path, "/"), "/"); {
+	case kind == "healthz" || kind == "livez" || kind == "readyz":
+		return "probes", "exempt"
+	case isAccount && ns == "kube-system":
+		return "kube-system-service-accounts", "workload-high"
+	case isAccount:
+		return "service-accounts", "workload-low"
+	}
+	return "global-default", "global-default"
 }
 
 // stream answers a watch: what is there already, and then silence, because

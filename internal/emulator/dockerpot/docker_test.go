@@ -340,7 +340,7 @@ func TestAnswersAsTheEngine(t *testing.T) {
 		{"GET", "/v1.99/info", "", 400, "client version 1.99 is too new. Maximum supported API version is 1.43"},
 		{"GET", "/v1.11/info", "", 400, "client version 1.11 is too old. Minimum supported API version is 1.12, please upgrade your client to a newer version"},
 		{"GET", "/containers/nope/json", "", 404, "No such container: nope"},
-		{"GET", "/containers/json?limit=x", "", 400, `strconv.Atoi: parsing "x": invalid syntax`},
+		{"GET", "/containers/json?limit=x", "", 500, `strconv.Atoi: parsing "x": invalid syntax`},
 		{"GET", "/containers/json?filters=x", "", 400, "invalid filter"},
 		{"GET", `/containers/json?filters={"a":["b"]}`, "", 400, "invalid filter 'a'"},
 		{"GET", "/images/nope/json", "", 404, "No such image: nope:latest"},
@@ -358,11 +358,17 @@ func TestAnswersAsTheEngine(t *testing.T) {
 		{"POST", "/containers/create", `{"Image":"nope"}`, 404, "No such image: nope:latest"},
 		{"POST", "/containers/create?name=/", `{"Image":"alpine"}`, 201, ""},
 		{"POST", "/containers/create?name=-x", `{"Image":"alpine"}`, 400, "Invalid container name (-x), only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed"},
-		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"NetworkMode":"nope"}}`, 404, "network nope not found"},
-		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"NetworkMode":"container:nope"}}`, 404, "No such container: nope"},
-		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["x"]}}`, 400, "invalid volume specification: 'x'"},
-		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["/:/"]}}`, 400, `invalid volume specification: '/:/': invalid mount config for type "bind": invalid specification: destination can't be '/'`},
-		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["/:a"]}}`, 400, `invalid volume specification: '/:a': invalid mount config for type "bind": invalid mount path: 'a' mount path must be absolute`},
+		{"POST", "/containers/create", `{"Image":"alpine","Cmd":[]}`, 400, "No command specified"},
+		{"POST", "/containers/create", `{"Image":"alpine","Entrypoint":[""]}`, 400, "No command specified"},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"RestartPolicy":{"Name":"zz"}}}`, 400, "invalid restart policy 'zz'"},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Memory":1000}}`, 400, "Minimum memory limit allowed is 6MB"},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"CapAdd":["ZZ"]}}`, 400, `invalid CapAdd: unknown capability: "CAP_ZZ"`},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Mounts":[{"Type":"bind","Source":"/nope","Target":"/x"}]}}`, 400, `invalid mount config for type "bind": bind source path does not exist: /nope`},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["/a:/b:zz"]}}`, 500, "invalid mode: zz"},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["/a"]}}`, 201, ""},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["x"]}}`, 500, "invalid volume specification: 'x'"},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["/:/"]}}`, 500, `invalid volume specification: '/:/': invalid mount config for type "bind": invalid specification: destination can't be '/'`},
+		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["/:a"]}}`, 500, `invalid volume specification: '/:a': invalid mount config for type "bind": invalid mount path: 'a' mount path must be absolute`},
 		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Binds":["/a:/b","/c:/b"]}}`, 400, "Duplicate mount point: /b"},
 		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Mounts":[{"Type":"x"}]}}`, 400, `invalid mount config for type "x": mount type unknown`},
 		{"POST", "/containers/create", `{"Image":"alpine","HostConfig":{"Mounts":[{"Type":"bind","Target":"/x"}]}}`, 400, `invalid mount config for type "bind": field Source must not be empty`},
@@ -390,7 +396,14 @@ func TestAnswersAsTheEngine(t *testing.T) {
 		{"GET", "/images/search", "", 400, "term is required"},
 		{"GET", "/distribution/alpine/json", "", 403, "errors:\ndenied: requested access to the resource is denied\nunauthorized: authentication required for alpine\n"},
 		{"DELETE", "/networks/bridge", "", 403, "bridge is a pre-defined network and cannot be removed"},
-		{"POST", "/networks/create", `{"Name":"reports"}`, 409, "network with name reports already exists"},
+		{"POST", "/networks/create", `{"Name":"reports","CheckDuplicate":true}`, 409, "network with name reports already exists"},
+		{"POST", "/networks/create", `{"Name":"a b/c"}`, 201, ""},
+		{"POST", "/networks/create", `{"Name":""}`, 500, "invalid name: "},
+		{"POST", "/networks/create", `{"Name":"host"}`, 403, "operation is not permitted on predefined host network "},
+		{"POST", "/networks/create", `{"Name":"d","Driver":"zz"}`, 404, `plugin "zz" not found`},
+		{"GET", "/events?since=x", "", 500, `strconv.ParseInt: parsing "x": invalid syntax`},
+		{"GET", "/system/df?type=zz", "", 400, "unknown object type: zz"},
+		{"POST", "/containers/reports-db/kill?signal=ZZ", "", 400, "Cannot kill container: reports-db: invalid signal: ZZ"},
 		{"POST", "/volumes/create", `{"Name":"a"}`, 400, "create a: volume name is too short, names should be at least two alphanumeric characters"},
 		{"DELETE", "/images/postgres:15-alpine", "", 409, "conflict: unable to remove repository reference \"postgres:15-alpine\" (must force) - container "},
 		{"POST", "/images/nope/push", "", 404, "An image does not exist locally with the tag: nope"},
@@ -579,7 +592,7 @@ func TestAContainerIsRecordedAndNeverRuns(t *testing.T) {
 		t.Errorf("%v", in)
 	}
 	x := c.inspect(id[:12])
-	if x.ID != id || x.Name != "/xx" || x.State.Status != "created" || x.Path != "chroot" || x.AppArmorProfile != "unconfined" || x.State.StartedAt != "0001-01-01T00:00:00Z" || x.Config.Hostname != id[:12] {
+	if x.ID != id || x.Name != "/xx" || x.State.Status != "created" || x.Path != "chroot" || x.AppArmorProfile != "" || x.LogPath != "" || x.HostConfig.Runtime != "" || x.State.StartedAt != "0001-01-01T00:00:00Z" || x.Config.Hostname != id[:12] {
 		t.Errorf("%+v", x)
 	}
 	c.want(204, "POST", "/containers/xx/start", "")

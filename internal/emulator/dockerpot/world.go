@@ -114,7 +114,8 @@ type container struct {
 	// exitAt is when a running one will have ended. Zero: it goes on.
 	exitAt      time.Time
 	exitCode    int
-	exits       int // how often it ended
+	failed      string // why it could not start
+	exits       int    // how often it ended
 	pid         int
 	interactive bool // a shell that waits for someone to type
 	logs        []logLine

@@ -19,6 +19,7 @@ func (q *call) review(k *kindDef) *answer {
 	}
 	switch k.kind {
 	case "SelfSubjectReview":
+		out.set("metadata", fieldsOf("creationTimestamp", stamp(q.now)))
 		out.set("status", fieldsOf("userInfo", info(q.user, q.groups)))
 	case "TokenReview":
 		out.set("spec", spec)
@@ -64,7 +65,7 @@ func (q *call) review(k *kindDef) *answer {
 		} else if a := spec.at("nonResourceAttributes"); a != nil {
 			r = kubeapi.Request{Verb: a.str("verb"), Path: a.str("path")}
 		} else {
-			return invalid(k, "", "spec.resourceAttributes", "FieldValueInvalid", "Invalid value: \"null\": exactly one of nonResourceAttributes or resourceAttributes must be specified")
+			return invalid(k, "", cause{"spec.resourceAttributes", "FieldValueInvalid", "Invalid value: \"null\": exactly one of nonResourceAttributes or resourceAttributes must be specified"})
 		}
 		status := fieldsOf("allowed", false)
 		if why, ok := q.rbac(user, groups, r); ok {

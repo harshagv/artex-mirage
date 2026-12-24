@@ -570,6 +570,7 @@ cloud-report)
 	lab_report "$lab_home/cloud/artex-$(date -u +%Y%m%dT%H%M%SZ)" ${plants[@]+"${plants[@]}"}
 	;;
 status)
+	load_secrets
 	lab_dc ps
 	;;
 down)

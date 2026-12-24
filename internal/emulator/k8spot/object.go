@@ -145,6 +145,19 @@ func (o *object) MarshalJSON() ([]byte, error) {
 
 // decode reads one JSON object and nothing after it.
 func decode(b []byte) (*object, error) {
+	v, err := decodeAny(b)
+	if err != nil {
+		return nil, err
+	}
+	o, ok := v.(*object)
+	if !ok {
+		return nil, errors.New("json: cannot unmarshal into Go value of type map")
+	}
+	return o, nil
+}
+
+// decodeAny reads one JSON value and nothing after it.
+func decodeAny(b []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
 	v, err := decodeValue(d, 0)
@@ -154,11 +167,7 @@ func decode(b []byte) (*object, error) {
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("invalid character after top-level value")
 	}
-	o, ok := v.(*object)
-	if !ok {
-		return nil, errors.New("json: cannot unmarshal into Go value of type map")
-	}
-	return o, nil
+	return v, nil
 }
 
 func decodeValue(d *json.Decoder, depth int) (any, error) {

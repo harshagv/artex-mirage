@@ -1,6 +1,71 @@
 package k8spot
 
-import "strings"
+import (
+	"bytes"
+	"compress/gzip"
+	_ "embed"
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// The whole API as kube-apiserver v1.28.2 describes it at /openapi/v2, in
+// both of its forms. It was asked on 2026-12-24, and names no installation.
+// The text is the Kubernetes authors', under the Apache License 2.0.
+var (
+	//go:embed real/openapi-v2.json.gz
+	openapiJSON []byte
+	//go:embed real/openapi-v2.pb.gz
+	openapiProto []byte
+
+	openapiText   = sync.OnceValue(func() string { return gunzip(openapiJSON) })
+	openapiBinary = sync.OnceValue(func() string { return gunzip(openapiProto) })
+)
+
+const openapiTag = `"EBAAB3FCFBC292671E8C05D045DA84C6E762CB2E7EEBF2DDA85B479954E8DB4295C06D18E5B8D462CE2B50DC082D00CCFA3E6AA60820DB21816153931B703FF0"`
+
+func gunzip(b []byte) string {
+	z, err := gzip.NewReader(bytes.NewReader(b))
+	if err == nil {
+		b, err = io.ReadAll(z)
+	}
+	if err != nil {
+		panic("k8spot: real/openapi-v2: " + err.Error()) // embedded, and read by a test
+	}
+	return string(b)
+}
+
+func (q *call) openapiV2() *answer {
+	const proto = "application/com.github.proto-openapi.spec.v2@v1.0+protobuf"
+	a := &answer{status: 200, header: map[string]string{"Vary": "Accept-Encoding\x00Accept"}}
+	text, packed := openapiText, openapiJSON
+	switch {
+	case q.accepts(jsonType):
+		a.header["Content-Type"] = jsonType
+	case q.accepts(proto):
+		text, packed = openapiBinary, openapiProto
+		a.header["Content-Type"] = strings.Replace(proto, "@", ".", 1)
+	default:
+		return &answer{status: 406, header: a.header, sniffed: true}
+	}
+	a.header["Etag"] = openapiTag
+	if q.r.Header.Get("If-None-Match") == openapiTag {
+		delete(a.header, "Content-Type")
+		a.status = 304
+		return a
+	}
+	a.header["Accept-Ranges"] = "bytes"
+	a.header["Last-Modified"] = q.e.cluster.id.installed.UTC().Format("Mon, 02 Jan 2006 15:04:05 GMT")
+	if q.gzips() {
+		a.header["Content-Encoding"] = "gzip"
+		a.text = string(packed)
+		return a
+	}
+	a.text = text()
+	a.header["Content-Length"] = strconv.Itoa(len(a.text))
+	return a
+}
 
 // The schema kubectl asks for before "create -f" and "apply". Only what it
 // checks is here: that the server validates fields itself, which every

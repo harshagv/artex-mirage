@@ -11,7 +11,8 @@ type kindDef struct {
 	short          []string
 	all            bool // in the category "all"
 	subs           []string
-	reviewOnly     bool // create only: the *Review kinds
+	reviewOnly     bool     // create only: the *Review kinds
+	verbs          []string // the only ones served, where not all are
 }
 
 func (k *kindDef) apiVersion() string {
@@ -59,10 +60,12 @@ var apiGroups = []struct {
 }
 
 // resourceTable is every resource served: group/version, then one line each
-// of plural, kind, scope (n or c), short names, subresources, and "all" or
-// "review".
+// of plural, kind, scope (n or c), short names, subresources, and "all",
+// "review" or the only verbs served.
 const resourceTable = `
 v1
+bindings Binding n - - create
+componentstatuses ComponentStatus c cs - get,list
 configmaps ConfigMap n cm - -
 endpoints Endpoints n ep - -
 events Event n ev - -
@@ -162,7 +165,12 @@ func parseResources(table string) []*kindDef {
 			}
 			continue
 		}
+		var verbs []string
+		if f[5] != "all" && f[5] != "review" {
+			verbs = list(f[5])
+		}
 		out = append(out, &kindDef{
+			verbs: verbs,
 			group: group, version: version, plural: f[0], kind: f[1], singular: strings.ToLower(f[1]),
 			namespaced: f[2] == "n", short: list(f[3]), subs: list(f[4]),
 			all: f[5] == "all", reviewOnly: f[5] == "review",
@@ -268,6 +276,9 @@ func resourceList(group, version string) *object {
 		if k.reviewOnly {
 			verbs = words("create")
 		}
+		if k.verbs != nil {
+			verbs = words(k.verbs...)
+		}
 		if k.plural == "namespaces" {
 			verbs = words("create", "delete", "get", "list", "patch", "update", "watch")
 		}
@@ -277,6 +288,9 @@ func resourceList(group, version string) *object {
 		}
 		if k.all {
 			r.set("categories", words("all"))
+		}
+		if h := real.at("hashes").str(gv + "/" + k.plural); h != "" {
+			r.set("storageVersionHash", h)
 		}
 		list = append(list, r)
 		for _, s := range k.subs {

@@ -192,13 +192,8 @@ func normalise(h *hostConfig) {
 	set(&h.NetworkMode, "default")
 	set(&h.IpcMode, "private")
 	set(&h.CgroupnsMode, "private")
-	set(&h.Runtime, "runc")
-	set(&h.RestartPolicy.Name, "no")
 	if h.ShmSize == 0 {
 		h.ShmSize = 64 << 20
-	}
-	if h.PortBindings == nil {
-		h.PortBindings = map[string][]portBinding{}
 	}
 	if h.Privileged {
 		h.CgroupnsMode = "private"

@@ -1,6 +1,9 @@
 package k8spot
 
 import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"regexp"
@@ -172,9 +175,13 @@ func (q *call) parse(k *kindDef) (*object, *answer) {
 		q.decoded, q.unread = string(encode(o, false, false)), strings.Join(unread, " ")
 		return o, nil
 	default:
-		// YAML is not read. What the body was is still in the
-		// record, with whatever plain text says about it.
-		a := failure(415, "UnsupportedMediaType", "the body of the request was in an unknown format - accepted media types include: application/json", &object{})
+		// YAML is not read, and is not claimed to be. What the body was is
+		// still in the record, with whatever plain text says about it.
+		accepted := "application/json"
+		if media != "application/yaml" {
+			accepted += ", application/yaml, " + protobufType
+		}
+		a := failure(415, "UnsupportedMediaType", "the body of the request was in an unknown format - accepted media types include: "+accepted, nil)
 		if isWorkload(k.kind) {
 			a.denied = []string{"k8s_deploy_container"}
 			a.detail = map[string]string{"unread_format": or(media, "unknown"), "resource": k.qualified(), "namespace": q.info.Namespace}
@@ -185,11 +192,46 @@ func (q *call) parse(k *kindDef) (*object, *answer) {
 		}
 		return nil, a
 	}
-	o, err := decode(q.body)
+	if q.info.Verb == "patch" && media != "application/apply-patch+yaml" {
+		var m map[string]any
+		err := json.Unmarshal(q.body, &m)
+		o, err2 := decode(q.body)
+		if err = errors.Join(err, err2); err != nil {
+			first, _, _ := strings.Cut(err.Error(), "\n")
+			return nil, badRequest("error decoding patch: " + first)
+		}
+		return o, nil
+	}
+	// Asked of the same struct the server asks it of, for the same words.
+	var head struct {
+		APIVersion string `json:"apiVersion,omitempty"`
+		Kind       string `json:"kind,omitempty"`
+	}
+	err := json.Unmarshal(q.body, &head)
+	o, err2 := decode(q.body)
+	if err == nil {
+		err = err2
+	}
 	if err != nil {
-		return nil, badRequest(fmt.Sprintf("the object provided is unrecognized (must be of type %s): couldn't get version/kind; json parse error: %v", k.kind, err))
+		return nil, badRequest(fmt.Sprintf("the object provided is unrecognized (must be of type %s): couldn't get version/kind; json parse error: %v (%s)", k.kind, err, summary(q.body)))
 	}
 	return o, nil
+}
+
+// summary is a body as the server quotes one it could not read.
+func summary(b []byte) string {
+	const most = 30
+	more := ""
+	if len(b) == 0 {
+		return "<empty>"
+	}
+	if len(b) > most {
+		b, more = b[:most], " ..."
+	}
+	if b[0] == '{' {
+		return string(b) + more
+	}
+	return hex.EncodeToString(b) + more
 }
 
 // scanText looks for the same reaches for the host in YAML, line by line.
@@ -213,31 +255,50 @@ func scanText(s string) string {
 
 var dns1123 = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 
-func invalid(k *kindDef, name, field, reason, message string) *answer {
+func invalid(k *kindDef, name string, causes ...cause) *answer {
 	d := details(name, k.group, k.kind)
-	short := strings.SplitN(message, ":", 2)[0]
-	d.set("causes", []any{fieldsOf("reason", reason, "message", short, "field", field)})
-	return failure(422, "Invalid", fmt.Sprintf("%s %q is invalid: %s: %s", qualify(k.kind, k.group), name, field, message), d)
+	var list []any
+	var said []string
+	for _, c := range causes {
+		list = append(list, fieldsOf("reason", c.reason, "message", c.message, "field", c.field))
+		said = append(said, c.field+": "+c.message)
+	}
+	d.set("causes", list)
+	text := strings.Join(said, ", ")
+	if len(said) > 1 {
+		text = "[" + text + "]"
+	}
+	return failure(422, "Invalid", fmt.Sprintf("%s %q is invalid: %s", qualify(k.kind, k.group), name, text), d)
 }
 
-// check reads and validates an object sent whole.
+// check reads an object sent whole: whether it is what the path says, and in
+// a form the server can hold.
 func (q *call) check(k *kindDef) (*object, *answer) {
 	o, bad := q.parse(k)
 	if bad != nil {
 		return nil, bad
 	}
-	kind, version := o.str("kind"), o.str("apiVersion")
-	switch {
-	case kind == "":
-		return nil, badRequest(fmt.Sprintf("Object 'Kind' is missing in '%s'", clip(string(q.body), 512)))
-	case kind != k.kind || version != k.apiVersion():
-		return nil, badRequest(fmt.Sprintf("%s in version %q cannot be handled as a %s: no kind %q is registered for version %q", kind, version, k.kind, kind, version))
+	kind, version := or(o.str("kind"), k.kind), or(o.str("apiVersion"), k.apiVersion())
+	short := version[strings.LastIndexByte(version, '/')+1:]
+	unfit := func(why string) (*object, *answer) {
+		return nil, q.deny(badRequest(fmt.Sprintf("%s in version %q cannot be handled as a %s: %s", kind, short, k.kind, why)), k, o)
 	}
-	m, ok := o.get("metadata").(*object)
-	if !ok {
-		m = &object{}
-		o.set("metadata", m)
+	if other := kindFor(version, kind); other == nil {
+		return unfit(fmt.Sprintf("no kind %q is registered for version %q in scheme \"pkg/api/legacyscheme/scheme.go:30\"", kind, version))
+	} else if other != k {
+		internal := "core"
+		if k.group != "" {
+			internal, _, _ = strings.Cut(k.group, ".")
+		}
+		return unfit(fmt.Sprintf("converting (%s.%s) to (%s.%s): unknown conversion", short, kind, internal, k.kind))
 	}
+	if why := undecodable(k, o); why != "" {
+		return unfit(why)
+	}
+	if bad := q.unknownFields(k, o); bad != nil {
+		return nil, q.deny(bad, k, o)
+	}
+	m := child(o, "metadata")
 	if ns := m.str("namespace"); k.namespaced && ns != "" && ns != q.info.Namespace {
 		return nil, badRequest("the namespace of the provided object does not match the namespace sent on the request")
 	}
@@ -251,41 +312,56 @@ func (q *call) check(k *kindDef) (*object, *answer) {
 		}
 		n = q.info.Name
 	}
-	if n == "" {
-		return nil, invalid(k, "", "metadata.name", "FieldValueRequired", "Required value: name or generateName is required")
-	}
-	if k.group != rbacGroup && (len(n) > 253 || !dns1123.MatchString(n)) {
-		return nil, invalid(k, n, "metadata.name", "FieldValueInvalid", fmt.Sprintf("Invalid value: %q: a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character (e.g. 'example.com', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*')", n))
-	}
-	m.set("name", n)
-	if isWorkload(k.kind) {
-		path := map[string]string{"Pod": "spec", "CronJob": "spec.jobTemplate.spec.template.spec"}[k.kind]
-		path = or(path, "spec.template.spec")
-		spec := podSpecOf(k.kind, o)
-		if len(spec.list("containers")) == 0 {
-			return nil, invalid(k, n, path+".containers", "FieldValueRequired", "Required value")
-		}
-		for i, c := range spec.list("containers") {
-			c, ok := c.(*object)
-			at := fmt.Sprintf("%s.containers[%d]", path, i)
-			switch {
-			case !ok:
-				return nil, badRequest(fmt.Sprintf("%s in version %q cannot be handled as a %s: json: cannot unmarshal into Go struct field PodSpec.%s of type v1.Container", kind, version, kind, at))
-			case c.str("name") == "":
-				return nil, invalid(k, n, at+".name", "FieldValueRequired", "Required value")
-			case c.str("image") == "":
-				return nil, invalid(k, n, at+".image", "FieldValueRequired", "Required value")
-			}
-		}
+	if n != "" {
+		m.set("name", n)
 	}
 	return o, nil
+}
+
+// unknownFields takes out what the kind has no place for, and says so as the
+// client asked: with a warning, unless it asked for less or for a refusal.
+func (q *call) unknownFields(k *kindDef, o *object) *answer {
+	names := unknown(k, o)
+	if len(names) == 0 {
+		return nil
+	}
+	switch q.param("fieldValidation") {
+	case "Ignore":
+	case "Strict":
+		return badRequest(fmt.Sprintf("%s in version %q cannot be handled as a %s: strict decoding error: %s", k.kind, k.version, k.kind, strings.Join(names, ", ")))
+	default:
+		q.warnings = append(q.warnings, names[:min(len(names), 16)]...)
+	}
+	return nil
+}
+
+// admit is what stands between a readable object and the store: its
+// namespace, and for a pod the account it would run as.
+func (q *call) admit(k *kindDef, o *object) *answer {
+	ns := q.scope(k)
+	if ns == "" {
+		return nil
+	}
+	namespaces := findResource("", "v1", "namespaces")
+	if q.find(namespaces, "", ns) == nil {
+		return notFound(namespaces, ns)
+	}
+	if k.kind != "Pod" {
+		return nil
+	}
+	account := or(or(o.at("spec").str("serviceAccountName"), o.at("spec").str("serviceAccount")), "default")
+	if q.find(findResource("", "v1", "serviceaccounts"), ns, account) == nil {
+		n := or(name(o), "Unknown")
+		return failure(403, "Forbidden", fmt.Sprintf("pods %q is forbidden: error looking up service account %s/%s: serviceaccount %q not found", n, ns, account, account), details(n, "", "pods"))
+	}
+	return nil
 }
 
 func (q *call) save(k *kindDef, o *object, name string) {
 	if q.param("dryRun") != "" {
 		return
 	}
-	q.e.store.put(key{q.Source, k.qualified(), q.scope(k), name}, o, int64(len(q.body))+512, q.now)
+	q.e.store.put(key{q.Source, k.qualified(), q.scope(k), name}, o, int64(len(encode(o, false, false)))+512, q.now)
 }
 
 func (q *call) create(k *kindDef) *answer {
@@ -293,21 +369,32 @@ func (q *call) create(k *kindDef) *answer {
 	if bad != nil {
 		return bad
 	}
+	if k.kind == "Binding" { // where a pod is to run: said to be done, and not kept
+		return q.deny(&answer{status: 201, obj: fieldsOf("kind", "Status", "apiVersion", "v1", "metadata", &object{}, "status", "Success", "code", 201)}, k, o)
+	}
 	return q.store(k, o)
 }
 
 // store files a new object and answers with it.
 func (q *call) store(k *kindDef, o *object) *answer {
+	if bad := q.admit(k, o); bad != nil {
+		return q.deny(bad, k, o)
+	}
 	ns, n := q.scope(k), name(o)
-	if ns != "" && q.find(findResource("", "v1", "namespaces"), "", ns) == nil {
-		return notFound(findResource("", "v1", "namespaces"), ns)
+	o.del("kind")
+	o.del("apiVersion")
+	o.del("status")
+	complete(k.kind, o)
+	if k.kind == "Pod" {
+		podDefaults(o.at("spec"), suffix(randomBytes(5), 5))
+	}
+	if wrong := validate(k, o, nil); wrong != nil {
+		return q.deny(invalid(k, n, wrong...), k, o)
 	}
 	if q.find(k, ns, n) != nil {
 		a := failure(409, "AlreadyExists", fmt.Sprintf("%s %q already exists", k.qualified(), n), details(n, k.group, k.plural))
 		return q.deny(a, k, o)
 	}
-	o.del("kind")
-	o.del("apiVersion")
 	old := o.at("metadata")
 	meta := fieldsOf("name", n)
 	if g := old.str("generateName"); g != "" {
@@ -316,9 +403,12 @@ func (q *call) store(k *kindDef, o *object) *answer {
 	if ns != "" {
 		meta.set("namespace", ns)
 	}
-	meta.set("uid", uuid(randomBytes(16)))
-	meta.set("resourceVersion", q.e.cluster.revision(q.now))
-	if s := o.get("spec"); s != nil && k.kind != "Pod" {
+	uid := uuid(randomBytes(16))
+	meta.set("uid", uid)
+	if q.param("dryRun") == "" { // what is not stored has no revision
+		meta.set("resourceVersion", q.e.cluster.revision(q.now))
+	}
+	if generations[k.kind] {
 		meta.set("generation", 1)
 	}
 	meta.set("creationTimestamp", stamp(q.now))
@@ -328,68 +418,98 @@ func (q *call) store(k *kindDef, o *object) *answer {
 		}
 	}
 	o.set("metadata", meta)
-	o.del("status")
 	switch k.kind {
 	case "Pod":
-		defaults(o.at("spec"))
 		o.set("status", fieldsOf("phase", "Pending", "qosClass", "BestEffort"))
 	case "Namespace":
 		o.set("spec", fieldsOf("finalizers", words("kubernetes")))
 		o.set("status", fieldsOf("phase", "Active"))
-	case "DaemonSet":
-		o.set("status", fieldsOf("currentNumberScheduled", 0, "numberMisscheduled", 0, "desiredNumberScheduled", 0, "numberReady", 0))
-	case "Deployment", "StatefulSet", "ReplicaSet", "Job", "CronJob", "ReplicationController":
-		if s := o.at("spec"); k.kind == "Deployment" && s.get("replicas") == nil {
-			s.setFirst("replicas", 1)
+		if q.param("dryRun") == "" {
+			q.furnish(n)
 		}
+	case "DaemonSet":
+		child(meta, "annotations").set("deprecated.daemonset.template.generation", "1")
+		o.set("status", fieldsOf("currentNumberScheduled", 0, "numberMisscheduled", 0, "desiredNumberScheduled", 0, "numberReady", 0))
+	case "StatefulSet":
+		o.set("status", fieldsOf("replicas", 0, "availableReplicas", 0))
+	case "ReplicaSet", "ReplicationController":
+		o.set("status", fieldsOf("replicas", 0))
+	case "Job":
+		q.jobLabels(o, uid)
+		o.set("status", &object{})
+	case "Deployment", "CronJob":
 		o.set("status", &object{})
 	case "Service":
-		s, ok := o.get("spec").(*object)
-		if !ok {
-			return q.deny(invalid(k, n, "spec.ports", "FieldValueRequired", "Required value"), k, o)
-		}
-		if s.str("clusterIP") == "" {
-			b := randomBytes(2)
-			ip := fmt.Sprintf("10.%d.%d.%d", 96+int(b[0])%16, b[0], 1+int(b[1])%254)
+		s := o.at("spec")
+		if s.str("clusterIP") == "" && s.str("type") != "ExternalName" {
+			b := randomBytes(3)
+			ip := fmt.Sprintf("10.%d.%d.%d", 96+int(b[0])%16, b[1], 1+int(b[2])%254)
 			s.set("clusterIP", ip)
 			s.set("clusterIPs", words(ip))
 		}
-		if s.str("type") == "" {
-			s.set("type", "ClusterIP")
+		if t := s.str("type"); t == "NodePort" || t == "LoadBalancer" {
+			for _, p := range objects(s.list("ports")) {
+				b := randomBytes(2)
+				fill(p, "nodePort", 30000+(int(b[0])<<8|int(b[1]))%2768)
+			}
 		}
+		arrange(s, serviceFields)
 		o.set("status", fieldsOf("loadBalancer", &object{}))
 	}
-	q.save(k, o, n)
+	if top := topFields(k); top != nil {
+		arrange(o, top)
+	}
+	sortMaps(o)
+	q.save(k, q.scheduled(k, o), n)
 	return q.deny(&answer{status: 201, obj: single(k, o)}, k, o)
 }
 
-// defaults fills in what the API server fills in on a pod.
-func defaults(spec *object) {
-	for _, c := range spec.list("containers") {
-		c, _ := c.(*object)
-		for _, f := range []field{{"resources", &object{}}, {"terminationMessagePath", "/dev/termination-log"}, {"terminationMessagePolicy", "File"}} {
-			if !c.has(f.key) {
-				c.set(f.key, f.val)
-			}
-		}
-		if c.str("imagePullPolicy") == "" {
-			policy := "IfNotPresent"
-			if image := c.str("image"); strings.HasSuffix(image, ":latest") || !strings.Contains(image[strings.LastIndexByte(image, '/')+1:], ":") {
-				policy = "Always"
-			}
-			c.set("imagePullPolicy", policy)
+// scheduled is a new pod as the scheduler leaves it a moment later: on the
+// one node there is, unless it asks for another. The answer to its creation
+// is sent before that, and does not have it.
+func (q *call) scheduled(k *kindDef, o *object) *object {
+	spec := o.at("spec")
+	if k.kind != "Pod" || spec.get("nodeName") != nil || spec.get("nodeSelector") != nil || spec.get("affinity") != nil || spec.str("schedulerName") != "default-scheduler" {
+		return o
+	}
+	o = o.clone()
+	o.at("spec").set("nodeName", q.e.cluster.hostname)
+	arrange(o.at("spec"), podFields)
+	o.at("metadata").set("resourceVersion", q.e.cluster.revision(q.now))
+	o.set("status", fieldsOf("phase", "Pending", "conditions", []any{fieldsOf("type", "PodScheduled", "status", "True",
+		"lastProbeTime", nil, "lastTransitionTime", stamp(q.now))}, "qosClass", o.at("status").str("qosClass")))
+	return o
+}
+
+// jobLabels ties a job to the pods it would make.
+func (q *call) jobLabels(o *object, uid string) {
+	spec, n := o.at("spec"), name(o)
+	if spec.get("selector") != nil {
+		return // theirs, with manualSelector
+	}
+	for _, m := range []*object{o.at("metadata"), spec.at("template", "metadata")} {
+		l := child(m, "labels")
+		for _, f := range []field{{"batch.kubernetes.io/controller-uid", uid}, {"batch.kubernetes.io/job-name", n}, {"controller-uid", uid}, {"job-name", n}} {
+			l.set(f.key, f.val)
 		}
 	}
-	for _, f := range []field{{"restartPolicy", "Always"}, {"terminationGracePeriodSeconds", 30}, {"dnsPolicy", "ClusterFirst"},
-		{"serviceAccountName", "default"}, {"serviceAccount", "default"}, {"securityContext", &object{}}, {"schedulerName", "default-scheduler"},
-		{"tolerations", []any{
-			fieldsOf("key", "node.kubernetes.io/not-ready", "operator", "Exists", "effect", "NoExecute", "tolerationSeconds", 300),
-			fieldsOf("key", "node.kubernetes.io/unreachable", "operator", "Exists", "effect", "NoExecute", "tolerationSeconds", 300)}},
-		{"priority", 0}, {"enableServiceLinks", true}, {"preemptionPolicy", "PreemptLowerPriority"}} {
-		if !spec.has(f.key) {
-			spec.set(f.key, f.val)
-		}
+	spec.set("selector", fieldsOf("matchLabels", fieldsOf("batch.kubernetes.io/controller-uid", uid)))
+	arrange(spec, jobFields)
+}
+
+// furnish puts in a new namespace what the controller manager would have by
+// the time anyone looks.
+func (q *call) furnish(ns string) {
+	meta := func(n string) *object {
+		return fieldsOf("name", n, "namespace", ns, "uid", uuid(randomBytes(16)), "resourceVersion", q.e.cluster.revision(q.now), "creationTimestamp", stamp(q.now))
 	}
+	put := func(resource, n string, o *object) {
+		q.e.store.put(key{q.Source, resource, ns, n}, o, int64(len(encode(o, false, false)))+512, q.now)
+	}
+	put("serviceaccounts", "default", fieldsOf("metadata", meta("default")))
+	m := meta("kube-root-ca.crt")
+	m.set("annotations", fieldsOf("kubernetes.io/description", rootCAText))
+	put("configmaps", "kube-root-ca.crt", fieldsOf("metadata", m, "data", fieldsOf("ca.crt", string(q.e.cfg.Identity.caPEM))))
 }
 
 // change is PUT and PATCH.
@@ -397,6 +517,9 @@ func (q *call) change(k *kindDef) *answer {
 	current := q.find(k, q.scope(k), q.info.Name)
 	media, _, _ := mime.ParseMediaType(q.r.Header.Get("Content-Type"))
 	apply := media == "application/apply-patch+yaml"
+	if q.info.Verb == "patch" && !apply && !slices.Contains([]string{"application/json-patch+json", "application/merge-patch+json", "application/strategic-merge-patch+json"}, media) {
+		return failure(415, "UnsupportedMediaType", "415: Unsupported Media Type", &object{})
+	}
 	if current == nil && !apply {
 		return notFound(k, q.info.Name)
 	}
@@ -408,52 +531,83 @@ func (q *call) change(k *kindDef) *answer {
 		if current == nil {
 			return q.store(k, o)
 		}
-		o.del("kind")
-		o.del("apiVersion")
-		meta := current.at("metadata").clone()
-		for _, f := range []string{"labels", "annotations"} {
-			meta.del(f)
-			if v := o.at("metadata").get(f); v != nil {
-				meta.set(f, v)
-			}
-		}
-		o.set("metadata", meta)
-		if s := current.get("status"); s != nil {
-			o.set("status", clone(s))
-		}
-		return q.changed(k, o, o)
+		return q.changed(k, current, o)
 	}
-	next := current.clone()
+	next := single(k, current.clone())
 	if media == "application/json-patch+json" {
-		// Recorded whole, and not applied.
-		return q.changed(k, next, next)
+		v, err := decodeAny(q.body)
+		ops, ok := v.([]any)
+		if err == nil && !ok {
+			err = fmt.Errorf("json: cannot unmarshal %s into Go value of type []handlers.jsonPatchOp", or(map[bool]string{true: "object"}[isObject(v)], jsonKind(v)))
+		}
+		if err != nil {
+			return q.deny(badRequest("error decoding patch: "+err.Error()), k, nil)
+		}
+		if err := jsonPatch(next, ops); err != nil {
+			return q.deny(failure(422, "Invalid", err.Error(), &object{}), k, next)
+		}
+	} else {
+		patch, bad := q.parse(k)
+		if bad != nil {
+			return bad
+		}
+		if media == "application/strategic-merge-patch+json" {
+			strategic(next, patch)
+		} else {
+			merge(next, patch)
+		}
 	}
-	patch, bad := q.parse(k)
-	if bad != nil {
-		return bad
+	if why := undecodable(k, next); why != "" {
+		return q.deny(badRequest(why), k, next)
 	}
-	for _, f := range []string{"kind", "apiVersion", "status"} {
-		patch.del(f)
+	if bad := q.unknownFields(k, next); bad != nil {
+		return q.deny(bad, k, next)
 	}
-	merge(next, patch)
-	// What a client may not change stays, whatever the patch did to it.
-	meta, ok := next.get("metadata").(*object)
-	if !ok {
-		meta = current.at("metadata").clone()
-		next.set("metadata", meta)
+	return q.changed(k, current, next)
+}
+
+func isObject(v any) bool { _, ok := v.(*object); return ok }
+
+// changed puts an object in the place of the one there, keeping what a client
+// may not change whatever it sent.
+func (q *call) changed(k *kindDef, current, o *object) *answer {
+	o.del("kind")
+	o.del("apiVersion")
+	o.del("status")
+	if s := current.get("status"); s != nil {
+		o.set("status", clone(s))
 	}
-	for _, f := range []string{"name", "namespace", "uid", "creationTimestamp"} {
-		if v := current.at("metadata").get(f); v != nil {
+	was, sent := current.at("metadata"), child(o, "metadata")
+	meta := &object{}
+	for _, f := range was.fields {
+		switch f.key {
+		case "labels", "annotations", "ownerReferences", "finalizers":
+		default:
+			meta.set(f.key, f.val)
+		}
+	}
+	for _, f := range []string{"labels", "annotations", "ownerReferences", "finalizers"} {
+		if v := sent.get(f); v != nil {
 			meta.set(f, v)
 		}
 	}
-	return q.changed(k, next, next)
-}
-
-func (q *call) changed(k *kindDef, o, seen *object) *answer {
-	o.at("metadata").set("resourceVersion", q.e.cluster.revision(q.now))
+	o.set("metadata", meta)
+	complete(k.kind, o)
+	if wrong := validate(k, o, current); wrong != nil {
+		return q.deny(invalid(k, q.info.Name, wrong...), k, o)
+	}
+	if top := topFields(k); top != nil {
+		arrange(o, top)
+	}
+	if generations[k.kind] && !same(current.get("spec"), o.get("spec")) {
+		meta.set("generation", integer(was.get("generation"))+1)
+	}
+	sortMaps(o)
+	if !same(current, o) { // what changes nothing makes no revision
+		meta.set("resourceVersion", q.e.cluster.revision(q.now))
+	}
 	q.save(k, o, q.info.Name)
-	return q.deny(&answer{status: 200, obj: single(k, o)}, k, seen)
+	return q.deny(&answer{status: 200, obj: single(k, o)}, k, o)
 }
 
 func (q *call) remove(k *kindDef) *answer {
@@ -469,6 +623,10 @@ func (q *call) remove(k *kindDef) *answer {
 		if gone, bad = q.selected(k); bad != nil {
 			return bad
 		}
+	}
+	policy, bad := q.propagation()
+	if bad != nil {
+		return bad
 	}
 	if k.plural == "namespaces" && slices.Contains([]string{"default", "kube-system", "kube-public"}, q.info.Name) {
 		return q.deny(failure(403, "Forbidden", fmt.Sprintf("namespaces %q is forbidden: this namespace may not be deleted", q.info.Name),
@@ -487,17 +645,67 @@ func (q *call) remove(k *kindDef) *answer {
 	meta := o.at("metadata")
 	switch k.kind {
 	case "Pod":
-		meta.set("deletionTimestamp", stamp(q.now.Add(30*time.Second)))
-		meta.set("deletionGracePeriodSeconds", 30)
+		grace := 30
+		if o.at("spec").str("nodeName") == "" {
+			grace = 0 // nothing runs it, so nothing has to stop it
+		}
+		end(o, stamp(q.now.Add(time.Duration(grace)*time.Second)), grace)
 		return q.deny(&answer{status: 200, obj: single(k, o)}, k, nil)
 	case "Namespace":
-		meta.set("deletionTimestamp", stamp(q.now))
+		end(o, stamp(q.now), -1)
 		o.set("status", fieldsOf("phase", "Terminating"))
+		return q.deny(&answer{status: 200, obj: single(k, o)}, k, nil)
+	case "Service", "ServiceAccount", "PersistentVolumeClaim", "PersistentVolume", "PodTemplate", "ResourceQuota":
+		meta.set("resourceVersion", q.e.cluster.revision(q.now))
+		return q.deny(&answer{status: 200, obj: single(k, o)}, k, nil)
+	}
+	if policy == "" && k.kind == "Job" {
+		q.warnings = append(q.warnings, "child pods are preserved by default when jobs are deleted; set propagationPolicy=Background to remove them or set propagationPolicy=Orphan to suppress this warning")
+		policy = "Orphan"
+	}
+	if last := map[string]string{"Orphan": "orphan", "Foreground": "foregroundDeletion"}[policy]; last != "" {
+		// Something has to happen to what it owns before it can go.
+		if generations[k.kind] {
+			meta.set("generation", integer(meta.get("generation"))+1)
+		}
+		meta.set("resourceVersion", q.e.cluster.revision(q.now))
+		end(o, stamp(q.now), 0)
+		o.at("metadata").set("finalizers", words(last))
 		return q.deny(&answer{status: 200, obj: single(k, o)}, k, nil)
 	}
 	d := details(q.info.Name, k.group, k.plural)
 	d.set("uid", meta.str("uid"))
 	return q.deny(&answer{status: 200, obj: fieldsOf("kind", "Status", "apiVersion", "v1", "metadata", &object{}, "status", "Success", "details", d)}, k, nil)
+}
+
+// propagation is what a deletion asks to be done with what the object owns.
+func (q *call) propagation() (string, *answer) {
+	policy := q.param("propagationPolicy")
+	if policy == "" && len(q.body) > 0 {
+		if o, err := decode(q.body); err == nil {
+			policy = o.str("propagationPolicy")
+		}
+	}
+	if !slices.Contains([]string{"", "Orphan", "Foreground", "Background"}, policy) {
+		return "", invalid(&kindDef{kind: "DeleteOptions", group: "meta.k8s.io"}, "", cause{"propagationPolicy", "FieldValueNotSupported",
+			fmt.Sprintf(`Unsupported value: %q: supported values: "Foreground", "Background", "Orphan", "nil"`, clip(policy, 256))})
+	}
+	return policy, nil
+}
+
+// end marks an object as going. grace is in seconds, or negative for none.
+func end(o *object, at string, grace int) {
+	meta := &object{}
+	for _, f := range o.at("metadata").fields {
+		meta.fields = append(meta.fields, f)
+		if f.key == "creationTimestamp" {
+			meta.set("deletionTimestamp", at)
+			if grace >= 0 {
+				meta.set("deletionGracePeriodSeconds", grace)
+			}
+		}
+	}
+	o.set("metadata", meta)
 }
 
 // --- subresources -----------------------------------------------------------
@@ -510,7 +718,7 @@ const kubeletError = "remote error: tls: internal error"
 func (q *call) subresource(k *kindDef) *answer {
 	sub := q.info.Subresource
 	if !slices.Contains(k.subs, sub) {
-		return notFoundPage()
+		return q.unserved()
 	}
 	o := q.find(k, q.scope(k), q.info.Name)
 	if o == nil {
@@ -520,6 +728,18 @@ func (q *call) subresource(k *kindDef) *answer {
 	refused := func(a *answer, reason string) *answer {
 		a.denied, a.detail = []string{reason}, detail
 		return a
+	}
+	// A pod nothing runs has no kubelet to ask.
+	if k.kind == "Pod" && o.at("spec").str("nodeName") == "" {
+		reason := map[string]string{"exec": "k8s_exec", "attach": "k8s_exec", "portforward": "k8s_port_forward"}[sub]
+		switch {
+		case sub == "log":
+			return &answer{status: 204}
+		case reason != "":
+			detail["command"] = strings.Join(q.query["command"], " ")
+			detail["ports"] = strings.Join(q.query["ports"], " ")
+			return refused(badRequest("pod "+q.info.Name+" does not have a host assigned"), reason)
+		}
 	}
 	switch sub {
 	case "exec", "attach":
@@ -605,8 +825,8 @@ func (q *call) issueToken(o *object, detail map[string]string) *answer {
 		life = 3600
 	}
 	if life < 600 {
-		return invalid(&kindDef{group: "authentication.k8s.io", kind: "TokenRequest"}, "", "spec.expirationSeconds", "FieldValueInvalid",
-			fmt.Sprintf("Invalid value: %d: may not specify a duration less than 10 minutes", life))
+		return invalid(&kindDef{group: "authentication.k8s.io", kind: "TokenRequest"}, "", cause{"spec.expirationSeconds", "FieldValueInvalid",
+			fmt.Sprintf("Invalid value: %d: may not specify a duration less than 10 minutes", life)})
 	}
 	life = min(life, 1<<32)
 	ns, n := q.info.Namespace, q.info.Name

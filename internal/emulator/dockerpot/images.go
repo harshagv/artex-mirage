@@ -367,6 +367,11 @@ func (q *call) distribution() *apiError {
 }
 
 func (q *call) diskUsage() *apiError {
+	for _, t := range q.form["type"] {
+		if !slices.Contains([]string{"container", "image", "volume", "build-cache"}, t) {
+			return errorf(400, "unknown object type: %s", t)
+		}
+	}
 	w := q.lock()
 	defer w.mu.Unlock()
 	var total int64
@@ -469,20 +474,28 @@ func (q *call) removeImage() *apiError {
 			tags++
 		}
 	}
+	byID := strings.HasPrefix(i.id, strings.TrimPrefix(q.vars[0], "sha256:"))
 	for _, c := range w.containers {
 		if c.image.id != i.id || tags > 1 {
 			continue
 		}
-		if c.running {
-			return errorf(409, "conflict: unable to remove repository reference %q (must force) - container %s is using its referenced image %s", q.vars[0], c.id[:12], i.id[:12])
-		}
-		if !q.yes("force") {
+		switch {
+		case c.running && byID:
+			return errorf(409, "conflict: unable to delete %s (cannot be forced) - image is being used by running container %s", i.id[:12], c.id[:12])
+		case q.yes("force") && !c.running:
+		case byID:
 			return errorf(409, "conflict: unable to delete %s (must be forced) - image is being used by stopped container %s", i.id[:12], c.id[:12])
+		default:
+			return errorf(409, "conflict: unable to remove repository reference %q (must force) - container %s is using its referenced image %s", q.vars[0], c.id[:12], i.id[:12])
 		}
 	}
 	w.images = slices.DeleteFunc(w.images, func(x *image) bool { return x == i })
 	out := []imageDeleted{}
-	for _, t := range append(i.tags(), i.digests()...) {
+	names := i.tags()
+	if tags == 1 {
+		names = append(names, i.digests()...)
+	}
+	for _, t := range names {
 		out = append(out, imageDeleted{Untagged: t})
 	}
 	if tags == 1 {
@@ -589,13 +602,25 @@ func (q *call) createNetwork() *apiError {
 		return err
 	}
 	q.deny("docker_write", map[string]string{"network": b.Name, "driver": b.Driver})
-	if b.Name == "" || strings.ContainsAny(b.Name, "/ ") {
-		return errorf(400, "invalid network name \"%s\": only [a-zA-Z0-9][a-zA-Z0-9_.-] are allowed", b.Name)
+	switch b.Name {
+	case "":
+		return errorf(500, "invalid name: %s", b.Name)
+	case "bridge", "host", "none":
+		return errorf(403, "operation is not permitted on predefined %s network ", b.Name)
+	}
+	switch b.Driver {
+	case "", "default", "bridge", "host", "null", "macvlan", "ipvlan", "overlay":
+	default:
+		return errorf(404, "plugin %q not found", b.Driver)
 	}
 	w := q.lock()
 	defer w.mu.Unlock()
-	if w.findNetwork(b.Name) != nil {
-		return errorf(409, "network with name %s already exists", b.Name)
+	warning := ""
+	if x := w.findNetwork(b.Name); x != nil && x.Name == b.Name {
+		if b.CheckDuplicate {
+			return errorf(409, "network with name %s already exists", b.Name)
+		}
+		warning = "Network with name " + b.Name + " (id : " + x.ID + ") already exists"
 	}
 	if b.Driver == "" {
 		b.Driver = "bridge"
@@ -610,7 +635,7 @@ func (q *call) createNetwork() *apiError {
 	return q.json(201, struct {
 		ID      string `json:"Id"`
 		Warning string
-	}{n.ID, ""})
+	}{n.ID, warning})
 }
 
 // connectNetwork is connect and disconnect.
@@ -655,6 +680,15 @@ func (q *call) removeNetwork() *apiError {
 		return errorf(404, "network %s not found", q.vars[0])
 	}
 	q.deny("docker_delete", map[string]string{"network": n.Name})
+	same := 0
+	for _, x := range w.networks {
+		if x.Name == q.vars[0] {
+			same++
+		}
+	}
+	if same > 1 {
+		return errorf(400, "network %s is ambiguous (%d matches found based on name)", n.Name, same)
+	}
 	if n.Name == "bridge" || n.Name == "host" || n.Name == "none" {
 		return errorf(403, "%s is a pre-defined network and cannot be removed", n.Name)
 	}

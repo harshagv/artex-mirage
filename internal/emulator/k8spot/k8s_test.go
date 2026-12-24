@@ -272,7 +272,7 @@ func TestAnswersAsAnAPIServer(t *testing.T) {
 	}
 	// Every resource discovery offers is served.
 	for _, k := range resources {
-		if !k.reviewOnly {
+		if !k.reviewOnly && (k.verbs == nil || slices.Contains(k.verbs, "list")) {
 			path := "/apis/" + k.group + "/" + k.version + "/" + k.plural
 			if k.group == "" {
 				path = "/api/v1/" + k.plural
@@ -292,7 +292,7 @@ func TestWhatKubectlPrints(t *testing.T) {
 		"/api/v1/pods":                    "Name Ready Status Restarts Age",
 		"/api/v1/namespaces/prod/secrets": "Name Type Data Age",
 		"/apis/rbac.authorization.k8s.io/v1/clusterrolebindings": "Name Role Age",
-		"/apis/storage.k8s.io/v1/storageclasses":                 "Name Created At",
+		"/apis/storage.k8s.io/v1/storageclasses":                 "Name Provisioner ReclaimPolicy VolumeBindingMode AllowVolumeExpansion Age",
 	} {
 		r := c.want(200, c.do("GET", path, "", accept...))
 		var got []string
@@ -583,7 +583,7 @@ func TestChangingWhatIsThere(t *testing.T) {
 	c.want(405, c.do("PUT", "/api/v1/pods", string(full)))
 	// Server-side apply makes what is not there.
 	c.want(201, c.do("PATCH", "/api/v1/namespaces/prod/pods/node-shell?fieldManager=k", evilPod, "Content-Type", "application/apply-patch+yaml"))
-	c.want(200, c.do("PATCH", dep, `[{"op":"remove","path":"/spec"}]`, "Content-Type", "application/json-patch+json"))
+	c.want(422, c.do("PATCH", dep, `[{"op":"remove","path":"/spec"}]`, "Content-Type", "application/json-patch+json"))
 	// dry-run keeps nothing.
 	c.want(201, c.do("POST", "/api/v1/namespaces?dryRun=All", `{"kind":"Namespace","apiVersion":"v1","metadata":{"name":"dry"}}`))
 	c.want(404, c.do("GET", "/api/v1/namespaces/dry", ""))
@@ -606,12 +606,12 @@ func TestBadObjectsAreRefusedInTheServersWords(t *testing.T) {
 		{pods, `{"kind":"Pod","apiVersion":"v1","spec":{"containers":[{"name":"a","image":"b"}]}}`, 422, "name or generateName is required"},
 		{pods, `{"kind":"Pod","apiVersion":"v1","metadata":{"name":"../x"},"spec":{"containers":[{"name":"a","image":"b"}]}}`, 422, "a lowercase RFC 1123 subdomain"},
 		{pods, `{"kind":"Pod","apiVersion":"v1","metadata":{"name":"x","namespace":"prod"}}`, 400, "the namespace of the provided object does not match"},
-		{pods, `{"metadata":{}}`, 400, "Object 'Kind' is missing"},
+		{pods, `{"metadata":{}}`, 422, `Pod "" is invalid: [metadata.name: Required value: name or generateName is required, spec.containers: Required value]`},
 		{pods, `{"kind":"Secret","apiVersion":"v1"}`, 400, "cannot be handled as a Pod"},
 		{pods, `{"kind":`, 400, "json parse error"},
 		{pods, `[]`, 400, "json parse error"},
 		{pods, `{}{}`, 400, "json parse error"},
-		{pods, `{"a":` + strings.Repeat("[", 5000), 400, "exceeded max depth"},
+		{pods, `{"a":` + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + "}", 400, "exceeded max depth"},
 		{"/api/v1/namespaces/nope/pods", strings.Replace(evilPod, `"namespace":"prod"`, `"namespace":"nope"`, 1), 404, `namespaces "nope" not found`},
 		{"/api/v1/pods", evilPod, 405, "does not allow this method"},
 	} {
@@ -655,11 +655,12 @@ func envelope(apiVersion, kind string, raw []byte) string {
 func TestProtobufIsReadAsTheJSONItStandsFor(t *testing.T) {
 	c := start(t, Config{})
 	container := cat(pb(1, "c"), pb(2, "evil"), pb(3, "sh"), pb(3, "-c"), pb(12, "lifecycle"), pb(15, cat(pb(1, pb(1, "SYS_ADMIN")), pb(2, 1))))
+	label := cat(pb(1, "k"), pb(2, "v"))
 	meta := func(n string) []byte {
-		return pb(1, cat(pb(1, n), pb(2, ""), pb(8, ""), pb(11, cat(pb(1, "k"), pb(2, "v")))))
+		return pb(1, cat(pb(1, n), pb(2, ""), pb(8, ""), pb(11, label)))
 	}
 	spec := cat(pb(1, cat(pb(1, "h"), pb(2, pb(1, cat(pb(1, "/"), pb(2, "")))))), pb(2, container), pb(11, 0), pb(12, 1))
-	dep := envelope("apps/v1", "Deployment", cat(meta("d"), pb(2, cat(pb(1, 2), pb(3, cat(pb(1, ""), pb(2, spec))))), pb(3, "")))
+	dep := envelope("apps/v1", "Deployment", cat(meta("d"), pb(2, cat(pb(1, 2), pb(2, pb(1, label)), pb(3, cat(pb(1, pb(11, label)), pb(2, spec))))), pb(3, "")))
 	r := c.want(201, c.do("POST", "/apis/apps/v1/namespaces/prod/deployments", dep, "Content-Type", protobufType))
 	if r.obj.at("metadata", "labels").str("k") != "v" || replicas(r.obj.at("spec")) != 2 {
 		t.Errorf("created: %s", r.body)

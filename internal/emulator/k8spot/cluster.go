@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,8 @@ const (
 	anonymousUser  = "system:anonymous"
 )
 
+const rootCAText = "Contains a CA bundle that can be used to verify the kube-apiserver when using internal endpoints such as the internal service IP or kubernetes.default.svc. No other usage is guaranteed across distributions of Kubernetes clusters."
+
 // cluster holds the synthetic objects, by qualified resource, without the
 // kind and apiVersion a list leaves out.
 type cluster struct {
@@ -53,6 +56,7 @@ const day = 24 * time.Hour
 func newCluster(id *Identity, hostname string, anonymousAdmin bool) (*cluster, error) {
 	c := &cluster{id: id, hostname: hostname, objects: map[string][]*object{}}
 	b := &builder{c: c}
+	b.bootstrap()
 	b.namespaces()
 	b.node()
 	b.system()
@@ -80,26 +84,44 @@ type builder struct {
 
 // add parses body, puts metadata before it, and files the object.
 func (b *builder) add(resource, ns, name string, age time.Duration, meta, body string) {
-	created := b.c.id.installed.Add(age)
-	m := `{"name":` + js(name)
-	if ns != "" {
-		m += `,"namespace":` + js(ns)
-	}
-	m += `,"uid":` + js(b.c.id.uid(resource+"/"+ns+"/"+name)) +
-		`,"resourceVersion":` + js(b.c.revision(created.Add(time.Duration(len(name))*time.Second))) +
-		`,"creationTimestamp":` + js(stamp(created))
-	if meta != "" {
-		m += "," + meta
-	}
-	text := `{"metadata":` + m + `}`
+	text := `{"metadata":{` + meta + `}`
 	if body != "" {
 		text += "," + body
 	}
 	o, err := decode([]byte(text + "}"))
-	if err != nil && b.err == nil {
-		b.err = fmt.Errorf("k8spot: %s %s: %w", resource, name, err)
+	if err != nil {
+		if b.err == nil {
+			b.err = fmt.Errorf("k8spot: %s %s: %w", resource, name, err)
+		}
+		return
+	}
+	o.set("metadata", b.meta(resource, ns, name, age, o.at("metadata")))
+	plural, group, _ := strings.Cut(resource, ".")
+	if i := slices.IndexFunc(resources, func(k *kindDef) bool { return k.plural == plural && k.group == group }); i >= 0 {
+		complete(resources[i].kind, o)
 	}
 	b.c.objects[resource] = append(b.c.objects[resource], o)
+}
+
+// meta is an object's metadata, in the API's order, with what more adds.
+func (b *builder) meta(resource, ns, name string, age time.Duration, more *object) *object {
+	created := b.c.id.installed.Add(age)
+	m := fieldsOf("name", name)
+	if ns != "" {
+		m.set("namespace", ns)
+	}
+	m.set("uid", b.c.id.uid(resource+"/"+ns+"/"+name))
+	m.set("resourceVersion", b.c.revision(created.Add(time.Duration(len(name))*time.Second)))
+	if g := more.get("generation"); g != nil {
+		m.set("generation", g)
+	}
+	m.set("creationTimestamp", stamp(created))
+	for _, f := range more.fields {
+		if !m.has(f.key) {
+			m.fields = append(m.fields, f)
+		}
+	}
+	return m
 }
 
 func (b *builder) namespaces() {
@@ -111,7 +133,7 @@ func (b *builder) namespaces() {
 			`"spec":{"finalizers":["kubernetes"]},"status":{"phase":"Active"}`)
 		b.add("serviceaccounts", n.name, "default", n.age+4*time.Second, "", "")
 		b.add("configmaps", n.name, "kube-root-ca.crt", n.age+4*time.Second,
-			`"annotations":{"kubernetes.io/description":"Contains a CA bundle that can be used to verify the kube-apiserver when using internal endpoints such as the internal service IP or kubernetes.default.svc. No other usage is guaranteed across distributions of Kubernetes clusters."}`,
+			`"annotations":{"kubernetes.io/description":`+js(rootCAText)+`}`,
 			`"data":{"ca.crt":`+js(string(b.c.id.caPEM))+`}`)
 	}
 }
@@ -153,6 +175,7 @@ type container struct {
 // apiVersion/kind/name of what made it.
 func (b *builder) pod(ns, name, labels, account, ip string, age time.Duration, owner [3]string, extra string, cs ...container) {
 	started := b.c.id.installed.Add(age + 9*time.Second)
+	static := owner[1] == "Node"
 	var specs, states []string
 	for _, c := range cs {
 		s := `{"name":` + js(c.name) + `,"image":` + js(c.image)
@@ -167,19 +190,52 @@ func (b *builder) pod(ns, name, labels, account, ip string, age time.Duration, o
 		states = append(states, `{"name":`+js(c.name)+`,"state":{"running":{"startedAt":`+js(stamp(started))+`}},"lastState":{},"ready":true,"restartCount":0,"image":`+js(c.image)+
 			`,"imageID":`+js(imageID(b.c.id, c.image))+`,"containerID":"containerd://`+fmt.Sprintf("%x", b.c.id.derive("container/"+ns+"/"+name+"/"+c.name))+`","started":true}`)
 	}
-	spec := `"spec":{"containers":[` + strings.Join(specs, ",") + `],"restartPolicy":"Always","terminationGracePeriodSeconds":30,"dnsPolicy":"ClusterFirst","serviceAccountName":` + js(account) + `,"serviceAccount":` + js(account) + `,"nodeName":` + js(b.c.hostname)
+	spec := `"spec":{"containers":[` + strings.Join(specs, ",") + `],"nodeName":` + js(b.c.hostname)
+	if !static {
+		spec += `,"serviceAccountName":` + js(account)
+	}
 	if ip == "" {
 		ip = nodeIP
 		spec += `,"hostNetwork":true`
 	}
-	spec += extra + `,"securityContext":{},"schedulerName":"default-scheduler","priority":0,"enableServiceLinks":true,"preemptionPolicy":"PreemptLowerPriority"}`
+	meta := ""
+	switch owner[1] {
+	case "Node": // the kubelet's own, from a file, and mirrored here
+		sum := js(fmt.Sprintf("%x", b.c.id.derive("static/" + name)[:16]))
+		meta = `"annotations":{"kubernetes.io/config.hash":` + sum + `,"kubernetes.io/config.mirror":` + sum +
+			`,"kubernetes.io/config.seen":` + js(b.c.id.installed.UTC().Format("2006-01-02T15:04:05.000000000Z")) + `,"kubernetes.io/config.source":"file"},`
+		spec += `,"tolerations":[{"operator":"Exists","effect":"NoExecute"}],"automountServiceAccountToken":false`
+	case "DaemonSet":
+		spec += `,"tolerations":[{"operator":"Exists"}`
+		for _, t := range []string{"not-ready NoExecute", "unreachable NoExecute", "disk-pressure NoSchedule", "memory-pressure NoSchedule", "pid-pressure NoSchedule", "unschedulable NoSchedule", "network-unavailable NoSchedule"} {
+			key, effect, _ := strings.Cut(t, " ")
+			spec += `,{"key":"node.kubernetes.io/` + key + `","operator":"Exists","effect":"` + effect + `"}`
+		}
+		spec += `]`
+	}
+	spec += extra + "}"
 	at := js(stamp(started))
 	cond := func(kind string) string {
 		return `{"type":"` + kind + `","status":"True","lastProbeTime":null,"lastTransitionTime":` + at + `}`
 	}
-	b.add("pods", ns, name, age, `"labels":`+labels+`,"ownerReferences":[`+b.owner(ns, owner)+`]`,
+	b.add("pods", ns, name, age, `"labels":`+labels+`,`+meta+`"ownerReferences":[`+b.owner(ns, owner)+`]`,
 		spec+`,"status":{"phase":"Running","conditions":[`+cond("Initialized")+","+cond("Ready")+","+cond("ContainersReady")+","+cond("PodScheduled")+
 			`],"hostIP":"`+nodeIP+`","podIP":"`+ip+`","podIPs":[{"ip":"`+ip+`"}],"startTime":`+at+`,"containerStatuses":[`+strings.Join(states, ",")+`],"qosClass":"BestEffort"}`)
+	pods := b.c.objects["pods"]
+	podDefaults(pods[len(pods)-1].at("spec"), suffix(b.c.id.derive("token/"+ns+"/"+name), 5))
+	if static {
+		s := pods[len(pods)-1].at("spec")
+		for _, f := range []string{"automountServiceAccountToken", "serviceAccountName", "serviceAccount"} {
+			s.del(f)
+		}
+	}
+}
+
+// critical is the priority class kubeadm and flannel give what the cluster
+// cannot do without.
+func critical(name string) string {
+	return map[string]string{"coredns": `,"priorityClassName":"system-cluster-critical"`, "kube-proxy": `,"priorityClassName":"system-node-critical"`,
+		"kube-flannel-ds": `,"priorityClassName":"system-node-critical"`}[name]
 }
 
 func imageID(id *Identity, image string) string {
@@ -200,15 +256,19 @@ func (b *builder) owner(ns string, o [3]string) string {
 // deployment adds a deployment, its replica set and its running pods.
 func (b *builder) deployment(ns, name, hash, account string, age time.Duration, ips []string, c container) {
 	n := strconv.Itoa(len(ips))
-	labels := `{"app":` + js(name) + `}`
-	hashed := `{"app":` + js(name) + `,"pod-template-hash":` + js(hash) + `}`
+	label := `"app":` + js(name)
+	if name == "coredns" {
+		label = `"k8s-app":"kube-dns"`
+	}
+	labels := `{` + label + `}`
+	hashed := `{` + label + `,"pod-template-hash":` + js(hash) + `}`
 	env := ""
 	if c.env != "" {
 		env = `,"env":` + c.env
 	}
 	template := func(l string) string {
 		return `"template":{"metadata":{"creationTimestamp":null,"labels":` + l + `},"spec":{"containers":[{"name":` + js(c.name) + `,"image":` + js(c.image) + env +
-			`,"resources":{},"terminationMessagePath":"/dev/termination-log","terminationMessagePolicy":"File","imagePullPolicy":"IfNotPresent"}],"restartPolicy":"Always","terminationGracePeriodSeconds":30,"dnsPolicy":"ClusterFirst","serviceAccountName":` + js(account) + `,"serviceAccount":` + js(account) + `,"securityContext":{},"schedulerName":"default-scheduler"}}`
+			`,"resources":{},"terminationMessagePath":"/dev/termination-log","terminationMessagePolicy":"File","imagePullPolicy":"IfNotPresent"}],"restartPolicy":"Always","terminationGracePeriodSeconds":30,"dnsPolicy":"ClusterFirst","serviceAccountName":` + js(account) + critical(name) + `}}`
 	}
 	b.add("deployments.apps", ns, name, age, `"generation":1,"labels":`+labels+`,"annotations":{"deployment.kubernetes.io/revision":"1"}`,
 		`"spec":{"replicas":`+n+`,"selector":{"matchLabels":`+labels+`},`+template(labels)+`,"strategy":{"type":"RollingUpdate","rollingUpdate":{"maxUnavailable":"25%","maxSurge":"25%"}},"revisionHistoryLimit":10,"progressDeadlineSeconds":600},`+
@@ -218,16 +278,16 @@ func (b *builder) deployment(ns, name, hash, account string, age time.Duration, 
 		`"spec":{"replicas":`+n+`,"selector":{"matchLabels":`+hashed+`},`+template(hashed)+`},"status":{"replicas":`+n+`,"fullyLabeledReplicas":`+n+`,"readyReplicas":`+n+`,"availableReplicas":`+n+`,"observedGeneration":1}`)
 	for i, ip := range ips {
 		pod := rs + "-" + suffix(b.c.id.derive(fmt.Sprintf("pod/%s/%s/%d", ns, name, i)), 5)
-		b.pod(ns, pod, hashed, account, ip, age+time.Second, [3]string{"apps/v1", "ReplicaSet", rs}, "", c)
+		b.pod(ns, pod, hashed, account, ip, age+time.Second, [3]string{"apps/v1", "ReplicaSet", rs}, critical(name), c)
 	}
 }
 
 func (b *builder) daemonset(ns, name, account string, labels string, age time.Duration, c container) {
 	b.add("daemonsets.apps", ns, name, age, `"generation":1,"labels":`+labels+`,"annotations":{"deprecated.daemonset.template.generation":"1"}`,
-		`"spec":{"selector":{"matchLabels":`+labels+`},"template":{"metadata":{"creationTimestamp":null,"labels":`+labels+`},"spec":{"containers":[{"name":`+js(c.name)+`,"image":`+js(c.image)+`,"resources":{},"imagePullPolicy":"IfNotPresent"}],"restartPolicy":"Always","nodeSelector":{"kubernetes.io/os":"linux"},"serviceAccountName":`+js(account)+`,"hostNetwork":true,"tolerations":[{"operator":"Exists"}]}},"updateStrategy":{"type":"RollingUpdate","rollingUpdate":{"maxUnavailable":1,"maxSurge":0}},"revisionHistoryLimit":10},`+
+		`"spec":{"selector":{"matchLabels":`+labels+`},"template":{"metadata":{"creationTimestamp":null,"labels":`+labels+`},"spec":{"containers":[{"name":`+js(c.name)+`,"image":`+js(c.image)+`,"resources":{},"imagePullPolicy":"IfNotPresent"}],"restartPolicy":"Always","nodeSelector":{"kubernetes.io/os":"linux"},"serviceAccountName":`+js(account)+`,"hostNetwork":true,"tolerations":[{"operator":"Exists"}]`+critical(name)+`}},"updateStrategy":{"type":"RollingUpdate","rollingUpdate":{"maxUnavailable":1,"maxSurge":0}},"revisionHistoryLimit":10},`+
 			`"status":{"currentNumberScheduled":1,"numberMisscheduled":0,"desiredNumberScheduled":1,"numberReady":1,"observedGeneration":1,"updatedNumberScheduled":1,"numberAvailable":1}`)
 	pod := name + "-" + suffix(b.c.id.derive("pod/"+ns+"/"+name), 5)
-	b.pod(ns, pod, labels, account, "", age+time.Second, [3]string{"apps/v1", "DaemonSet", name}, "", c)
+	b.pod(ns, pod, labels, account, "", age+time.Second, [3]string{"apps/v1", "DaemonSet", name}, critical(name), c)
 }
 
 func (b *builder) system() {
@@ -253,10 +313,16 @@ func (b *builder) system() {
 	b.service("default", "kubernetes", serviceIP, `{"component":"apiserver","provider":"kubernetes"}`, "", 2*time.Second, `{"name":"https","protocol":"TCP","port":443,"targetPort":6443}`)
 	b.service("kube-system", "kube-dns", "10.96.0.10", `{"k8s-app":"kube-dns","kubernetes.io/cluster-service":"true","kubernetes.io/name":"CoreDNS"}`, `{"k8s-app":"kube-dns"}`, 7*time.Second,
 		`{"name":"dns","protocol":"UDP","port":53,"targetPort":53},{"name":"dns-tcp","protocol":"TCP","port":53,"targetPort":53},{"name":"metrics","protocol":"TCP","port":9153,"targetPort":9153}`)
-	for _, a := range []string{"coredns", "kube-proxy", "bootstrap-signer", "token-cleaner"} {
-		b.add("serviceaccounts", "kube-system", a, 6*time.Second, "", "")
-	}
 	b.add("serviceaccounts", "kube-flannel", "flannel", 2*time.Minute, `"labels":{"k8s-app":"flannel"}`, "")
+	b.add("endpoints", "default", "kubernetes", 2*time.Second, `"labels":{"endpointslice.kubernetes.io/skip-mirror":"true"}`,
+		`"subsets":[{"addresses":[{"ip":"`+nodeIP+`"}],"ports":[{"name":"https","port":6443,"protocol":"TCP"}]}]`)
+	b.endpoints("kube-system", "kube-dns", "k8s-app", `{"k8s-app":"kube-dns","kubernetes.io/cluster-service":"true","kubernetes.io/name":"CoreDNS"}`, 7*time.Second,
+		`{"name":"dns-tcp","port":53,"protocol":"TCP"},{"name":"dns","port":53,"protocol":"UDP"},{"name":"metrics","port":9153,"protocol":"TCP"}`)
+	for _, c := range []string{"scheduler", "controller-manager", "etcd-0"} { // asked, not stored: no uid
+		b.c.objects["componentstatuses"] = append(b.c.objects["componentstatuses"], fieldsOf("metadata", fieldsOf("name", c, "creationTimestamp", nil),
+			"conditions", []any{fieldsOf("type", "Healthy", "status", "True", "message", "ok")}))
+	}
+	b.add("configmaps", "kube-system", "kube-apiserver-legacy-service-account-token-tracking", 0, "", `"data":{"since":`+js(b.c.id.installed.UTC().Format(time.DateOnly))+`}`)
 	// Any client may read this one, credentials or none: it is how a new
 	// node learns the cluster's CA.
 	conf := "apiVersion: v1\nclusters:\n- cluster:\n    certificate-authority-data: " + b64(string(b.c.id.caPEM)) + "\n    server: https://" + nodeIP + ":6443\n  name: \"\"\ncontexts: null\ncurrent-context: \"\"\nkind: Config\npreferences: {}\nusers: null\n"
@@ -274,6 +340,18 @@ func (b *builder) service(ns, name, ip, labels, selector string, age time.Durati
 		`"spec":{"ports":[`+ports+`],`+selector+`"clusterIP":"`+ip+`","clusterIPs":["`+ip+`"],"type":"ClusterIP","sessionAffinity":"None","ipFamilies":["IPv4"],"ipFamilyPolicy":"SingleStack","internalTrafficPolicy":"Cluster"},"status":{"loadBalancer":{}}`)
 }
 
+// endpoints adds a service's: the pods of the deployment that backs it.
+func (b *builder) endpoints(ns, name, label, labels string, age time.Duration, ports string) {
+	var ready []string
+	for _, p := range b.c.objects["pods"] {
+		m := p.at("metadata")
+		if m.str("namespace") == ns && m.at("labels").str(label) == name {
+			ready = append(ready, `{"ip":`+js(p.at("status").str("podIP"))+`,"nodeName":`+js(b.c.hostname)+`,"targetRef":{"kind":"Pod","namespace":`+js(ns)+`,"name":`+js(m.str("name"))+`,"uid":`+js(m.str("uid"))+`}}`)
+		}
+	}
+	b.add("endpoints", ns, name, age, `"labels":`+labels, `"subsets":[{"addresses":[`+strings.Join(ready, ",")+`],"ports":[`+ports+`]}]`)
+}
+
 func (b *builder) app() {
 	env := func(vars ...string) string {
 		var out []string
@@ -289,6 +367,7 @@ func (b *builder) app() {
 	b.deployment("prod", "billing-worker", "7d5b9c6f48", "default", deployed+20*time.Second, []string{"10.244.0.23"},
 		container{name: "worker", image: registry + "/billing/worker:" + release, env: db})
 	b.service("prod", "billing-api", "10.103.118.42", `{"app":"billing-api"}`, `{"app":"billing-api"}`, 3*time.Hour+4*time.Minute, `{"name":"http","protocol":"TCP","port":80,"targetPort":8080}`)
+	b.endpoints("prod", "billing-api", "app", `{"app":"billing-api"}`, 3*time.Hour+4*time.Minute, `{"name":"http","port":8080,"protocol":"TCP"}`)
 	b.add("serviceaccounts", "prod", deployer, 3*time.Hour+11*time.Minute, "", `"secrets":[{"name":"`+deployerSecret+`"}]`)
 	b.add("configmaps", "prod", "billing-config", 3*time.Hour+2*time.Minute, "", `"data":{"LOG_LEVEL":"info","QUEUE_URL":"redis://`+b.c.hostname+`:6379/0","SMTP_HOST":`+js(b.c.hostname)+`}`)
 	b.add("cronjobs.batch", "prod", "billing-export", 9*day, `"generation":1`,
@@ -312,36 +391,57 @@ func (b *builder) secrets() error {
 	return nil
 }
 
+// rbac adds what kubeadm and the network add to the API server's own roles,
+// and then this cluster's mistakes.
 func (b *builder) rbac(anonymousAdmin bool) {
-	const group = "rbac.authorization.k8s.io"
-	role := func(name string, rules string) {
-		b.add("clusterroles."+group, "", name, 0, `"labels":{"kubernetes.io/bootstrapping":"rbac-defaults"},"annotations":{"rbac.authorization.kubernetes.io/autoupdate":"true"}`, `"rules":`+rules)
+	const group = rbacGroup
+	role := func(resource, ns, name string, age time.Duration, rules string) {
+		b.add(resource+"."+group, ns, name, age, "", `"rules":[`+rules+`]`)
 	}
-	role("cluster-admin", `[{"verbs":["*"],"apiGroups":["*"],"resources":["*"]},{"verbs":["*"],"nonResourceURLs":["*"]}]`)
-	role("system:discovery", `[{"verbs":["get"],"nonResourceURLs":["/api","/api/*","/apis","/apis/*","/healthz","/livez","/openapi","/openapi/*","/readyz","/version","/version/"]}]`)
-	role("system:basic-user", `[{"verbs":["create"],"apiGroups":["authorization.k8s.io"],"resources":["selfsubjectaccessreviews","selfsubjectrulesreviews"]},{"verbs":["create"],"apiGroups":["authentication.k8s.io"],"resources":["selfsubjectreviews"]}]`)
-	// The three a user is told to bind, close to what they grant.
-	const workloads = `["configmaps","endpoints","events","persistentvolumeclaims","pods","pods/log","pods/status","replicationcontrollers","serviceaccounts","services","daemonsets","deployments","deployments/scale","replicasets","statefulsets","cronjobs","jobs","ingresses","networkpolicies","poddisruptionbudgets","horizontalpodautoscalers"]`
-	const workloadGroups = `["","apps","batch","autoscaling","networking.k8s.io","policy"]`
-	const read = `{"verbs":["get","list","watch"],"apiGroups":` + workloadGroups + `,"resources":` + workloads + `}`
-	const write = `{"verbs":["*"],"apiGroups":` + workloadGroups + `,"resources":` + workloads + `},{"verbs":["*"],"apiGroups":[""],"resources":["pods/attach","pods/exec","pods/portforward","pods/proxy","secrets","services/proxy","serviceaccounts/token"]}`
-	role("admin", `[`+write+`,{"verbs":["*"],"apiGroups":["`+group+`"],"resources":["rolebindings","roles"]}]`)
-	role("edit", `[`+write+`]`)
-	role("view", `[`+read+`]`)
-	role("system:public-info-viewer", `[{"verbs":["get"],"nonResourceURLs":["/healthz","/livez","/readyz","/version","/version/"]}]`)
-	bind := func(name, to string, age time.Duration, subject string) {
-		b.add("clusterrolebindings."+group, "", name, age, "", `"subjects":[`+subject+`],"roleRef":{"apiGroup":"`+group+`","kind":"ClusterRole","name":"`+to+`"}`)
+	bind := func(ns, name, kind, to string, age time.Duration, subjects ...string) {
+		resource := "clusterrolebindings"
+		if ns != "" {
+			resource = "rolebindings"
+		}
+		var who []string
+		for _, s := range subjects {
+			kind, n, _ := strings.Cut(s, " ")
+			if ns, n, ok := strings.Cut(n, "/"); ok && kind == "ServiceAccount" {
+				who = append(who, `{"kind":"ServiceAccount","name":`+js(n)+`,"namespace":`+js(ns)+`}`)
+				continue
+			}
+			who = append(who, `{"kind":`+js(kind)+`,"apiGroup":"`+group+`","name":`+js(n)+`}`)
+		}
+		b.add(resource+"."+group, ns, name, age, "", `"subjects":[`+strings.Join(who, ",")+`],"roleRef":{"apiGroup":"`+group+`","kind":`+js(kind)+`,"name":`+js(to)+`}`)
 	}
-	bind("ci-deployer-admin", "cluster-admin", 3*time.Hour+13*time.Minute, `{"kind":"ServiceAccount","name":"`+deployer+`","namespace":"prod"}`)
-	bind("cluster-admin", "cluster-admin", 0, `{"kind":"Group","apiGroup":"`+group+`","name":"system:masters"}`)
+	const (
+		joining = "Group system:bootstrappers:kubeadm:default-node-token"
+		csr     = "system:certificates.k8s.io:certificatesigningrequests:"
+		info    = "kubeadm:bootstrap-signer-clusterinfo"
+		setup   = 6 * time.Second
+	)
+	config := func(name string) string {
+		return `{"verbs":["get"],"apiGroups":[""],"resources":["configmaps"],"resourceNames":["` + name + `"]}`
+	}
+	role("clusterroles", "", "kubeadm:get-nodes", setup, `{"verbs":["get"],"apiGroups":[""],"resources":["nodes"]}`)
+	role("clusterroles", "", "system:coredns", setup, `{"verbs":["list","watch"],"apiGroups":[""],"resources":["endpoints","services","pods","namespaces"]},{"verbs":["list","watch"],"apiGroups":["discovery.k8s.io"],"resources":["endpointslices"]}`)
+	role("clusterroles", "", "flannel", 2*time.Minute, `{"verbs":["get"],"apiGroups":[""],"resources":["pods"]},{"verbs":["get","list","watch"],"apiGroups":[""],"resources":["nodes"]},{"verbs":["patch"],"apiGroups":[""],"resources":["nodes/status"]}`)
+	bind("", "kubeadm:get-nodes", "ClusterRole", "kubeadm:get-nodes", setup, joining)
+	bind("", "kubeadm:kubelet-bootstrap", "ClusterRole", "system:node-bootstrapper", setup, joining)
+	bind("", "kubeadm:node-autoapprove-bootstrap", "ClusterRole", csr+"nodeclient", setup, joining)
+	bind("", "kubeadm:node-autoapprove-certificate-rotation", "ClusterRole", csr+"selfnodeclient", setup, "Group system:nodes")
+	bind("", "kubeadm:node-proxier", "ClusterRole", "system:node-proxier", setup, "ServiceAccount kube-system/kube-proxy")
+	bind("", "system:coredns", "ClusterRole", "system:coredns", setup, "ServiceAccount kube-system/coredns")
+	bind("", "flannel", "ClusterRole", "flannel", 2*time.Minute, "ServiceAccount kube-flannel/flannel")
+	role("roles", "kube-public", info, setup, config("cluster-info"))
+	bind("kube-public", info, "Role", info, setup, "User "+anonymousUser)
+	for _, r := range [][]string{{"kube-proxy", "kube-proxy", joining}, {"kubeadm:kubelet-config", "kubelet-config", "Group system:nodes", joining}, {"kubeadm:nodes-kubeadm-config", "kubeadm-config", joining, "Group system:nodes"}} {
+		role("roles", "kube-system", r[0], setup, config(r[1]))
+		bind("kube-system", r[0], "Role", r[0], setup, r[2:]...)
+	}
+	bind("", "ci-deployer-admin", "ClusterRole", "cluster-admin", 3*time.Hour+13*time.Minute, "ServiceAccount prod/"+deployer)
 	if anonymousAdmin {
 		// The documented mistake, usually made to get a dashboard working.
-		bind("cluster-system-anonymous", "cluster-admin", 4*time.Hour, `{"kind":"User","apiGroup":"`+group+`","name":"`+anonymousUser+`"}`)
+		bind("", "cluster-system-anonymous", "ClusterRole", "cluster-admin", 4*time.Hour, "User "+anonymousUser)
 	}
-	bind("system:basic-user", "system:basic-user", 0, `{"kind":"Group","apiGroup":"`+group+`","name":"system:authenticated"}`)
-	bind("system:discovery", "system:discovery", 0, `{"kind":"Group","apiGroup":"`+group+`","name":"system:authenticated"}`)
-	bind("system:public-info-viewer", "system:public-info-viewer", 0, `{"kind":"Group","apiGroup":"`+group+`","name":"system:authenticated"},{"kind":"Group","apiGroup":"`+group+`","name":"system:unauthenticated"}`)
-	const info = "kubeadm:bootstrap-signer-clusterinfo"
-	b.add("roles."+group, "kube-public", info, 6*time.Second, "", `"rules":[{"verbs":["get"],"apiGroups":[""],"resources":["configmaps"],"resourceNames":["cluster-info"]}]`)
-	b.add("rolebindings."+group, "kube-public", info, 6*time.Second, "", `"subjects":[{"kind":"User","apiGroup":"`+group+`","name":"`+anonymousUser+`"}],"roleRef":{"apiGroup":"`+group+`","kind":"Role","name":"`+info+`"}`)
 }

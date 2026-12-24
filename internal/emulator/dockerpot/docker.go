@@ -332,6 +332,7 @@ func (q *call) serve() {
 		q.version = apiVersion
 	}
 	if versionLess(q.version, minAPIVersion) {
+		h.Set("X-Content-Type-Options", "nosniff")
 		q.fail(errorf(400, "client version %s is too old. Minimum supported API version is %s, please upgrade your client to a newer version", q.version, minAPIVersion))
 		return
 	}
@@ -519,7 +520,9 @@ func (q *call) json(status int, v any) *apiError {
 func (q *call) bytes(status int, contentType string, b []byte) *apiError {
 	q.gave = planted.Within(q.e.cfg.Identity.Planted(), b)
 	q.record()
-	q.w.Header().Set("Content-Type", contentType)
+	if contentType != "" {
+		q.w.Header().Set("Content-Type", contentType)
+	}
 	q.w.WriteHeader(status)
 	_, _ = q.w.Write(b)
 	return nil
@@ -560,7 +563,7 @@ func (q *call) ping() *apiError {
 		h.Set("Content-Length", "0")
 		return q.bytes(200, "text/plain; charset=utf-8", nil)
 	}
-	return q.bytes(200, "text/plain; charset=utf-8", []byte("OK"))
+	return q.bytes(200, "", []byte("OK")) // net/http puts the type in, and last
 }
 
 func (q *call) getInfo() *apiError {
@@ -580,6 +583,16 @@ func (q *call) lock() *world {
 // events answers GET /events: nothing happens here, so nothing is said until
 // the client leaves or its time is up.
 func (q *call) events() *apiError {
+	for _, k := range []string{"since", "until"} {
+		// Seconds, with a fraction or without, or a time of day.
+		v := q.form.Get(k)
+		whole, _, _ := strings.Cut(v, ".")
+		if _, err := strconv.ParseInt(whole, 10, 64); v != "" && err != nil {
+			if _, bad := time.Parse(time.RFC3339Nano, v); bad != nil {
+				return errorf(500, "%v", err)
+			}
+		}
+	}
 	q.record()
 	q.w.Header().Set("Content-Type", "application/json")
 	q.w.WriteHeader(200)
