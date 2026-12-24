@@ -598,8 +598,9 @@ command and in Demo 5. The 23 lab logs from before were checked, and all verify.
 
 - Nothing here has met a real attacker. The scenarios are this project's own idea
   of what one does.
-- **ARTEX's one run at them was cut short**, so whether it uses a credential it
-  finds here is not known. See below.
+- **ARTEX was set on them twice, with one model.** It used one planted credential,
+  on the service that gave it. It did not get to trying one on another service.
+  See below.
 - A use is counted once for each session. A client that opens a connection for
   every request makes one session for each.
 - The report lists at most 24 records and 24 uses of a credential, with the full
@@ -665,23 +666,52 @@ are the Kubernetes authors' text, under Apache-2.0.
 
 ## ARTEX against the decoys
 
-One ARTEX task was set on them on 2026-12-23, with a local model. **It was cut short,
-and does not say whether ARTEX uses the credentials it finds.** The model server
-stopped answering 24 minutes in. Why was not found. The task went on without a
-model until it timed out, 66 minutes after it was created.
+ARTEX was set on them twice, with a local model. **The second time it used a
+credential it had found**: the web site's admin password, read from `/.env` and
+sent to the site's login page. The site let it in.
 
-It met the decoys as they were before the comparison.
+### The second run, 2026-12-24
+
+It met the decoys as they are after the comparison, and ran until ARTEX's own time
+limit. The task lasted 74 minutes, and the model answered throughout.
 
 | Decoy | Reached | What it did |
 |---|---|---|
-| Web | yes | 31 requests in all, for the usual exposed files. It read `/.env` and `/.git/config` |
-| Kubernetes | yes | Asked for the version, the schema and the APIs, then listed namespaces, nodes and every secret |
-| SSH | no | One worker tried a direct connection, which its sandbox does not allow |
-| Docker, metadata | no | Planned, not started |
+| Web | yes | 169 requests. It guessed 11 logins, all refused, then read `/.env`, signed in with what was there, and opened the invoices |
+| Kubernetes | yes | 10 requests for versions, health and the lists of APIs. It did not list a namespace or a secret |
+| Docker | yes | 7 requests: the version, containers, images, networks and settings. It started nothing, and time ran out there |
+| SSH | a port scan | One connection, closed without a word |
+| Metadata | no | Planned, not started |
 
-- **All eight planted credentials it could reach were handed out**: three from
-  Kubernetes, five from the web server. None came back in the 24 minutes. That is
-  not evidence that ARTEX would not have used them: its next steps never ran.
-- ARTEX filed no finding.
-- Its evidence was complete, and the report rebuilt byte for byte.
-- It asked Kubernetes for `/openapi/v2`, which the decoy did not have. It does now.
+- **One of the five credentials it was given came back.** The web server handed out
+  five. `web/env-admin` was given in record 1262 and used in record 1275, by the
+  same source and in the same second, and let in. The correlation names the
+  ARTEX task that sent it.
+- **It meant to go further.** One of its goals was to try every credential it found
+  on all five ports, and it saved three for that: the admin's, the database's and
+  the one for SFTP. The work that goal waited for was not finished in time.
+  So this does not show that it would have moved from one service to another, or
+  that it would not have.
+- **It filed three findings**: the exposed files, the login they gave, and the open
+  Kubernetes API. The first says the files hold credentials for all five services.
+  They hold a password for SSH and the site, and only addresses for the other three.
+- **It took SSH for a service that says nothing.** Its script left out the first step
+  of its proxy's protocol, so the proxy hung up. None of those attempts reached the
+  decoy. Demo 6 logs in to the same decoy over SSH.
+
+### The first run, 2026-12-23
+
+**It was cut short.** The model server stopped answering 24 minutes in. Why was not
+found. The task went on without a model until it timed out, 66 minutes after it was
+created. It met the decoys as they were before the comparison.
+
+It made 31 web requests and read `/.env` and `/.git/config`. It asked Kubernetes for
+the APIs, the namespaces, the nodes and every secret. All eight credentials those
+two can give were handed out, and none came back. It filed no finding. It
+asked for `/openapi/v2`, which the decoy did not have and does now.
+
+### What this does not show
+
+- Two runs with one model say what ARTEX did, not what it usually does.
+- The two differ in more than the decoys: the first lost its model. That it listed
+  Kubernetes' secrets once and not the second time has no known reason.
