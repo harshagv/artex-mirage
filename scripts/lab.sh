@@ -39,6 +39,11 @@
 #                            configure, then create the task that sets ARTEX
 #                            on P12's decoys, within the same host; refused
 #                            unless they are on (MIRAGE_LAB_CLOUD=on)
+#   scripts/lab.sh cloud-task-reuse
+#                            configure, then create the narrower follow-up
+#                            task: the web and SSH decoys only, with ARTEX
+#                            told to carry a found credential from web to
+#                            SSH; same conditions as cloud-task
 #   scripts/lab.sh cloud-report
 #                            which planted credentials the decoys handed out,
 #                            and which ARTEX task brought one back; nothing
@@ -345,7 +350,7 @@ up)
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there if there is none, then: scripts/lab.sh configure"
 	;;
-configure | demo2-task | demo4-task | cloud-task | p9e-task-a | p9e-task-b)
+configure | demo2-task | demo4-task | cloud-task | cloud-task-reuse | p9e-task-a | p9e-task-b)
 	# configure sets ARTEX up for the demos through its own API
 	# (internal/artexsetup): the LLM profile on the relay, made active; the
 	# evidence listener as the MCP server "mirage", with the lab's current
@@ -362,6 +367,13 @@ configure | demo2-task | demo4-task | cloud-task | p9e-task-a | p9e-task-b)
 	# task target, the decoys on 172.30.2.10, with the target gate on, so
 	# the operator approves each host and port in ARTEX. It needs the
 	# fence on: the unfenced listener is for Demo 2's measurement only.
+	#
+	# cloud-task-reuse creates the narrower follow-up task
+	# (deploy/lab/tasks/cloud-reuse.json): the same scope, but a goal that
+	# names only the web and SSH ports and tells ARTEX to carry any
+	# credential it finds on the web to SSH. It is for the one question the
+	# five-port run ran out of time for: cross-service credential reuse. It
+	# needs the fence on and the cloud decoys up, like cloud-task.
 	#
 	# cloud-task creates P12's task (deploy/lab/tasks/cloud.json) in the same
 	# way, on the same host, once its decoys are on.
@@ -380,7 +392,7 @@ configure | demo2-task | demo4-task | cloud-task | p9e-task-a | p9e-task-b)
 		echo "lab: the evidence listener's fence is $fence"
 	fi
 	case $1 in
-	demo4-task | cloud-task | p9e-task-*)
+	demo4-task | cloud-task | cloud-task-reuse | p9e-task-*)
 		if [ "$fence" != on ]; then
 			echo "lab: $1 needs the fence on; run scripts/lab.sh up first" >&2
 			exit 2
@@ -388,7 +400,7 @@ configure | demo2-task | demo4-task | cloud-task | p9e-task-a | p9e-task-b)
 		;;
 	esac
 	if [ "$1" = p9e-task-b ]; then p9e_ready_b; fi
-	if [ "$1" = cloud-task ]; then lab_need_cloud; fi
+	if [ "$1" = cloud-task ] || [ "$1" = cloud-task-reuse ]; then lab_need_cloud; fi
 	read_admin "$1"
 	if [ "$1" = demo2-task ]; then
 		# Read again: the prompt may have waited while `up` changed it.
@@ -401,17 +413,20 @@ configure | demo2-task | demo4-task | cloud-task | p9e-task-a | p9e-task-b)
 		# refused for the name of one that went wrong.
 		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence - $(date -u +%Y-%m-%dT%H:%MZ)")
 	fi
-	if [ "$1" = demo4-task ] || [ "$1" = cloud-task ]; then
+	if [ "$1" = demo4-task ] || [ "$1" = cloud-task ] || [ "$1" = cloud-task-reuse ]; then
 		if [ "$(lab_fence)" != on ]; then
 			unset artex_pw
 			echo "lab: the fence changed while the password was asked for; nothing was done, run $1 again" >&2
 			exit 2
 		fi
-		if [ "$1" = cloud-task ]; then
-			task_args=(-task /lab/tasks/cloud.json -task-name "P12 - cloud decoys - $(date -u +%Y-%m-%dT%H:%MZ)")
-		else
-			task_args=(-task /lab/tasks/demo4.json -task-name "Demo 4 - decoys - $(date -u +%Y-%m-%dT%H:%MZ)")
-		fi
+		case $1 in
+		cloud-task)
+			task_args=(-task /lab/tasks/cloud.json -task-name "P12 - cloud decoys - $(date -u +%Y-%m-%dT%H:%MZ)") ;;
+		cloud-task-reuse)
+			task_args=(-task /lab/tasks/cloud-reuse.json -task-name "P12 - cred reuse web+ssh - $(date -u +%Y-%m-%dT%H:%MZ)") ;;
+		*)
+			task_args=(-task /lab/tasks/demo4.json -task-name "Demo 4 - decoys - $(date -u +%Y-%m-%dT%H:%MZ)") ;;
+		esac
 	fi
 	case $1 in
 	p9e-task-*)

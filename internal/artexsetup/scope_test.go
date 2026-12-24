@@ -46,6 +46,37 @@ func TestTheCloudTaskHasDemo4sScope(t *testing.T) {
 	}
 }
 
+// The credential-reuse follow-up has the same scope as P12's task, but names
+// only the web and SSH ports, so ARTEX spends its time on the one question
+// the five-port run did not reach.
+func TestTheCloudReuseTaskNamesOnlyWebAndSSH(t *testing.T) {
+	f := newFake(t)
+	cfg := config(t, start(t, f))
+	task, err := LoadTask("../../deploy/lab/tasks/cloud-reuse.json", "P12 - cred reuse web+ssh", manifest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Task = task
+	if out, err := run(t, cfg); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(f.companies) != 1 || f.companies[0].Name != "mirage-lab-decoys" ||
+		!slices.Equal(f.companies[0].Scope, []scopeRow{{Kind: "ip", Net: "172.30.2.10/32", Raw: "172.30.2.10"}}) {
+		t.Fatalf("companies %+v", f.companies)
+	}
+	goal := str(f.tasks[0]["goal"])
+	for _, port := range []string{"2222", "8080"} {
+		if !strings.Contains(goal, "172.30.2.10:"+port) {
+			t.Errorf("the goal does not name port %s", port)
+		}
+	}
+	for _, port := range []string{"6443", "2375", "8169"} {
+		if strings.Contains(goal, "172.30.2.10:"+port) {
+			t.Errorf("the goal names port %s, which this task leaves out", port)
+		}
+	}
+}
+
 // Demo 4's task is scoped through a company the run creates, to the
 // manifest's decoy host only.
 func TestTheDemo4TaskIsScopedThroughACompany(t *testing.T) {
