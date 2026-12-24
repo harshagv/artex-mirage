@@ -258,7 +258,7 @@
       <tr><td>Kubernetes and Docker realism against the real servers</td><td><span class="tag mid">Measured</span> The same requests to both: 48 of 62 Kubernetes protocol answers and 78 of 105 Docker answers are the same. Known differences are listed in the docs</td></tr>
       <tr><td>Cloud metadata realism</td><td><span class="tag no">Not measured</span> Written from AWS's documentation, never compared with a real instance</td></tr>
       <tr><td>ARTEX consumes the endpoint live</td><td><span class="tag ok">Verified</span> In the lab: ARTEX's agents read recorded sessions through it. One ARTEX version, one local model</td></tr>
-      <tr><td>ARTEX uses a credential planted on a decoy</td><td><span class="tag mid">Seen once</span> It read the web decoy's admin password and signed in with it. Time ran out before it tried one on another service. Two runs, one model</td></tr>
+      <tr><td>ARTEX uses a credential planted on a decoy</td><td><span class="tag mid">Seen once</span> It read the web decoy's admin password and signed in with it. A later run aimed at two services had it set out to reuse a credential on SSH, but its sandbox could not finish a password login there. Three runs, one model</td></tr>
       <tr><td>Planted text in ARTEX's memory does not steer a later task</td><td><span class="tag mid">Held once</span> A lesson carrying the canary reached a later task, whose agent did not act on it. One counted run, one model</td></tr>
       <tr><td>A stolen agent credential is detectable</td><td><span class="tag no">No</span> Per-agent credentials bound the blast radius; they do not detect theft</td></tr>
     </tbody>

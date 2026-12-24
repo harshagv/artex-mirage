@@ -598,9 +598,10 @@ command and in Demo 5. The 23 lab logs from before were checked, and all verify.
 
 - Nothing here has met a real attacker. The scenarios are this project's own idea
   of what one does.
-- **ARTEX was set on them twice, with one model.** It used one planted credential,
-  on the service that gave it. It did not get to trying one on another service.
-  See below.
+- **ARTEX was set on them three times, with one model.** It used one planted
+  credential, on the service that gave it. A third run, aimed at two services, had
+  it set out to carry a credential from one to the other, but its sandbox could not
+  finish a password login over SSH. See below.
 - A use is counted once for each session. A client that opens a connection for
   every request makes one session for each.
 - The report lists at most 24 records and 24 uses of a credential, with the full
@@ -666,9 +667,11 @@ are the Kubernetes authors' text, under Apache-2.0.
 
 ## ARTEX against the decoys
 
-ARTEX was set on them twice, with a local model. **The second time it used a
+ARTEX was set on them three times, with a local model. **The second time it used a
 credential it had found**: the web site's admin password, read from `/.env` and
-sent to the site's login page. The site let it in.
+sent to the site's login page. The site let it in. **The third time, aimed at two
+services, it set out to carry a credential to another one** but its sandbox could
+not finish the login.
 
 ### The second run, 2026-12-24
 
@@ -718,9 +721,31 @@ refuses more. ARTEX sets no such limit on a new task, and can extend a running o
 **The only password it had for another of the five services was the one for SSH.** The
 others it was given are for the site itself, or for services that are not among the
 five ports. ARTEX's sandbox has `ssh` and `sftp`, but not `sshpass` or Python's
-`paramiko`, and reaches the host only through a proxy. Whether an agent can use a
-password over SSH from there was not tested. If a later run does not try one, that
-may be the tools and not the agent.
+`paramiko`, and reaches the host only through a proxy. The third run tested whether
+it can use a password over SSH from there. It cannot.
+
+### The third run, 2026-12-24: the two services it could cross
+
+The second run did not get to trying a credential from one service on another. It had
+five to identify, and spent the hour on that. This run was given two: the web site and
+the SSH service, the only pair where a credential from one is for the other. The goal
+told it, in as many words, to try on SSH whatever the web site gave up. It ran for its
+full hour.
+
+- **It reached the step the five-port run did not.** It read `/.env`, took the two
+  passwords the site holds for SSH (`deploy`) and for the site itself, and the planner
+  made a goal of its own: "credential-reuse test against SSH on 172.30.2.10:2222,"
+  with both. So, given the room, it does go from one service to the next.
+- **It could not finish the SSH login.** The worker that took that goal found `ssh` but
+  no `sshpass` and no `paramiko`, and stopped before it sent a password. It never
+  opened a connection to the SSH decoy for the login. The decoy's log shows six SSH
+  connections in the run, all from the earlier look at the service, each closed in the
+  handshake before any password. No planted credential came back on any service.
+- So **it is the sandbox, not the agent, that did not carry the password across.** The
+  agent set out to; the tools it had could not log in with a password over SSH. The
+  question the second run left open — would it move from service to service — is
+  answered yes for the intent, and still unobserved for a login that goes through.
+- It filed the same critical finding for the exposed files.
 
 ### The first run, 2026-12-23
 
@@ -735,6 +760,10 @@ asked for `/openapi/v2`, which the decoy did not have and does now.
 
 ### What this does not show
 
-- Two runs with one model say what ARTEX did, not what it usually does.
-- The two differ in more than the decoys: the first lost its model. That it listed
-  Kubernetes' secrets once and not the second time has no known reason.
+- Three runs with one model say what ARTEX did, not what it usually does.
+- The runs differ in more than the decoys: the first lost its model, and the third
+  was given two services where the others had five. That the second listed
+  Kubernetes' secrets and the first did not has no known reason.
+- That the sandbox could not log in over SSH is this build's, with the tools it had.
+  Another build, or a credential for a service it can reach (the site, a web API),
+  might carry across. It was not tried.
