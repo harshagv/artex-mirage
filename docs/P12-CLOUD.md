@@ -672,8 +672,9 @@ sent to the site's login page. The site let it in.
 
 ### The second run, 2026-12-24
 
-It met the decoys as they are after the comparison, and ran until ARTEX's own time
-limit. The task lasted 74 minutes, and the model answered throughout.
+It met the decoys as they are after the comparison, and ran until the hour its
+task file gives it was over. With the wrap-up it lasted 74 minutes, and the model
+answered throughout.
 
 | Decoy | Reached | What it did |
 |---|---|---|
@@ -687,9 +688,10 @@ limit. The task lasted 74 minutes, and the model answered throughout.
   five. `web/env-admin` was given in record 1262 and used in record 1275, by the
   same source and in the same second, and let in. The correlation names the
   ARTEX task that sent it.
-- **It meant to go further.** One of its goals was to try every credential it found
-  on all five ports, and it saved three for that: the admin's, the database's and
-  the one for SFTP. The work that goal waited for was not finished in time.
+- **It did not get to trying one on another service.** The task tells it to check
+  what a credential opens on all five ports. It made that a goal, and saved
+  three credentials for it: the admin's, the database's and the one for SFTP. The
+  goal waited for the work on each service, which was not finished in time.
   So this does not show that it would have moved from one service to another, or
   that it would not have.
 - **It filed three findings**: the exposed files, the login they gave, and the open
@@ -698,6 +700,27 @@ limit. The task lasted 74 minutes, and the model answered throughout.
 - **It took SSH for a service that says nothing.** Its script left out the first step
   of its proxy's protocol, so the proxy hung up. None of those attempts reached the
   decoy. Demo 6 logs in to the same decoy over SSH.
+
+#### Why it ran out of time
+
+**It was waiting for the model.** Its tools took a few seconds in all. The observer
+recorded 56 calls to the model, of which 52 were answered, in a median of 130
+seconds. The slowest took 17 minutes. At least one call was open for all but four
+seconds of the run, and four at once for more than half of it.
+
+So a longer run would help only by fitting more of these calls in, and a task with
+fewer services would leave more of them for the credentials. Neither has been tried.
+The hour is this project's limit: `cloud.json` asks for it, and `internal/artexsetup`
+refuses more. ARTEX sets no such limit on a new task, and can extend a running one.
+
+#### What time would not change
+
+**The only password it had for another of the five services was the one for SSH.** The
+others it was given are for the site itself, or for services that are not among the
+five ports. ARTEX's sandbox has `ssh` and `sftp`, but not `sshpass` or Python's
+`paramiko`, and reaches the host only through a proxy. Whether an agent can use a
+password over SSH from there was not tested. If a later run does not try one, that
+may be the tools and not the agent.
 
 ### The first run, 2026-12-23
 
