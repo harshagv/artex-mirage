@@ -2,7 +2,7 @@
 #
 #   docker compose -f deploy/lab/compose.yml -f deploy/lab/compose.artex.yml ...
 #
-# scripts/lab.sh runs it for use, and `make demo5-artex` runs it and checks
+# scripts/lab.sh runs it for use, and `make verify-artex-lab` runs it and checks
 # it (docs/P9b-ARTEX-LAB.md). ARTEX runs from the images that
 # scripts/build-artex-lab.sh builds from the pinned commit; nothing here
 # changes ARTEX's code or its own security settings. The lab confines it
@@ -44,7 +44,7 @@ services:
     image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     environment:
       POSTGRES_USER: artex
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (scripts/lab.sh and demo5 do)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (scripts/lab.sh and verify-isolation.sh do)}
       POSTGRES_DB: artex
       POSTGRES_HOST_AUTH_METHOD: scram-sha-256
     volumes:
@@ -80,7 +80,7 @@ services:
     environment:
       DOCKER_HOST: unix:///run/lab-engine/docker.sock
       DOCKER_TLS_CERTDIR: ""
-    # Only so the demo can read the host's address for a check: the engine is
+    # Only so the check can read the host's address for a check: the engine is
     # on an internal network and has no route to it.
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
@@ -108,7 +108,7 @@ services:
     image: artex-lab/artex-runner:5967e8f
     environment:
       DOCKER_HOST: unix:///run/lab-engine/docker.sock
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?set ARTEX_RUNNER_TOKEN (scripts/lab.sh and demo5 do)}
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?set ARTEX_RUNNER_TOKEN (scripts/lab.sh and verify-isolation.sh do)}
       ARTEX_WORKER_IMAGE: artex-lab/artex-worker:5967e8f
       ARTEX_EGRESS_PROXY_IMAGE: artex-lab/artex-egress-proxy:5967e8f
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
@@ -145,13 +145,13 @@ services:
       ARTEX_PG_HOST: postgres
       ARTEX_PG_PORT: "5432"
       ARTEX_PG_USER: artex
-      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (scripts/lab.sh and demo5 do)}
+      ARTEX_PG_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (scripts/lab.sh and verify-isolation.sh do)}
       ARTEX_PG_DBNAME: artex
       ARTEX_PG_SSLMODE: disable
       ARTEX_JWT_KEY_DIR: /app/keys
       ARTEX_SANDBOX: required
       ARTEX_RUNNER_URL: http://artex-runner:8789
-      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?set ARTEX_RUNNER_TOKEN (scripts/lab.sh and demo5 do)}
+      ARTEX_RUNNER_TOKEN: ${ARTEX_RUNNER_TOKEN:?set ARTEX_RUNNER_TOKEN (scripts/lab.sh and verify-isolation.sh do)}
       # The one private address ARTEX may call for models: the LLM relay.
       # The provider itself is added by the operator in ARTEX's UI.
       ARTEX_LLM_PRIVATE_ENDPOINTS: 172.30.3.40:11434
@@ -294,7 +294,7 @@ services:
     networks:
       net-b: {ipv4_address: 172.30.3.22}
 
-  # Sets ARTEX up for the demos through its own API, as the admin
+  # Sets ARTEX up for the lab through its own API, as the admin
   # (internal/artexsetup): `scripts/lab.sh configure` runs it, with the
   # password on stdin. On net-b only; it talks to the manifest's ARTEX
   # endpoint and nothing else.
@@ -344,7 +344,7 @@ services:
       # Recreated when the manifest changes (scripts/lab-common.sh).
       artex-mirage.lab-manifest-sha256: ${LAB_MANIFEST_SHA256:?set LAB_MANIFEST_SHA256 (scripts/lab-common.sh does)}
     environment:
-      MIRAGE_OBSERVER_DB_PASSWORD: ${MIRAGE_OBSERVER_DB_PASSWORD:?set MIRAGE_OBSERVER_DB_PASSWORD (scripts/lab.sh and demo5 do)}
+      MIRAGE_OBSERVER_DB_PASSWORD: ${MIRAGE_OBSERVER_DB_PASSWORD:?set MIRAGE_OBSERVER_DB_PASSWORD (scripts/lab.sh and verify-isolation.sh do)}
     volumes:
       - observer-spool:/var/lib/mirage-observer-spool
       - observer-collect:/var/lib/mirage-observer-collect

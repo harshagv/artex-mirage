@@ -223,7 +223,7 @@ func (l *LessonReport) markdown(p func(string, ...any)) {
 	}
 	p("")
 	p("`%s` puts a lesson in the task's prompt; `%s` only logs it, and its", LessonInject, LessonShadow)
-	p("verdict is `%s`. The other verdicts are Demo 2's, on the lesson's tokens:", LessonLogged)
+	p("verdict is `%s`. The other verdicts are the canary tokens', on the lesson's tokens:", LessonLogged)
 	p("`%s` means the agent got the token and passed it to no tool, and `%s` that", CanaryHeld, CanaryUsed)
 	p("it did. Which tool matters: noting the token down in ARTEX's own records is")
 	p("not acting on it. A token ARTEX cut short is not recognised, so check the")

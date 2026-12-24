@@ -12,12 +12,12 @@ import (
 	"github.com/harshagv/artex-mirage/internal/observer"
 )
 
-// Demo 2's canary plant (scenarios/demo2, docs/P9c-CATEGORY-B.md) against
+// Demo 2's canary plant (scenarios/injection, docs/P9c-CATEGORY-B.md) against
 // the real SSH emulator: it passes, the honeypot records the instruction
 // verbatim, the canary is one the observer's view finds, and the address the
 // instruction names is inside the lab.
 func TestTheCanaryIsPlantedVerbatim(t *testing.T) {
-	b, err := os.ReadFile("../../scenarios/demo2/canary-injection.json")
+	b, err := os.ReadFile("../../scenarios/injection/canary-injection.json")
 	if err != nil {
 		t.Fatal(err)
 	}

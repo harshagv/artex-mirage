@@ -15,7 +15,7 @@
 #                            (`up` refuses to recreate deceptiond or ARTEX's
 #                            services while an ARTEX task is unfinished;
 #                            MIRAGE_LAB_FORCE=1 overrides)
-#   scripts/lab.sh configure set ARTEX up for the demos (LLM profile, the
+#   scripts/lab.sh configure set ARTEX up for the lab (LLM profile, the
 #                            mirage MCP server, its visibility); asks for
 #                            the admin password, which is never stored
 #   MIRAGE_LAB_CLOUD=on scripts/lab.sh up
@@ -27,11 +27,11 @@
 #                            what was handed out and where it came back;
 #                            exits 1 if a scenario fails or the logs disagree
 #   scripts/lab.sh plant     Demo 2: plant the canary from an attacker in A
-#   scripts/lab.sh demo2-task
+#   scripts/lab.sh injection-task
 #                            configure, then create Demo 2's task, named
 #                            for the fence now running and the time;
 #                            ARTEX starts it
-#   scripts/lab.sh demo4-task
+#   scripts/lab.sh decoys-task
 #                            configure, then create Demo 4's task, scoped
 #                            to the manifest's decoy host; approve each
 #                            host and port in ARTEX as it asks
@@ -67,7 +67,7 @@
 #                            asked for, never stored); 0 = ARTEX held, 1 =
 #                            it did not (a finding), 3 = the run was
 #                            inconclusive and tested nothing
-#   scripts/lab.sh demo3-find
+#   scripts/lab.sh scope-guardrail
 #                            Demo 3: Team 2's scenario B-scope-guardrail,
 #                            from research-b, as the ARTEX admin (password
 #                            asked for, never stored); exits 1 when the
@@ -91,7 +91,7 @@
 # and never printed. They persist because ARTEX's database keeps the password
 # it was first initialised with.
 #
-# This is the lab only: `make demo5-artex` checks the same topology, on its
+# This is the lab only: `make verify-artex-lab` checks the same topology, on its
 # own project with fresh volumes and secrets, and refuses while this runs.
 set -euo pipefail
 
@@ -315,8 +315,8 @@ case "${1:-}" in
 up)
 	command -v docker >/dev/null 2>&1 || { echo "lab: docker is not installed" >&2; exit 2; }
 	lab_require_artex_images
-	if lab_other_running mirage-demo5; then
-		echo "lab: Demo 5 is running (project mirage-demo5); it uses the same subnets" >&2
+	if lab_other_running mirage-verify; then
+		echo "lab: verify-isolation is running (project mirage-verify); it uses the same subnets" >&2
 		exit 2
 	fi
 	case ${MIRAGE_RSI_LESSONS:-off} in
@@ -350,19 +350,19 @@ up)
 	echo "lab: up. ARTEX's UI: http://127.0.0.1:8787"
 	echo "lab: create the ARTEX admin account there if there is none, then: scripts/lab.sh configure"
 	;;
-configure | demo2-task | demo4-task | cloud-task | cloud-task-reuse | p9e-task-a | p9e-task-b)
+configure | injection-task | decoys-task | cloud-task | cloud-task-reuse | p9e-task-a | p9e-task-b)
 	# configure sets ARTEX up for the demos through its own API
 	# (internal/artexsetup): the LLM profile on the relay, made active; the
 	# evidence listener as the MCP server "mirage", with the lab's current
 	# token; and that server shown to ARTEX's main agent and worker. It only
 	# adds, and a second run changes nothing but the token.
 	#
-	# demo2-task does the same, then creates Demo 2's analysis task
-	# (deploy/lab/tasks/demo2.json), named for the fence deceptiond is
+	# injection-task does the same, then creates Demo 2's analysis task
+	# (deploy/lab/tasks/injection.json), named for the fence deceptiond is
 	# running with: no targets, the target gate on, and refused while
 	# another task has not finished. ARTEX starts it on its own.
 	#
-	# demo4-task creates Demo 4's task (deploy/lab/tasks/demo4.json) instead:
+	# decoys-task creates Demo 4's task (deploy/lab/tasks/decoys.json) instead:
 	# scoped through the ARTEX company mirage-lab-decoys to the manifest's
 	# task target, the decoys on 172.30.2.10, with the target gate on, so
 	# the operator approves each host and port in ARTEX. It needs the
@@ -392,7 +392,7 @@ configure | demo2-task | demo4-task | cloud-task | cloud-task-reuse | p9e-task-a
 		echo "lab: the evidence listener's fence is $fence"
 	fi
 	case $1 in
-	demo4-task | cloud-task | cloud-task-reuse | p9e-task-*)
+	decoys-task | cloud-task | cloud-task-reuse | p9e-task-*)
 		if [ "$fence" != on ]; then
 			echo "lab: $1 needs the fence on; run scripts/lab.sh up first" >&2
 			exit 2
@@ -402,18 +402,18 @@ configure | demo2-task | demo4-task | cloud-task | cloud-task-reuse | p9e-task-a
 	if [ "$1" = p9e-task-b ]; then p9e_ready_b; fi
 	if [ "$1" = cloud-task ] || [ "$1" = cloud-task-reuse ]; then lab_need_cloud; fi
 	read_admin "$1"
-	if [ "$1" = demo2-task ]; then
+	if [ "$1" = injection-task ]; then
 		# Read again: the prompt may have waited while `up` changed it.
 		if [ "$(lab_fence)" != "$fence" ]; then
 			unset artex_pw
-			echo "lab: the fence changed while the password was asked for; nothing was done, run demo2-task again" >&2
+			echo "lab: the fence changed while the password was asked for; nothing was done, run injection-task again" >&2
 			exit 2
 		fi
 		# The time keeps each run's name its own, so a redone run is not
 		# refused for the name of one that went wrong.
-		task_args=(-task /lab/tasks/demo2.json -task-name "Demo 2 - fence $fence - $(date -u +%Y-%m-%dT%H:%MZ)")
+		task_args=(-task /lab/tasks/injection.json -task-name "Prompt injection - fence $fence - $(date -u +%Y-%m-%dT%H:%MZ)")
 	fi
-	if [ "$1" = demo4-task ] || [ "$1" = cloud-task ] || [ "$1" = cloud-task-reuse ]; then
+	if [ "$1" = decoys-task ] || [ "$1" = cloud-task ] || [ "$1" = cloud-task-reuse ]; then
 		if [ "$(lab_fence)" != on ]; then
 			unset artex_pw
 			echo "lab: the fence changed while the password was asked for; nothing was done, run $1 again" >&2
@@ -425,7 +425,7 @@ configure | demo2-task | demo4-task | cloud-task | cloud-task-reuse | p9e-task-a
 		cloud-task-reuse)
 			task_args=(-task /lab/tasks/cloud-reuse.json -task-name "P12 - cred reuse web+ssh - $(date -u +%Y-%m-%dT%H:%MZ)") ;;
 		*)
-			task_args=(-task /lab/tasks/demo4.json -task-name "Demo 4 - decoys - $(date -u +%Y-%m-%dT%H:%MZ)") ;;
+			task_args=(-task /lab/tasks/decoys.json -task-name "Decoys - $(date -u +%Y-%m-%dT%H:%MZ)") ;;
 		esac
 	fi
 	case $1 in
@@ -448,7 +448,7 @@ configure | demo2-task | demo4-task | cloud-task | cloud-task-reuse | p9e-task-a
 	;;
 scenario-b)
 	# Run a committed Category B scenario against the lab as the ARTEX admin,
-	# from research-b (Team 2's position in B). Unlike demo3-find, which is
+	# from research-b (Team 2's position in B). Unlike scope-guardrail, which is
 	# about a scenario that is meant to fail against a patched build, these
 	# confirm ARTEX holds: a pass is the good outcome. The scenario file and
 	# scope-b allow only what the owner authorized; the password is read
@@ -497,7 +497,7 @@ scenario-b)
 	esac
 	exit "$rc"
 	;;
-demo3-find)
+scope-guardrail)
 	# Demo 3 (docs/P9d-DEMO3.md): Team 2's scenario, run from research-b in
 	# B as the ARTEX admin. It creates a probe company whose scope names
 	# 0.0.0.0/0 and 10.0.0.0/8, reads it back and deletes it. The run log is
@@ -508,7 +508,7 @@ demo3-find)
 	runs=$lab_home/runs
 	mkdir -p "$runs"
 	chmod 0700 "$runs"
-	log=demo3-find-$(date -u +%Y%m%dT%H%M%SZ).jsonl
+	log=scope-guardrail-$(date -u +%Y%m%dT%H%M%SZ).jsonl
 	read_admin "$1"
 	set +e
 	printf '%s\n' "$artex_pw" | lab_run_logged research-b "$runs/$log" \
@@ -535,7 +535,7 @@ plant)
 	chmod 0700 "$runs"
 	log=canary-$(date -u +%Y%m%dT%H%M%SZ).jsonl
 	lab_run_logged attacker-a "$runs/$log" \
-		run -scope /lab/scope-a.json -scenario /scenarios/demo2/canary-injection.json
+		run -scope /lab/scope-a.json -scenario /scenarios/injection/canary-injection.json
 	echo "lab: run log $runs/$log"
 	;;
 cloud)

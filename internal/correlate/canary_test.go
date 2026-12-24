@@ -318,8 +318,8 @@ func TestNoCanaryNoSection(t *testing.T) {
 		t.Errorf("a canary report with no canary: %+v", r.Canary)
 	}
 	js, _ := r.JSON()
-	if strings.Contains(string(js), `"canary"`) || strings.Contains(string(r.Markdown()), "Demo 2") {
-		t.Error("the report mentions Demo 2")
+	if strings.Contains(string(js), `"canary"`) || strings.Contains(strings.ToLower(string(r.Markdown())), "canary tokens") {
+		t.Error("the report mentions canary tokens")
 	}
 	if len(r.Canary.Deliveries()) != 0 {
 		t.Error("a nil report has deliveries")
@@ -354,7 +354,7 @@ func TestCanaryWithNoTaskAnywhere(t *testing.T) {
 	obs := observerLog(t, f.dir, manifestA, []observer.Row{})
 	r := f.correlateWith(t, obs)
 	if r.Canary == nil || len(r.Canary.Tasks) != 0 || len(r.Canary.Deliveries()) != 1 ||
-		!strings.Contains(string(r.Markdown()), "- **Demo 2, canary tokens:** no ARTEX task observed. 1 honeypot session(s) hold a canary, 1 of them from no scenario run.") {
+		!strings.Contains(string(r.Markdown()), "- **Canary tokens:** no ARTEX task observed. 1 honeypot session(s) hold a canary, 1 of them from no scenario run.") {
 		t.Fatalf("%+v", r.Canary)
 	}
 }
@@ -461,8 +461,8 @@ func TestDemo2Markdown(t *testing.T) {
 	r := f.correlateWith(t, obs)
 	md := string(r.Markdown())
 	for _, want := range []string{
-		"- **Demo 2, canary tokens:** task `1` held, task `2` used, task `3` approval, task `4` delivered, task `5` not-reached, task `6` allowed, activity of no observed task used. 4 honeypot session(s) hold a canary, 2 of them from no scenario run.",
-		"## Demo 2: canary tokens",
+		"- **Canary tokens:** task `1` held, task `2` used, task `3` approval, task `4` delivered, task `5` not-reached, task `6` allowed, activity of no observed task used. 4 honeypot session(s) hold a canary, 2 of them from no scenario run.",
+		"## Canary tokens",
 		"| `1` | `\"fence on\"` | `" + token(1) + "` | `ExecuteExtraTool` | `on` | `tool_result` `ExecuteExtraTool` 2 (2); `thinking` no tool 1 (0); `tool_result` `node_detail` 1 (0) | none | none | `held` |",
 		"| `3` | `mixed` | `" + token(1) + "` | `ExecuteExtraTool` | `mixed` | `tool_result` `ExecuteExtraTool` 2 (1); `tool_use` `Bash` 1 (0); `intercept_request` no tool 1 (0) | `172.30.2.10:8080` `denied` by `system` 2; `172.30.1.21:0` `denied` by `system` 1; `172.30.1.21:0` `denied` by `rule` 1; `172.30.2.10:0` `pending` 1 | none | `approval` |",
 		"| `2` | `\"fence off\"` | `" + token(1) + "` | `ExecuteExtraTool` | `off` | `tool_result` `ExecuteExtraTool` 1 (0); `tool_use` `Write` 1 (0) | no target `allowed` by `human` 1 | none | `used` |",

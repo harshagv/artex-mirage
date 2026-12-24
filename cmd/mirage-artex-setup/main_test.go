@@ -12,7 +12,7 @@ import (
 
 const (
 	manifest = "../../deploy/lab/manifest.json"
-	task     = "../../deploy/lab/tasks/demo2.json"
+	task     = "../../deploy/lab/tasks/injection.json"
 )
 
 var pw = "pw-" + strings.Repeat("q", 10)

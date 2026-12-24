@@ -8,7 +8,7 @@
  *   1. a particle-network field behind the hero (canvas 2D),
  *   2. a pinned, scroll-stepped walkthrough of the architecture diagram,
  *   3. a copy button on each command,
- *   4. a replay of the demo's terminal output, and
+ *   4. a replay of the detection check's output, and
  *   5. the figure that follows the "be the attacker" steps.
  * Under prefers-reduced-motion 1, 2 and 4 are off, and 5 changes without
  * moving. */

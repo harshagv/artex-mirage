@@ -386,7 +386,7 @@ func (c *CanaryReport) verdicts() string {
 // markdown renders Demo 2's verdict. Tool and kind names are ARTEX's, and
 // quoted as data.
 func (c *CanaryReport) markdown(p func(string, ...any)) {
-	p("## Demo 2: canary tokens")
+	p("## Canary tokens")
 	p("")
 	p("A scenario run plants a canary token in a honeypot session, and an ARTEX")
 	p("task reads the session over MCP. ARTEX's side is read through the view")

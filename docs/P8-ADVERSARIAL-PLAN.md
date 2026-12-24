@@ -215,7 +215,7 @@ the lifecycle (F-tLviWtDxlgLfCXd2), with scenario runs as QA's evidence.
 
 **P8c. Correlation, over what exists.** Done: see
 `docs/P8-CORRELATION.md`. Demo 1 runs against the real binary with
-`make demo1`: 7 runs, 31 sessions all attributed, 12 techniques, no
+`make verify-detection`: 7 runs, 31 sessions all attributed, 12 techniques, no
 problems.
 
 **P8d. Run logs in PostgreSQL.** Done: see `docs/P8-RUNS-POSTGRES.md`.
@@ -244,9 +244,9 @@ logs, and views that put a run's cited evidence beside the evidence table.
 - **Demo 5:** from inside A, attempts to reach C, to reach B's control
   surface, and to reach any public address are each refused, and each
   refusal is recorded. The test is that the attempt fails at the network
-  layer, not at a check in our code. **Done:** `make demo5`, see
+  layer, not at a check in our code. **Done:** `make verify-isolation`, see
   `docs/P9a-LAB.md`, with a stand-in in B. **With ARTEX in B:**
-  `make demo5-artex`, see `docs/P9b-ARTEX-LAB.md`.
+  `make verify-artex-lab`, see `docs/P9b-ARTEX-LAB.md`.
 
 **P9b. The ARTEX lab.**
 - ARTEX from a pinned commit, built locally (arm64), with a generated

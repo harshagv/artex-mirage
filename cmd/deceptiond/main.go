@@ -94,7 +94,7 @@ func run() error {
 		acceptAfter = flag.Int("accept-after", 3, "accept authentication after this many failed attempts (0 never accepts)")
 		creds       = flag.String("accept-creds", "", "comma-separated user:password pairs accepted immediately")
 		mcpAddr     = flag.String("mcp-addr", "", "listen address for the read-only MCP evidence listener, the one ARTEX reaches (empty disables it); the token comes from "+tokenEnv)
-		mcpFence    = flag.String("mcp-fence", "on", "on, or off for the lab's Demo 2 only: the evidence listener then returns attacker-authored text without the nonce fence or the injection hint; needs -mcp-addr on a private IP literal")
+		mcpFence    = flag.String("mcp-fence", "on", "on, or off for the lab's prompt injection exercise only: the evidence listener then returns attacker-authored text without the nonce fence or the injection hint; needs -mcp-addr on a private IP literal")
 		controlAddr = flag.String("control-addr", "", "listen address for the MCP control listener, which serves the finding lifecycle (empty disables it); needs -findings-path; the token comes from "+controlTokenEnv)
 		headFile    = flag.String("head-file", "", "path to export the evidence chain head to (empty disables it); keep it off-host to detect a rewrite")
 		findingsLog = flag.String("findings-path", "", "path to the finding log, served on -control-addr only (empty disables the finding tools)")

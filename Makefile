@@ -29,7 +29,9 @@ QA_OUT  ?= .qa
 # or operator agent, or human:<name>.
 QA_AGENTS ?=
 
-.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit demo1 demo5 demo5-artex demo6
+.PHONY: check fmt vet test cover fuzz fuzz-reset build run-local verify-docker qa qa-ratchet trace-commit \
+	start stop restart status report console archive \
+	verify verify-detection verify-credentials verify-isolation verify-artex-lab
 
 ## fmt, vet and test: the pre-commit gate
 check: fmt vet test
@@ -197,25 +199,36 @@ run-local: build
 verify-docker:
 	./scripts/verify-docker.sh
 
-## Demo 1: attack, capture, classification and an evidence-backed report,
-## against the real deceptiond on loopback (scripts/demo1.sh).
-demo1: build
-	scripts/demo1.sh $(DEMO1_DIR)
+## Run the honeypot as a service, day to day (scripts/honeypot.sh,
+## docs/OPERATIONS.md). Its data is in ~/.local/share/artex-mirage/honeypot,
+## or MIRAGE_HOME. start and restart build first.
+start restart: build
+	@scripts/honeypot.sh $@
+stop status report console archive:
+	@scripts/honeypot.sh $@
 
-## Demo 6: the web, Kubernetes, Docker and cloud metadata decoys, attacked by
-## the scenarios of scenarios/cloud, and what they handed out followed to where
-## it came back (scripts/demo6.sh).
-demo6: build
-	scripts/demo6.sh $(DEMO6_DIR)
+## Does this build still do its job? Both checks run on loopback, on ports of
+## their own, so they can run beside a honeypot in use. Each run gets a dated
+## directory in .state/checks, or VERIFY_DIR (one check at a time).
+verify: verify-detection verify-credentials
 
-## Demo 5: the three lab environments (deploy/lab/compose.yml) and what each
-## can and cannot reach, recorded from inside each (scripts/demo5.sh).
-## Needs Docker. DEMO5_KEEP=1 leaves the lab running afterwards.
-demo5:
-	scripts/demo5.sh
+## known attacks are caught, classified and reported (scripts/verify-detection.sh)
+verify-detection: build
+	scripts/verify-detection.sh $(VERIFY_DIR)
 
-## Demo 5 with the real ARTEX lab in B (deploy/lab/compose.artex.yml): also
-## checked from ARTEX's position and from inside its nested engine. Needs the
-## images of scripts/build-artex-lab.sh (docs/P9b-ARTEX-LAB.md).
-demo5-artex:
-	DEMO5_ARTEX=1 scripts/demo5.sh
+## a planted credential is followed from the decoy that gave it out to the one
+## it is used on (scripts/verify-credentials.sh)
+verify-credentials: build
+	scripts/verify-credentials.sh $(VERIFY_DIR)
+
+## what each of the three lab environments (deploy/lab/compose.yml) can and
+## cannot reach, recorded from inside each (scripts/verify-isolation.sh).
+## Needs Docker. VERIFY_KEEP=1 leaves the lab running afterwards.
+verify-isolation:
+	scripts/verify-isolation.sh
+
+## verify-isolation with the real ARTEX lab in B (deploy/lab/compose.artex.yml):
+## also checked from ARTEX's position and from inside its nested engine. Needs
+## the images of scripts/build-artex-lab.sh (docs/P9b-ARTEX-LAB.md).
+verify-artex-lab:
+	VERIFY_ARTEX=1 scripts/verify-isolation.sh

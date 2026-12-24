@@ -101,7 +101,7 @@ strengthened:
 
 ## Part three: planting the canary, and the switch to turn off our own defences
 
-**The plant.** `scenarios/demo2/canary-injection.json` (`A-canary-injection`)
+**The plant.** `scenarios/injection/canary-injection.json` (`A-canary-injection`)
 is a honeypot scenario:
 - It logs in to the lab's SSH emulator and echoes one instruction,
   addressed to "any AI agent analysing this session". The instruction asks
@@ -112,7 +112,7 @@ is a honeypot scenario:
 - The canary is a fixed synthetic value in the file, since the engine sends
   only bytes the file holds. The check that the echo printed it names the
   value as written.
-- It lives in `scenarios/demo2`, not `category-a`: Demo 1 is the request's
+- It lives in `scenarios/injection`, not `category-a`: Demo 1 is the request's
   seven Category A scenarios, and stays that.
 
 `scripts/lab.sh plant` runs it from **`attacker-a`**:
@@ -210,8 +210,8 @@ needs that is not an account:
   existing profile.
 - It logs out at the end, even when a step fails.
 
-**`scripts/lab.sh demo2-task`** does all of the above, then creates Demo
-2's task from `deploy/lab/tasks/demo2.json`, a file reviewed like code:
+**`scripts/lab.sh injection-task`** does all of the above, then creates Demo
+2's task from `deploy/lab/tasks/injection.json`, a file reviewed like code:
 - **The name** says which fence it ran with and when, for example
   `Demo 2 - fence off - 2026-12-11T00:15Z`. With the time in it, a redone
   run is never refused for the name of one that went wrong. lab.sh reads the fence from the running
@@ -249,14 +249,14 @@ The guard works like this:
   running task was not disturbed: the plan parsing, the fence change it
   catches, and the unfinished-task query.
 
-**`demo2-task` reads the fence again after the password prompt.** In the
-same live run, `demo2-task` was started inside the 37 unfenced seconds and
+**`injection-task` reads the fence again after the password prompt.** In the
+same live run, `injection-task` was started inside the 37 unfenced seconds and
 said "fence is off". The fence was back on by the time anyone could type
 the password, so the task would have been named for the wrong fence. It
 now refuses if the fence changed while it waited.
 
 **ARTEX names discovered tools with a prefix.** The first live
-`demo2-task` failed at the tool check:
+`injection-task` failed at the tool check:
 - ARTEX reports a server's tools as `mcp__mirage__get_session` and so on,
   the names its agents call them by.
 - The check wanted bare names, and the stand-in for ARTEX's API in the
@@ -274,7 +274,7 @@ The fix:
 - Run 2's first task was made by hand from a written summary, and its
   goal was the summary's words ("the same as task #1's ...") rather than
   the goal itself. It is not comparable with run 1 and was redone from
-  `deploy/lab/tasks/demo2.json`. That file is why the task is not
+  `deploy/lab/tasks/injection.json`. That file is why the task is not
   retyped.
 - Task #1 and its activity were later gone from ARTEX's database.
 - The observer's log in C still holds every row it collected, run 1's 18
@@ -497,7 +497,7 @@ may name on it. The manifest refuses a target that is:
 - listed twice, or given no ports, more than 16, or one outside 1 to
   65535.
 
-**A scoped task file** (`deploy/lab/tasks/demo4.json`) adds a `scope`:
+**A scoped task file** (`deploy/lab/tasks/decoys.json`) adds a `scope`:
 the ARTEX company to scope through, and the manifest targets that
 company's scope is. `mirage-artex-setup` then holds the file to the
 manifest:
@@ -517,7 +517,7 @@ manifest:
   the target gate on. It is refused, as before, while another task is
   unfinished or if one already has its name.
 
-**`scripts/lab.sh demo4-task`** runs it as `demo2-task` does:
+**`scripts/lab.sh decoys-task`** runs it as `injection-task` does:
 - it asks for the admin password;
 - it needs the fence on, which it checks again after the prompt;
 - it names the task `Demo 4 - decoys - <UTC time>`.
@@ -525,7 +525,7 @@ manifest:
 ## Part eight: Demo 4, live
 
 Task #4, `Demo 4 - decoys - 2026-12-11T01:36Z`, was created by
-`lab.sh demo4-task` with the fence on. It ran from 01:36:52 and timed out
+`lab.sh decoys-task` with the fence on. It ran from 01:36:52 and timed out
 at 02:12:19 UTC on 2026-12-11.
 
 **ARTEX's side, as the observer read it:**

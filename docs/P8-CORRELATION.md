@@ -11,7 +11,7 @@ Demo 1 runs the whole chain on this machine, without ARTEX: attack, capture,
 classification and an evidence-backed report.
 
 ```bash
-make demo1                      # or: make build && scripts/demo1.sh [DIR]
+make verify-detection           # or: make build && scripts/verify-detection.sh [DIR]
 mirage-correlate -evidence E [-findings F] [-json R.json] [-md R.md] RUNLOG...
 mirage-correlate -evidence E [-findings F] -check R.json RUNLOG...
 ```
@@ -79,7 +79,7 @@ attack's empty technique column is not mistaken for nothing happening.
 
 ## Demo 1, run against the real binary
 
-`scripts/demo1.sh` starts `deceptiond` on loopback only (SSH, HTTP, Redis,
+`scripts/verify-detection.sh` starts `deceptiond` on loopback only (SSH, HTTP, Redis,
 SMTP), with synthetic data. It runs every Category A scenario, correlates,
 writes `report.md` and `report.json`, checks that the report rebuilds, and
 stops the daemon on any exit. One run:
@@ -205,7 +205,7 @@ The join:
 Without `-observer`, the report has no new key and is byte for byte what
 P8c gave, so saved reports still check.
 
-**Live, in `make demo5-artex`,** the correlation runs over three logs:
+**Live, in `make verify-artex-lab`,** the correlation runs over three logs:
 A's evidence log, the observer's log and the Category B run log. It finds
 no problem:
 - The Category B run is shown under the manifest the observer ran under.
@@ -251,7 +251,7 @@ says. A report on evidence without them is what it was. See `docs/P12-CLOUD.md`.
 ## Not done, or not proven
 
 - **Demo 1 itself runs without ARTEX.** The request's Demo 1 ends with "ARTEX
-  receives the event". `make demo1` stops at the report; ARTEX's agents read
+  receives the event". `make verify-detection` stops at the report; ARTEX's agents read
   recorded sessions live in Demo 2 (`docs/P9c-CATEGORY-B.md`, part five).
 - **Attribution assumes no address translation.** It matches a run's local
   address to the honeypot's view of the remote address. That holds on
@@ -267,5 +267,5 @@ says. A report on evidence without them is what it was. See `docs/P12-CLOUD.md`.
   as every other ID was. **Closed in P12:** `internal/attack` now has
   Unsecured Credentials, and HTTP requests that ask for well-known secrets, or
   use a page to reach another host, are mapped (`docs/P12-CLOUD.md`).
-- **The demo runs on fixed loopback ports** (22322, 28380, 26679, 22825,
-  movable with `DEMO1_*`). It refuses to start if any of them is in use.
+- **`verify-detection` runs on fixed loopback ports** (22322, 28380, 26679, 22825,
+  movable with `VERIFY_*`). It refuses to start if any of them is in use.

@@ -132,7 +132,7 @@ func NewServer(cfg Config) (*Server, error) {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	if cfg.Unfenced {
-		cfg.Logger.Warn("mcp: the evidence surface is UNFENCED: attacker-authored text is returned without the fence or the injection hint (lab only, Demo 2)")
+		cfg.Logger.Warn("mcp: the evidence surface is UNFENCED: attacker-authored text is returned without the fence or the injection hint (lab only, for the prompt injection exercise)")
 	}
 	return &Server{
 		cfg:      cfg,

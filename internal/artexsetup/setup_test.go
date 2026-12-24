@@ -496,7 +496,7 @@ func TestIDsAreReadAsNumbersOrStrings(t *testing.T) {
 }
 
 func demo2(t *testing.T, name string) *Task {
-	task, err := LoadTask("../../deploy/lab/tasks/demo2.json", name, manifest(t))
+	task, err := LoadTask("../../deploy/lab/tasks/injection.json", name, manifest(t))
 	if err != nil {
 		t.Fatal(err)
 	}

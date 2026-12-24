@@ -147,7 +147,7 @@ func (r Report) Markdown() []byte {
 			len(a.Tasks), len(a.Findings), len(sb), explained)
 	}
 	if c := r.Canary; c != nil {
-		p("- **Demo 2, canary tokens:** %s. %d honeypot session(s) hold a canary, %d of them from no scenario run.",
+		p("- **Canary tokens:** %s. %d honeypot session(s) hold a canary, %d of them from no scenario run.",
 			c.verdicts(), len(c.Sessions), len(c.Deliveries()))
 	}
 	if l := r.Lessons; l != nil {

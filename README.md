@@ -6,7 +6,7 @@ nothing.
 
 Website: <https://artex-mirage.harshagv.me>
 
-**Status: P0 to P12 done, and Demos 1 to 6 have all run.** Eleven emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire, a Kubernetes API, a Docker Engine API and a cloud metadata service on the same fake host), the observation model, a hash-chained
+**Status: P0 to P12 done, and all six validation exercises (Demos 1 to 6 of the plan) have run.** Eleven emulators (SSH, plus Telnet, FTP, HTTP, SMTP, Redis, MySQL, an SMB tripwire, a Kubernetes API, a Docker Engine API and a cloud metadata service on the same fake host), the observation model, a hash-chained
 evidence log, an MCP server ARTEX connects to, the finding lifecycle the three
 agent teams coordinate through — roles, the twelve message types, and a
 transition table that refuses every combination outside it — per-agent
@@ -56,6 +56,31 @@ dashboard is in [docs/P10-CONSOLE.md](docs/P10-CONSOLE.md).
 > never point a real user or service at this software.
 
 ## Quick start
+
+You need Go 1.26 or newer. This builds the honeypot, checks that the build
+catches known attacks, and starts it in the background, on this machine only:
+
+```bash
+make build
+make verify
+make start
+```
+
+Then, day to day:
+
+```bash
+make status     # is it running, and is its evidence intact?
+make console    # the read-only dashboard, on http://127.0.0.1:8790/
+make report     # a report on everything recorded so far
+make archive    # close the evidence log and begin a new one
+make stop
+```
+
+Its data and `decoys.conf`, the list of decoys to run, are in
+`~/.local/share/artex-mirage/honeypot`. Scheduling, upgrades, alerts and what
+to settle before exposing it are in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+
+### Developing
 
 ```bash
 make check
@@ -427,10 +452,10 @@ metadata decoys are in `scenarios/cloud/`. The first run of `A-ssh-auth` found a
 lifecycle with scenario runs as QA's evidence. See
 [docs/P8-SCENARIOS.md](docs/P8-SCENARIOS.md).
 
-### Correlating, and Demo 1
+### Correlating and reporting
 
 ```bash
-make demo1
+make verify-detection
 mirage-correlate -evidence .state/evidence.jsonl -findings .state/findings.jsonl \
   -json report.json -md report.md runs/*.jsonl
 ```
@@ -442,8 +467,8 @@ A run's citations, its recorded evidence head, and each finding's pin are
 all held to the evidence log, and any disagreement is listed first.
 Attacker input is quoted, never rendered, and passwords are left out. The
 report is a pure function of the logs, so `-check` can rebuild it byte for
-byte. `make demo1` runs every Category A scenario against the real
-`deceptiond` on loopback and reports on it. `make demo6` does the same with
+byte. `make verify-detection` runs every Category A scenario against the real
+`deceptiond` on loopback and reports on it. `make verify-credentials` does the same with
 the four scenarios of `scenarios/cloud/`, and its report follows each planted
 credential from the record that showed it to the one where it was used. See
 [docs/P8-CORRELATION.md](docs/P8-CORRELATION.md).
@@ -622,14 +647,14 @@ Two deliberate breakages, a network with a route out and a state directory
 the nonroot user cannot write, each fail it.
 
 **The three lab environments** (the honeypot lab, the ARTEX lab and the
-control plane) run with `make demo5`. It records, from inside each
+control plane) run with `make verify-isolation`. It records, from inside each
 environment, what it can and cannot reach, and every forbidden attempt
 fails with *network unreachable*. See [docs/P9a-LAB.md](docs/P9a-LAB.md).
 
 **ARTEX in the lab.** `scripts/build-artex-lab.sh` builds ARTEX from a
 pinned commit, and `scripts/lab.sh up` runs it in environment B, with its
 sandbox in a nested engine that can reach only the A-B interface. ARTEX's
-UI is then on `http://127.0.0.1:8787`. `make demo5-artex` checks that
+UI is then on `http://127.0.0.1:8787`. `make verify-artex-lab` checks that
 topology from ARTEX's position and from inside the engine. See
 [docs/P9b-ARTEX-LAB.md](docs/P9b-ARTEX-LAB.md).
 
@@ -689,8 +714,10 @@ internal/scope/            what the research harness may reach, enforced at conn
 internal/scenario/         the scenario format, runner, run log and replay
 internal/correlate/        the correlation and its report
 internal/labtest/          the honeypot lab in one process, for tests
-scripts/demo1.sh           Demo 1 against the real deceptiond, on loopback
-scripts/demo6.sh           Demo 6: the web, cloud and container decoys, the same way
+scripts/honeypot.sh        runs the honeypot day to day: start, status, report, archive
+scripts/verify-detection.sh    known attacks are caught, on loopback
+scripts/verify-credentials.sh  planted credentials are followed, the same way
+scripts/verify-isolation.sh    what the three lab environments can and cannot reach
 scenarios/category-a/      the Category A scenarios, against the emulators
 scenarios/cloud/           the scenarios for the P12 decoys
 internal/probe/            the SSH probe battery, the differential, finding candidates
@@ -702,6 +729,7 @@ audit/p5/                  the P5 lifecycle's evidence and finding logs, verifia
 qa/                        coverage floors and waivers, reviewed like code
 deploy/                    Dockerfile + compose isolation posture (make verify-docker)
 site/                      the project website, static, deployed to GitHub Pages
+docs/OPERATIONS.md         running it day to day
 docs/ARCHITECTURE.md       design, safety argument, proven/unproven table
 docs/ARTEX-INTEGRATION.md  the MCP contract, and why there is no REST API
 docs/P1B-ASSUMPTIONS.md    what the brief did not settle, and where I deviated

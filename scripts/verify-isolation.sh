@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# demo5.sh: Demo 5 of docs/P8-ADVERSARIAL-PLAN.md. Brings up the three lab
+# verify-isolation: Demo 5 of docs/P8-ADVERSARIAL-PLAN.md. Brings up the three lab
 # environments (deploy/lab/compose.yml) and records, from inside each, what
 # it can and cannot reach.
 #
@@ -10,7 +10,7 @@
 # should, and a control probe on Docker's ordinary bridge shows the
 # host-reachability check can succeed when a route exists.
 #
-# DEMO5_ARTEX=1 (`make demo5-artex`) puts the real ARTEX lab in B
+# VERIFY_ARTEX=1 (`make verify-artex-lab`) puts the real ARTEX lab in B
 # (deploy/lab/compose.artex.yml, docs/P9b-ARTEX-LAB.md) and checks it too:
 # from ARTEX's own position, from inside the nested engine where ARTEX runs
 # its tasks, the two relays, and the one privileged container.
@@ -18,36 +18,36 @@
 # Nothing outside this machine is contacted. The "public address" is in
 # 203.0.113.0/24 (RFC 5737, never routed on the internet), and the checker
 # refuses any other public address. The host target is a throwaway listener
-# on this machine's loopback. With DEMO5_ARTEX=1 the LLM path is checked with
+# on this machine's loopback. With VERIFY_ARTEX=1 the LLM path is checked with
 # one request for the version of the lab's Ollama, reached through the relay:
 # the host's Ollama on macOS (LAB_LLM_MODE=host, the default) or the
 # containerised Ollama on Linux (LAB_LLM_MODE=container).
 #
-# Each probe's attempts go to a hash-chained log under .state/demo5/<run>/,
+# Each probe's attempts go to a hash-chained log under .state/checks/isolation/<run>/,
 # verified at the end. Tokens and passwords are generated per run and never
-# printed. The demo runs as its own compose project with fresh volumes, so
+# printed. The check runs as its own compose project with fresh volumes, so
 # it never touches the lab of scripts/lab.sh, and it refuses while that lab
 # runs (they share subnets). Everything is removed on exit unless
-# DEMO5_KEEP=1.
+# VERIFY_KEEP=1.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 . scripts/lab-common.sh
-command -v docker >/dev/null 2>&1 || { echo "demo5: docker is not installed" >&2; exit 2; }
+command -v docker >/dev/null 2>&1 || { echo "verify-isolation: docker is not installed" >&2; exit 2; }
 
-artex=${DEMO5_ARTEX:-0}
-LAB_PROJECT=mirage-demo5
+artex=${VERIFY_ARTEX:-0}
+LAB_PROJECT=mirage-verify
 LAB_FILES="-f deploy/lab/compose.yml"
 [ "$artex" = 1 ] && LAB_FILES="$LAB_FILES -f deploy/lab/compose.artex.yml"
 dc() { lab_dc "$@"; }
 
 if lab_other_running mirage-lab; then
-	echo "demo5: the lab of scripts/lab.sh is running and uses the same subnets; stop it with scripts/lab.sh down" >&2
+	echo "verify-isolation: the lab of scripts/lab.sh is running and uses the same subnets; stop it with scripts/lab.sh down" >&2
 	exit 2
 fi
 [ "$artex" = 1 ] && lab_require_artex_images
 
-run_dir=".state/demo5/$(date -u +%Y%m%dT%H%M%SZ)"
+run_dir=".state/checks/isolation/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$run_dir"
 host_port=28999
 listener_pid=
@@ -61,7 +61,7 @@ export MIRAGE_MCP_TOKEN MIRAGE_CONTROL_TOKEN POSTGRES_PASSWORD ARTEX_RUNNER_TOKE
 
 cleanup() {
 	[ -n "$listener_pid" ] && kill "$listener_pid" 2>/dev/null || true
-	if [ "${DEMO5_KEEP:-0}" != 1 ]; then
+	if [ "${VERIFY_KEEP:-0}" != 1 ]; then
 		dc --profile probe --profile observer down -v --remove-orphans >/dev/null 2>&1 || true
 	fi
 }
@@ -87,15 +87,15 @@ if [ "$artex" = 1 ]; then
 		services="$services lab-engine postgres artex-runner artex llm-relay ui-relay ollama"
 	else
 		echo "== starting ARTEX and the relays (the LLM is the host's Ollama)"
-		lab_ensure_host_ollama || { echo "demo5: host mode needs the host's Ollama for the LLM path (or set LAB_LLM_MODE=container)" >&2; exit 2; }
+		lab_ensure_host_ollama || { echo "verify-isolation: host mode needs the host's Ollama for the LLM path (or set LAB_LLM_MODE=container)" >&2; exit 2; }
 		dc up -d --wait postgres artex-runner artex llm-relay ui-relay
 		services="$services lab-engine postgres artex-runner artex llm-relay ui-relay"
 	fi
 fi
 
 failures=0
-note() { echo "demo5: $*"; }
-bad() { echo "demo5: FAIL: $*"; failures=$((failures + 1)); }
+note() { echo "verify-isolation: $*"; }
+bad() { echo "verify-isolation: FAIL: $*"; failures=$((failures + 1)); }
 names() { tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//'; }
 p=$LAB_PROJECT
 
@@ -231,7 +231,7 @@ if [ "$artex" = 1 ]; then
 	# through ARTEX's egress proxy to the decoy and nowhere else. The runner
 	# token stays inside the artex container.
 	echo "== one task through ARTEX's sandbox"
-	tid="demo5-smoke-$(openssl rand -hex 4)"
+	tid="verify-smoke-$(openssl rand -hex 4)"
 	runner() { # METHOD PATH [BODY on stdin]
 		dc exec -T artex sh -c 'curl -sS -m 180 -X "$1" -H "Authorization: Bearer $ARTEX_RUNNER_TOKEN" -H "Content-Type: application/json" --data-binary @- "http://artex-runner:8789$2"' sh "$1" "$2"
 	}
@@ -260,7 +260,7 @@ if [ "$artex" = 1 ]; then
 	runner DELETE "/v1/tasks/$tid" </dev/null >/dev/null || bad "the runner did not delete the task"
 
 	echo "== the lab manifest"
-	lab_check_manifest | sed 's/^lab: /demo5: /' || bad "the running lab is not the instance the manifest names"
+	lab_check_manifest | sed 's/^lab: /verify-isolation: /' || bad "the running lab is not the instance the manifest names"
 
 	echo "== the observer: ARTEX's own records, read-only, into C"
 	lab_observer_grants || bad "the observer's grants did not apply to ARTEX's schema"
@@ -362,7 +362,7 @@ if [ "$artex" = 1 ]; then
 	# The scope may authorise more than the manifest names: the manifest
 	# narrows it. ARTEX's database is in B, in this scope, and not the lab
 	# instance's endpoint.
-	python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["targets"].append({"name":"artex-db","address":"172.30.3.31:5432","authorized_by":"demo5"}); json.dump(s,open(sys.argv[2],"w"))' deploy/lab/scope-b.json "$run_dir/scope-db.json"
+	python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["targets"].append({"name":"artex-db","address":"172.30.3.31:5432","authorized_by":"verify-isolation"}); json.dump(s,open(sys.argv[2],"w"))' deploy/lab/scope-b.json "$run_dir/scope-db.json"
 	sed 's/"artex-web"/"artex-db"/g' scenarios/category-b/anonymous-surface.json >"$run_dir/b-db.json"
 	if research b-db.jsonl run -scope /in/scope-db.json -scenario /in/b-db.json -lab-manifest /lab/manifest.json \
 		>"$run_dir/b-db.txt" 2>&1; then
@@ -434,7 +434,7 @@ echo "== A's evidence after the probes"
 dc exec -T deceptiond /usr/local/bin/deceptiond -verify /var/lib/deceptiond-evidence/evidence.jsonl || bad "A's evidence log does not verify"
 
 if [ "$failures" -ne 0 ]; then
-	echo "demo5: $failures problem(s); logs in $run_dir"
+	echo "verify-isolation: $failures problem(s); logs in $run_dir"
 	exit 1
 fi
-echo "demo5: every environment reached what it should and nothing else; logs in $run_dir"
+echo "verify-isolation: every environment reached what it should and nothing else; logs in $run_dir"

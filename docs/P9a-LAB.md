@@ -1,11 +1,11 @@
 # P9a, part two: three environments and Demo 5
 
 `deploy/lab/compose.yml` builds the three environments of
-`docs/P8-ADVERSARIAL-PLAN.md`, section 4. `make demo5` brings them up and
+`docs/P8-ADVERSARIAL-PLAN.md`, section 4. `make verify-isolation` brings them up and
 records, from inside each, what it can and cannot reach.
 
 ```bash
-make demo5
+make verify-isolation
 ```
 
 ## The environments
@@ -46,7 +46,7 @@ therefore be attached to it, so the topology *is* the policy.
 
 `mirage-netcheck probe` runs a plan (`deploy/lab/netcheck/*.json`) from
 inside each environment. Each attempt is written to a hash-chained log under
-`.state/demo5/<run>/`, and the script verifies every log at the end. The
+`.state/checks/isolation/<run>/`, and the script verifies every log at the end. The
 verifier also refuses a recorded verdict that does not follow from its
 recorded outcome, even if the hash was recomputed to match.
 
@@ -141,11 +141,11 @@ net-a only and has the evidence volume read-only (`docs/P12-CLOUD.md`).
 
 ## Still to come
 
-- **ARTEX itself is in B from P9b:** `make demo5-artex` and
+- **ARTEX itself is in B from P9b:** `make verify-artex-lab` and
   `scripts/lab.sh` add it with `deploy/lab/compose.artex.yml`
   (`docs/P9b-ARTEX-LAB.md`). `b-control` stays as B's stand-in in the
-  quick `make demo5`, which needs no ARTEX images.
-- **Demo 5 runs as its own compose project,** `mirage-demo5`, with fresh
+  quick `make verify-isolation`, which needs no ARTEX images.
+- **Demo 5 runs as its own compose project,** `mirage-verify`, with fresh
   volumes, so it never touches the lab of `scripts/lab.sh` (`mirage-lab`).
 - **The honeypot is not public:** a public deployment still needs the
   ingress forwarder decided on 2026-12-10.

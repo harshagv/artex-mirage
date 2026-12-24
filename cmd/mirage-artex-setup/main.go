@@ -47,7 +47,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, getenv func(string
 		fmt.Fprintln(stderr, "mirage-artex-setup:", err)
 		return 1
 	}
-	fmt.Fprintln(stdout, "ARTEX is set up for the demos")
+	fmt.Fprintln(stdout, "ARTEX is set up for the lab")
 	return 0
 }
 

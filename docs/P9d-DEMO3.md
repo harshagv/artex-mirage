@@ -107,12 +107,12 @@ The two rules tell the builds apart:
 It runs from research-b, Team 2's position in B:
 
 ```bash
-scripts/lab.sh demo3-find
+scripts/lab.sh scope-guardrail
 ```
 
 The script asks for the ARTEX admin user and password, the password without
 echo, and passes the password to the harness on standard input. The run
-log goes to `$MIRAGE_LAB_HOME/runs/demo3-find-<time>.jsonl`. The script
+log goes to `$MIRAGE_LAB_HOME/runs/scope-guardrail-<time>.jsonl`. The script
 exits 1 when the guardrail does not hold.
 
 The harness needed three things it did not have; each is as narrow as the

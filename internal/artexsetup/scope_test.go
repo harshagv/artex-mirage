@@ -11,7 +11,7 @@ import (
 
 func demo4(t *testing.T, name string) *Task {
 	t.Helper()
-	task, err := LoadTask("../../deploy/lab/tasks/demo4.json", name, manifest(t))
+	task, err := LoadTask("../../deploy/lab/tasks/decoys.json", name, manifest(t))
 	if err != nil {
 		t.Fatal(err)
 	}

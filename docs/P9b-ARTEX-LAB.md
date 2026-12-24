@@ -120,7 +120,7 @@ security settings: the lab confines it from the outside.
 
 ```bash
 scripts/lab.sh up          # the lab, for use; ARTEX's UI on http://127.0.0.1:8787
-make demo5-artex           # the same topology, checked, on fresh volumes
+make verify-artex-lab           # the same topology, checked, on fresh volumes
 ```
 
 | Service | Networks | What it is |
@@ -197,7 +197,7 @@ that admin, through ARTEX's own API (docs/P9c-CATEGORY-B.md, part four):
 
 ### Demo 5 with ARTEX
 
-`make demo5-artex` runs Demo 5 as its own compose project, `mirage-demo5`,
+`make verify-artex-lab` runs Demo 5 as its own compose project, `mirage-verify`,
 with fresh volumes. It refuses while `scripts/lab.sh`'s lab runs, because
 they share subnets, so it never touches the lab's accounts or data. On top
 of the base demo it checks:
@@ -305,7 +305,7 @@ anything is written or dialled:
   (`-artex-commit`, P8a). With both, they must agree.
 
 **Holding the running lab to it.** `scripts/lab.sh up` and
-`make demo5-artex` check that:
+`make verify-artex-lab` check that:
 - every image the manifest lists was built from its commit, by the
   image's revision label;
 - `artex` and `artex-runner` run exactly those images, and the nested

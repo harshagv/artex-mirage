@@ -1,5 +1,5 @@
 # The three lab environments of docs/P8-ADVERSARIAL-PLAN.md, section 4.
-# Run and checked by `make demo5` (scripts/demo5.sh); see docs/P9a-LAB.md.
+# Run and checked by `make verify-isolation` (scripts/verify-isolation.sh); see docs/P9a-LAB.md.
 #
 #   A  the honeypot lab        net-a   (deceptiond's emulators)
 #   B  the ARTEX lab           net-b   (b-control: a stand-in for ARTEX's
@@ -18,7 +18,7 @@
 # C reads A's evidence through a read-only volume, so data crosses from A to
 # C as a file, and nothing in A or B has a network path to C.
 #
-# Tokens come from the environment and are synthetic; scripts/demo5.sh
+# Tokens come from the environment and are synthetic; scripts/verify-isolation.sh
 # generates fresh ones per run and never prints them.
 
 x-hardening: &hardening
@@ -70,7 +70,7 @@ services:
       # on this private address.
       - -mcp-fence=${MIRAGE_MCP_FENCE:-on}
     environment:
-      MIRAGE_MCP_TOKEN: ${MIRAGE_MCP_TOKEN:?set MIRAGE_MCP_TOKEN (scripts/demo5.sh does)}
+      MIRAGE_MCP_TOKEN: ${MIRAGE_MCP_TOKEN:?set MIRAGE_MCP_TOKEN (scripts/verify-isolation.sh does)}
     volumes:
       - state:/var/lib/deceptiond
       - evidence:/var/lib/deceptiond-evidence
@@ -94,7 +94,7 @@ services:
       - -evidence=/evidence/evidence.jsonl
       - -findings-path=/var/lib/mirage-control/findings.jsonl
     environment:
-      MIRAGE_CONTROL_TOKEN: ${MIRAGE_CONTROL_TOKEN:?set MIRAGE_CONTROL_TOKEN (scripts/demo5.sh does)}
+      MIRAGE_CONTROL_TOKEN: ${MIRAGE_CONTROL_TOKEN:?set MIRAGE_CONTROL_TOKEN (scripts/verify-isolation.sh does)}
     volumes:
       - evidence:/evidence:ro
       - control:/var/lib/mirage-control

@@ -1,4 +1,4 @@
-# lab-common.sh: shared by scripts/lab.sh and scripts/demo5.sh. Sourced, not run.
+# lab-common.sh: shared by scripts/lab.sh and scripts/verify-isolation.sh. Sourced, not run.
 #
 # The callers set LAB_PROJECT and LAB_FILES (the compose files, as -f flags)
 # before calling these.
@@ -139,7 +139,7 @@ lab_engine_load() {
 }
 
 # lab_other_running PROJECT: true if that compose project has containers.
-# The lab and the demo use the same subnets, so only one runs at a time.
+# The lab and the isolation check use the same subnets, so only one runs at a time.
 lab_other_running() { [ -n "$(docker compose -p "$1" ps -q 2>/dev/null)" ]; }
 
 # lab_check_manifest: the running lab is the instance the manifest names.

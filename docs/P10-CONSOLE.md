@@ -235,8 +235,8 @@ which the lifecycle uses too.
 Over Demo 1's logs:
 
 ```bash
-make build demo1 DEMO1_DIR=/tmp/mirage-demo1
-bin/mirage-console -evidence /tmp/mirage-demo1/evidence.jsonl -runs /tmp/mirage-demo1/runs
+make verify-detection
+bin/mirage-console -evidence .state/checks/detection/latest/evidence.jsonl -runs .state/checks/detection/latest/runs
 ```
 
 Then open `http://127.0.0.1:8790/`. Stop it with Ctrl-C.

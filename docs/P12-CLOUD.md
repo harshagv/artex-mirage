@@ -508,7 +508,7 @@ The first three are judged by the name asked for, with or without the bait.
 ## P12e: the attacks, and where the credentials went
 
 ```bash
-make demo6                                # on loopback, against the real binary
+make verify-credentials                   # on loopback, against the real binary
 MIRAGE_LAB_CLOUD=on scripts/lab.sh up     # in the lab, with these decoys on
 scripts/lab.sh cloud                      # attack them from inside environment A
 ```
@@ -585,7 +585,7 @@ command and in Demo 5. The 23 lab logs from before were checked, and all verify.
   byte for byte.
 - **In the lab**, in a throwaway project with environment A alone: every scenario
   passes in eight rounds, and the isolation checks from A still hold.
-- **`make demo5-artex`** passes with the new way of keeping run logs. It had been
+- **`make verify-artex-lab`** passes with the new way of keeping run logs. It had been
   failing since 2026-12-11 without being run: it attacked ARTEX before the
   observer had started, which the correlation has reported as a problem since
   then. The demo now starts the observer first.
